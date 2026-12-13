@@ -40,6 +40,7 @@
 
 <script type="module">
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -57,6 +58,8 @@ renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);                       // sharper centre, cheaper edges on Quest
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.25;
+renderer.shadowMap.enabled = true;              // the flashlight casts real shadows
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 // Enter VR button. Always offered when the browser has WebXR, even if it says it isn't supported, so we can see the real error.
 const vrBtn = document.createElement('button'); vrBtn.id = 'vrbtn'; vrBtn.textContent = 'ENTER VR';
@@ -95,6 +98,9 @@ rig.add(camera);
 
 const ambient = new THREE.HemisphereLight(0xfff3b0, 0x3a3415, 0.3);
 scene.add(ambient);
+// faint reflections so metal, wet skin and glossy eyes catch light
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.12;
 
 // ---------- Procedural textures ----------
 function canvasTex(w, h, draw, repeat) {
@@ -266,7 +272,7 @@ function floorTiles() { const t = []; for (let z = 0; z < N; z++) for (let x = 0
 
 function makeKey() {
   const g = new THREE.Group();
-  const m = new THREE.MeshBasicMaterial({ color: 0xb8ff6a });
+  const m = new THREE.MeshStandardMaterial({ color: 0xd8b040, metalness: 1, roughness: 0.28, emissive: 0x2a3a08 });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.025, 8, 16), m);
   const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 0.03), m); shaft.position.y = -0.18;
   const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.03), m); tooth.position.set(0.04, -0.26, 0);
@@ -285,34 +291,57 @@ function makeBattery() {
 }
 
 // ---------- The player: a gopher ----------
-const furMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 1 });
-const bellyMat = new THREE.MeshStandardMaterial({ color: 0xc89a64, roughness: 1 });
+// Fur: thousands of short hair strokes, plus a matching normal map so light catches the strands
+function furStrokes(g, w, h, colorFn, n = 9000) {
+  g.lineWidth = 1.3; g.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const x = Math.random() * w, y = Math.random() * h, a = Math.PI / 2 + rnd(-0.35, 0.35), l = rnd(5, 12);
+    g.strokeStyle = colorFn(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+}
+const furTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#7a4e26'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(22, 32)},${rnd(35, 55)}%,${rnd(14, 38)}%)`); }, [3, 3]);
+const furNormal = normalFrom(256, (g, w, h) => furStrokes(g, w, h, () => `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.6)`), [3, 3], 2.5);
+const furMat = new THREE.MeshStandardMaterial({ map: furTex, normalMap: furNormal, color: 0xffffff, roughness: 1 });
+const bellyMat = new THREE.MeshStandardMaterial({ map: furTex, normalMap: furNormal, color: 0xf0d0a0, roughness: 1 });
 const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
 function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; }
 function makeGopher() {
   const g = new THREE.Group();
-  const S = (r) => new THREE.SphereGeometry(r, 14, 10);
+  const S = (r) => new THREE.SphereGeometry(r, 20, 14);
   const body = part(S(0.32), furMat, 0, 0.85, 0, 1, 1.45, 0.9);
   const tummy = part(S(0.26), bellyMat, 0, 0.82, 0.13, 0.9, 1.3, 0.6);
   const head = new THREE.Group(); head.position.set(0, 1.42, 0.02);
   head.add(part(S(0.22), furMat, 0, 0, 0, 1, 0.95, 1.05));
   head.add(part(S(0.1), bellyMat, -0.1, -0.07, 0.14), part(S(0.1), bellyMat, 0.1, -0.07, 0.14));
-  head.add(part(S(0.035), new THREE.MeshLambertMaterial({ color: 0xd88a8a }), 0, -0.01, 0.23));
-  const eye = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  head.add(part(S(0.03), eye, -0.08, 0.07, 0.18), part(S(0.03), eye, 0.08, 0.07, 0.18));
+  head.add(part(S(0.035), new THREE.MeshStandardMaterial({ color: 0x6a3a38, roughness: 0.25 }), 0, -0.01, 0.23, 1.2, 0.8, 1)); // wet nose
+  const eye = new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.05 });
+  const glint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (const sx of [-1, 1]) {
+    head.add(part(S(0.03), eye, sx * 0.08, 0.07, 0.18));
+    head.add(part(new THREE.SphereGeometry(0.007, 6, 4), glint, sx * 0.08 + 0.01, 0.08, 0.207));
+    for (let k = -1; k <= 1; k++) {                    // whiskers
+      const wh = part(new THREE.CylinderGeometry(0.0015, 0.0008, 0.2, 3), new THREE.MeshBasicMaterial({ color: 0x1a1410 }), sx * 0.19, -0.05 + k * 0.018, 0.19);
+      wh.rotation.z = sx * (Math.PI / 2 - k * 0.15); wh.rotation.y = sx * -0.35; head.add(wh);
+    }
+  }
   head.add(part(S(0.06), furMat, -0.15, 0.15, 0, 1, 1, 0.4), part(S(0.06), furMat, 0.15, 0.15, 0, 1, 1, 0.4));
-  const toothGeo = new THREE.BoxGeometry(0.035, 0.07, 0.015), toothMat = new THREE.MeshLambertMaterial({ color: 0xf4eed0 });
+  const toothGeo = new THREE.BoxGeometry(0.035, 0.07, 0.015), toothMat = new THREE.MeshStandardMaterial({ color: 0xe2b85a, roughness: 0.3 }); // gopher teeth are yellow-orange
   head.add(part(toothGeo, toothMat, -0.02, -0.13, 0.19), part(toothGeo, toothMat, 0.02, -0.13, 0.19));
   const limb = (x, y, len, r) => {
     const pivot = new THREE.Group(); pivot.position.set(x, y, 0.04);
     const geo = new THREE.CylinderGeometry(r, r * 0.8, len, 8); geo.translate(0, -len / 2, 0);
     pivot.add(new THREE.Mesh(geo, furMat), part(S(r * 1.4), bellyMat, 0, -len, 0.02));
+    for (let k = -1; k <= 1; k++) {                    // claws
+      const cl = part(new THREE.ConeGeometry(r * 0.25, r * 1.1, 5), new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.4 }), k * r * 0.5, -len - r * 0.9, r * 0.9);
+      cl.rotation.x = Math.PI * 0.85; pivot.add(cl);
+    }
     return pivot;
   };
   const armL = limb(-0.27, 1.12, 0.34, 0.055), armR = limb(0.27, 1.12, 0.34, 0.055);
   const legL = limb(-0.15, 0.45, 0.4, 0.075), legR = limb(0.15, 0.45, 0.4, 0.075);
   const tail = part(new THREE.CylinderGeometry(0.04, 0.02, 0.3, 6), furMat, 0, 0.42, -0.3); tail.rotation.x = 1.1;
   g.add(body, tummy, head, armL, armR, legL, legR, tail);
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return { group: g, head, armL, armR, legL, legR };
 }
 function makePaw() {
@@ -327,7 +356,7 @@ function makePaw() {
 
 // ---------- Gore helpers ----------
 const MAX_DROPS = 500;
-const drops = new THREE.InstancedMesh(new THREE.BoxGeometry(0.035, 0.035, 0.035), new THREE.MeshLambertMaterial({ color: 0x8a0000 }), MAX_DROPS);
+const drops = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.018, 1), new THREE.MeshStandardMaterial({ color: 0x4a0000, roughness: 0.4 }), MAX_DROPS);
 drops.instanceMatrix.setUsage(THREE.DynamicDrawUsage); drops.frustumCulled = false; scene.add(drops);
 const dropData = Array.from({ length: MAX_DROPS }, () => ({ p: new THREE.Vector3(0, -10, 0), v: new THREE.Vector3(), live: false }));
 let dropNext = 0;
@@ -397,7 +426,7 @@ function buildLevel() {
   generateMaze();
 
   const size = N * TILE;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), floorMat);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), floorMat); floor.receiveShadow = true;
   floor.rotation.x = -Math.PI / 2; floor.position.set(size / 2, 0, size / 2); level.add(floor);
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(size, size), ceilMat);
   ceil.rotation.x = Math.PI / 2; ceil.position.set(size / 2, WALL_H, size / 2); level.add(ceil);
@@ -405,6 +434,7 @@ function buildLevel() {
   // Walls as one instanced mesh
   let count = 0; for (const row of grid) for (const c of row) count += c;
   const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE, WALL_H, TILE), wallMat, count);
+  walls.castShadow = walls.receiveShadow = true;
   const m = new THREE.Matrix4(); let i = 0;
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (grid[z][x]) {
     m.makeTranslation((x + 0.5) * TILE, WALL_H / 2, (z + 0.5) * TILE); walls.setMatrixAt(i++, m);
@@ -492,19 +522,73 @@ function buildLevel() {
   keysHave = 0; stamina = 100; battery = 100; flashlightOn = true; exhausted = false; roundTime = 0;
 }
 
-// ---------- Monster ("The Hum") ----------
+// ---------- Monster ("The Hum"): a far-too-tall, starved human figure ----------
+const MONSTER_SKIN = 0x5e5952;   // ashen grey
+const skinTex = canvasTex(256, 256, (g, w, h) => {
+  g.fillStyle = '#a49e92'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '120,110,100' : '170,160,150'},0.18)`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, rnd(8, 30), 0, 7); g.fill(); }
+  g.strokeStyle = 'rgba(70,80,110,0.35)'; g.lineWidth = 1.2;            // veins
+  for (let i = 0; i < 18; i++) { let x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 8; k++) { x += rnd(-14, 14); y += rnd(6, 18); g.lineTo(x, y); } g.stroke(); }
+  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(60,50,45,${Math.random() * 0.12})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+});
+const skinNormal = normalFrom(256, (g, w, h) => { for (let i = 0; i < 9000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},0.35)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, null, 2);
 const monster = (() => {
   const group = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: 0x0b0a08, roughness: 0.3, metalness: 0.1 });  // wet-looking
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 1.7, 10), skin); body.position.y = 1.35;
-  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.08, 0.9, 8), skin); legs.position.y = 0.45;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), skin); head.scale.set(0.9, 1.35, 0.9); head.position.y = 2.42;
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff1d0, fog: false });
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), eyeMat); eyeL.position.set(-0.08, 2.47, 0.18);
-  const eyeR = eyeL.clone(); eyeR.position.x = 0.08;
-  const armGeo = new THREE.CylinderGeometry(0.045, 0.03, 1.5, 6); armGeo.translate(0, -0.75, 0);
-  const armL = new THREE.Mesh(armGeo, skin); armL.position.set(-0.28, 2.1, 0); armL.rotation.z = -0.12;
-  const armR = new THREE.Mesh(armGeo, skin); armR.position.set(0.28, 2.1, 0); armR.rotation.z = 0.12;
+  const skin = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45, metalness: 0 }); // clammy
+  const dark = new THREE.MeshBasicMaterial({ color: 0x050303 });
+  const cap = (r, len, segs = 10) => new THREE.CapsuleGeometry(r, len, 4, segs);
+  const limbPart = (r0, len) => { const geo = cap(r0, len); geo.translate(0, -len / 2 - r0 * 0.5, 0); return geo; };
+  // torso: narrow chest with ribs showing, sunken belly, bony pelvis
+  const chest = part(cap(0.17, 0.42, 12), skin, 0, 1.86, 0, 1, 1, 0.68);
+  const belly = part(cap(0.12, 0.3, 10), skin, 0, 1.48, -0.01, 1, 1, 0.75);
+  const pelvis = part(new THREE.SphereGeometry(0.16, 12, 8), skin, 0, 1.25, 0, 1.05, 0.7, 0.75);
+  group.add(chest, belly, pelvis);
+  for (let k = 0; k < 5; k++) {               // ribs
+    const rib = part(new THREE.TorusGeometry(0.148 - k * 0.006, 0.006, 4, 14, Math.PI * 0.8), skin, 0, 1.98 - k * 0.07, 0.01, 1, 1, 0.75);
+    rib.rotation.set(Math.PI / 2, 0, Math.PI * 0.05); group.add(rib);
+  }
+  for (const sx of [-1, 1]) group.add(part(new THREE.SphereGeometry(0.06, 8, 6), skin, sx * 0.24, 2.1, 0, 1.4, 0.8, 1)); // bony shoulders
+  // neck and long skull
+  const neck = part(cap(0.05, 0.16, 8), skin, 0, 2.2, 0.02); neck.rotation.x = 0.25; group.add(neck);
+  const head = new THREE.Group(); head.position.set(0, 2.42, 0.04);
+  head.add(part(new THREE.SphereGeometry(0.15, 16, 12), skin, 0, 0.02, 0, 0.92, 1.3, 1.05));    // cranium
+  head.add(part(new THREE.SphereGeometry(0.09, 12, 8), skin, 0, -0.12, 0.05, 0.85, 0.9, 1));     // jaw
+  head.add(part(new THREE.SphereGeometry(0.045, 10, 8), dark, -0.055, 0.03, 0.115, 1, 1.2, 0.6), // sunken eye sockets
+           part(new THREE.SphereGeometry(0.045, 10, 8), dark, 0.055, 0.03, 0.115, 1, 1.2, 0.6));
+  const pupil = new THREE.MeshBasicMaterial({ color: 0xfff6e0, fog: false });
+  head.add(part(new THREE.SphereGeometry(0.009, 6, 4), pupil, -0.055, 0.03, 0.14), part(new THREE.SphereGeometry(0.009, 6, 4), pupil, 0.055, 0.03, 0.14));
+  head.add(part(new THREE.ConeGeometry(0.018, 0.06, 6), skin, 0, -0.03, 0.14));                  // nose ridge
+  head.add(part(new THREE.BoxGeometry(0.07, 0.006, 0.01), dark, 0, -0.12, 0.13));               // thin lipless mouth
+  for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.03, 8, 6), skin, sx * 0.135, 0, 0, 0.5, 1.2, 0.9)); // ears
+  group.add(head);
+  // arms: shoulder pivot -> upper arm -> elbow -> forearm -> hand with long fingers, hanging past the knees
+  const makeArm = (sx) => {
+    const shoulder = new THREE.Group(); shoulder.position.set(sx * 0.27, 2.08, 0); shoulder.rotation.z = sx * 0.1;
+    shoulder.add(new THREE.Mesh(limbPart(0.04, 0.5), skin));
+    const elbow = new THREE.Group(); elbow.position.y = -0.6; shoulder.add(elbow);
+    elbow.add(part(new THREE.SphereGeometry(0.045, 8, 6), skin, 0, 0, 0));
+    elbow.add(new THREE.Mesh(limbPart(0.032, 0.52), skin));
+    const hand = new THREE.Group(); hand.position.y = -0.62; elbow.add(hand);
+    hand.add(part(new THREE.BoxGeometry(0.07, 0.1, 0.025), skin, 0, -0.04, 0));
+    for (let f = 0; f < 4; f++) { const fg = part(limbPart(0.008, 0.16), skin, -0.027 + f * 0.018, -0.09, 0); fg.rotation.x = 0.25; hand.add(fg); }
+    const thumb = part(limbPart(0.009, 0.08), skin, sx * -0.04, -0.05, 0.015); thumb.rotation.z = sx * 0.6; hand.add(thumb);
+    group.add(shoulder);
+    shoulder.userData.elbow = elbow;
+    return shoulder;
+  };
+  const armL = makeArm(-1), armR = makeArm(1);
+  // legs: hip pivot -> thigh -> knee -> shin -> foot
+  const makeLeg = (sx) => {
+    const hip = new THREE.Group(); hip.position.set(sx * 0.11, 1.2, 0);
+    hip.add(new THREE.Mesh(limbPart(0.055, 0.5), skin));
+    const knee = new THREE.Group(); knee.position.y = -0.6; hip.add(knee);
+    knee.add(part(new THREE.SphereGeometry(0.055, 8, 6), skin, 0, 0, 0.01));
+    knee.add(new THREE.Mesh(limbPart(0.042, 0.48), skin));
+    knee.add(part(new THREE.BoxGeometry(0.08, 0.05, 0.24), skin, 0, -0.57, 0.06));
+    group.add(hip); hip.userData.knee = knee;
+    return hip;
+  };
+  const legL = makeLeg(-1), legR = makeLeg(1);
   // a mouth that splits open when it attacks
   const maw = new THREE.Group(); maw.position.set(0, 2.33, 0.16); maw.visible = false;
   maw.add(part(new THREE.SphereGeometry(0.13, 12, 8), new THREE.MeshBasicMaterial({ color: 0x300000 }), 0, 0, 0, 1, 1.3, 0.5));
@@ -513,8 +597,9 @@ const monster = (() => {
     const a = (i / 8) * Math.PI * 2, f = part(fang, fangMat, Math.cos(a) * 0.1, Math.sin(a) * 0.14, 0.03);
     f.rotation.z = a + Math.PI / 2; maw.add(f);
   }
-  group.add(body, legs, head, eyeL, eyeR, armL, armR, maw);
-  return { group, head, maw, skin, armL, armR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0 };
+  group.add(maw);
+  group.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return { group, head, maw, skin, armL, armR, legL, legR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0 };
 })();
 
 function lineOfSight(a, b) {
@@ -593,11 +678,20 @@ function animateMonster(dt, speed) {
   monster.armL.rotation.x = Math.sin(monster.phase) * 0.35 * Math.min(1, speed);
   monster.armR.rotation.x = -Math.sin(monster.phase) * 0.35 * Math.min(1, speed);
   monster.head.rotation.z = Math.sin(monster.phase * 0.37) * 0.25;
+  if (state === 'play') monster.head.rotation.x = 0.3;          // head hangs forward
+  const stride = Math.min(1, speed / 2);
+  monster.legL.rotation.x = Math.sin(monster.phase) * 0.5 * stride; monster.legR.rotation.x = -Math.sin(monster.phase) * 0.5 * stride;
+  monster.legL.userData.knee.rotation.x = Math.max(0, -Math.sin(monster.phase)) * 0.8 * stride;
+  monster.legR.userData.knee.rotation.x = Math.max(0, Math.sin(monster.phase)) * 0.8 * stride;
+  monster.armL.userData.elbow.rotation.x = -0.15 - Math.max(0, Math.sin(monster.phase)) * 0.3 * stride;
+  monster.armR.userData.elbow.rotation.x = -0.15 - Math.max(0, -Math.sin(monster.phase)) * 0.3 * stride;
   monster.group.position.y = Math.abs(Math.sin(monster.phase)) * 0.05;
 }
 
 // ---------- Flashlight ----------
 const flashlight = new THREE.SpotLight(0xfff4dd, 7, 20, 0.42, 0.5, 1.6);
+flashlight.castShadow = true; flashlight.shadow.mapSize.set(1024, 1024);
+flashlight.shadow.camera.near = 0.1; flashlight.shadow.camera.far = 20; flashlight.shadow.bias = -0.0004; flashlight.shadow.normalBias = 0.02;
 flashlight.position.set(0, 0, 0);
 const flashTarget = new THREE.Object3D(); flashTarget.position.set(0, 0, -1);
 flashlight.target = flashTarget;
@@ -740,6 +834,7 @@ let death = null;
 
 function turnRigToward(target) {
   // spin the rig around the head so the player's current view points at target
+  rig.updateMatrixWorld(true);
   camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
   const cur = Math.atan2(-tmpV.x, -tmpV.z), want = Math.atan2(-(target.x - headPos.x), -(target.z - headPos.z));
   const ang = want - cur;
@@ -831,7 +926,7 @@ function updateDeath(dt) {
       const side = new THREE.Vector3(-d.fromDir.z, 0, d.fromDir.x).multiplyScalar(Math.random() < 0.5 ? -1.5 : 1.5);
       detach(g.head, new THREE.Vector3(side.x - d.fromDir.x * 1.5, 3.2, side.z - d.fromDir.z * 1.5));
       g.group.add(part(new THREE.CylinderGeometry(0.09, 0.11, 0.05, 10), goreMat, 0, 1.25, 0.02));
-      monster.skin.color.set(0x2a0000);
+      monster.skin.color.set(0x8a3a32);
     }
     if (GORE && d.stage >= 4 && d.t < 4.2) {         // fountain from the neck
       const neck = new THREE.Vector3(0, 1.27, 0); g.group.localToWorld(neck);
@@ -880,7 +975,7 @@ function restartSoon(s) { restartTimer = s; }
 function doRestart() {
   restartTimer = -1;
   death = null; redVeil.material.opacity = 0; blackVeil.material.opacity = 0; deathLight.intensity = 0;
-  monster.maw.visible = false; monster.skin.color.set(0x0b0a08);
+  monster.maw.visible = false; monster.skin.color.set(MONSTER_SKIN);
   monster.head.rotation.set(0, 0, 0); monster.group.rotation.set(0, 0, 0);
   enterLobby('Back in the lobby');
 }
