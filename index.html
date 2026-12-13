@@ -835,7 +835,12 @@ for (let i = 0; i < 2; i++) {
   grip.addEventListener('disconnected', () => {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
+  const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
+  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); });
+  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); });
+  grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); });
   grip.addEventListener('selectstart', () => {
+    if (state === 'gym') gymGrab(side());
     if (grip.userData.source?.handedness === 'right' && state === 'play') toggleFlashlight();
     if (state === 'caught' || state === 'escaped') restartSoon(0);
   });
@@ -911,6 +916,7 @@ const keysDown = {};
 addEventListener('keydown', (e) => {
   keysDown[e.code] = true;
   if (e.code === 'KeyF' && state === 'play') toggleFlashlight();
+  if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
@@ -1125,18 +1131,21 @@ const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THR
 // If point p is inside the world, return where it should be pushed out to; otherwise null
 function handSurface(p) {
   const q = p.clone(); let hit = false;
-  const ceil = state === 'lobby' ? LH : WALL_H;
+  const room = curRoom();
+  const ceil = room ? room.h : WALL_H;
   if (q.y < HAND_R) { q.y = HAND_R; hit = true; }
   if (q.y > ceil - HAND_R) { q.y = ceil - HAND_R; hit = true; }
-  if (state === 'lobby') {
-    if (q.x < LX0 + HAND_R) { q.x = LX0 + HAND_R; hit = true; }
-    if (q.x > LX1 - HAND_R) { q.x = LX1 - HAND_R; hit = true; }
-    if (q.z < LZ0 + HAND_R) { q.z = LZ0 + HAND_R; hit = true; }
-    if (q.z > LZ1 - HAND_R) { q.z = LZ1 - HAND_R; hit = true; }
-    for (const [x0, x1, z0, z1, top = 0.9] of lobbyBoxes) {      // furniture: walls on the sides, a surface on top
-      if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R) continue;
+  if (room) {
+    if (q.x < room.x0 + HAND_R) { q.x = room.x0 + HAND_R; hit = true; }
+    if (q.x > room.x1 - HAND_R) { q.x = room.x1 - HAND_R; hit = true; }
+    if (q.z < room.z0 + HAND_R) { q.z = room.z0 + HAND_R; hit = true; }
+    if (q.z > room.z1 - HAND_R) { q.z = room.z1 - HAND_R; hit = true; }
+    for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {   // furniture, bleachers, backboards
+      if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R || q.y < bottom - HAND_R) continue;
       const opts = [[top + HAND_R - q.y, 'y', top + HAND_R], [q.x - (x0 - HAND_R), 'x', x0 - HAND_R], [x1 + HAND_R - q.x, 'x', x1 + HAND_R],
-                    [q.z - (z0 - HAND_R), 'z', z0 - HAND_R], [z1 + HAND_R - q.z, 'z', z1 + HAND_R]].sort((a, b) => a[0] - b[0]);
+                    [q.z - (z0 - HAND_R), 'z', z0 - HAND_R], [z1 + HAND_R - q.z, 'z', z1 + HAND_R]];
+      if (bottom > 0.05) opts.push([q.y - (bottom - HAND_R), 'y', bottom - HAND_R]);
+      opts.sort((a, b) => a[0] - b[0]);
       q[opts[0][1]] = opts[0][2]; hit = true;
     }
   } else {
@@ -1202,15 +1211,17 @@ function updateArmMovement(dt) {
   }
   if (body.vel.length() > MAX_SPEED) body.vel.setLength(MAX_SPEED);
   if (body.vel.y > MAX_JUMP_UP) body.vel.y = MAX_JUMP_UP;
-  // feet on the floor
-  if (rig.position.y <= 0) {
-    rig.position.y = 0; if (body.vel.y < 0) body.vel.y = 0;
+  // feet on the floor (or on top of furniture / bleachers)
+  camera.getWorldPosition(headPos);
+  const gy = groundAt(headPos.x, headPos.z, rig.position.y);
+  if (rig.position.y <= gy) {
+    rig.position.y = gy; if (body.vel.y < 0) body.vel.y = 0;
     if (!touching) { const k = Math.max(0, 1 - GROUND_FRICTION * dt); body.vel.x *= k; body.vel.z *= k; }
     if (body.airborne) { play(stepBuf, 0.7, 0.6); body.airborne = false; }
   } else if (!touching) body.airborne = true;
   // head against the ceiling
   camera.getWorldPosition(headPos);
-  const ceil = (state === 'lobby' ? LH : WALL_H) - 0.15;
+  const ceil = (curRoom()?.h ?? WALL_H) - 0.15;
   if (headPos.y > ceil) { rig.position.y -= headPos.y - ceil; if (body.vel.y > 0) body.vel.y = 0; }
   // paws follow the controllers' rotation, sitting where they hit
   rig.updateMatrixWorld(true);
@@ -1270,7 +1281,8 @@ function updatePlayer(dt) {
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
   const p = new THREE.Vector3(headPos.x + move.x, 0, headPos.z + move.z);
-  if (state === 'lobby') collideLobby(p); else { collide(p); collide(p); }
+  const room = curRoom();
+  if (room) collideRoom(room, p); else { collide(p); collide(p); }
   const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
   if (Math.abs(bx) > 1e-4) body.vel.x = 0;
   if (Math.abs(bz) > 1e-4) body.vel.z = 0;
@@ -1289,6 +1301,16 @@ function updatePlayer(dt) {
 
 // ---------- Lobby (also the Hangout room) ----------
 const LX0 = -34, LX1 = -16, LZ0 = 0, LZ1 = 13, LH = 3.4;    // room bounds in metres, away from the maze
+// Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
+const rooms = {};
+function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : null; }
+// highest surface under (x, z) that you're standing on or above
+function groundAt(x, z, y) {
+  const room = curRoom(); let g = 0;
+  if (room) for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes)
+    if (bottom < 0.05 && x > x0 - 0.15 && x < x1 + 0.15 && z > z0 - 0.15 && z < z1 + 0.15 && y >= top - 0.3) g = Math.max(g, top);
+  return g;
+}
 const lobby = new THREE.Group(); scene.add(lobby);
 const lobbyBoxes = [];             // furniture you bump into: [minX, maxX, minZ, maxZ]
 const lobbyDoors = [];             // { mode, x, z, open }
@@ -1375,8 +1397,8 @@ function buildLobby() {
   const modes = [
     { mode: 'Be the Monster', open: false, color: 0x7a1010 },
     { mode: 'Mining', open: false, color: 0x6a5a40 },
-    { mode: 'Normal', open: true, color: 0xd8c460 },
-    { mode: 'Basketball', open: false, color: 0xc0601a },
+    { mode: 'Normal', open: true, color: 0xd8c460, start: () => startNormal() },
+    { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
     { mode: 'Sandbox', open: false, color: 0x3a6ab0 },
   ];
   const frameM = new THREE.MeshLambertMaterial({ color: 0x1e140c });
@@ -1387,9 +1409,9 @@ function buildLobby() {
     box(1.6, 0.18, 0.3, frameM, x, 2.5, z + 0.1, false);
     if (m.open) {
       // a doorway into the yellow halls
-      const hall = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.4), new THREE.MeshBasicMaterial({ map: wallTex, color: 0xfff0a0 }));
+      const hall = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.4), new THREE.MeshBasicMaterial(m.mode === 'Normal' ? { map: wallTex, color: 0xfff0a0 } : { color: 0xc8864a }));
       hall.position.set(x, 1.2, z + 0.03); lobby.add(hall);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffe070, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: m.color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
       glow.scale.set(3, 3.5, 1); glow.position.set(x, 1.3, z + 0.3); lobby.add(glow);
     } else {
       box(1.3, 2.4, 0.06, new THREE.MeshLambertMaterial({ color: m.color }), x, 1.2, z + 0.06, false);
@@ -1409,11 +1431,12 @@ function buildLobby() {
 }
 buildLobby();
 
-function collideLobby(pos) {
-  pos.x = Math.max(LX0 + RADIUS, Math.min(LX1 - RADIUS, pos.x));
-  pos.z = Math.max(LZ0 + RADIUS + 0.2, Math.min(LZ1 - RADIUS, pos.z));
-  for (const [x0, x1, z0, z1, top = 0.9] of lobbyBoxes) {
-    if (rig.position.y > top - 0.25) continue;        // standing on top of it
+rooms.lobby = { x0: LX0, x1: LX1, z0: LZ0, z1: LZ1, h: LH, boxes: lobbyBoxes };
+function collideRoom(room, pos) {
+  pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
+  pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
+  for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {
+    if (rig.position.y > top - 0.25 || bottom > 1.9) continue;   // standing on top of it, or it's overhead
     const cx = Math.max(x0, Math.min(pos.x, x1)), cz = Math.max(z0, Math.min(pos.z, z1));
     const dx = pos.x - cx, dz = pos.z - cz, d = Math.hypot(dx, dz);
     if (d < RADIUS && d > 1e-5) { pos.x += dx / d * (RADIUS - d); pos.z += dz / d * (RADIUS - d); }
@@ -1423,7 +1446,7 @@ function collideLobby(pos) {
 let lobbyNoteTimer = 0;
 function enterLobby(text) {
   state = 'lobby'; resetBody();
-  level.visible = false; lobby.visible = true;
+  level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
   scene.fog.density = 0.015; ambient.intensity = 0.9; flashlightOn = false;
@@ -1437,7 +1460,7 @@ function enterLobby(text) {
 }
 function startNormal() {
   poolLights.forEach(l => { l.color.set(0xfff0c4); l.distance = 9; });
-  scene.fog.density = 0.06; lobby.visible = false; level.visible = true;
+  scene.fog.density = 0.06; lobby.visible = false; level.visible = true; gym.visible = false;
   buildLevel(); resetBody(); state = 'play'; yaw = rig.rotation.y;
   showMessage('Find 3 keys. Find the exit.\nDo not let it see you.', 5, '#e8d77a');
 }
@@ -1447,11 +1470,268 @@ function updateLobby(dt) {
   lobbyNoteTimer -= dt;
   for (const d of lobbyDoors) {
     if (Math.abs(headPos.x - d.x) < 0.75 && headPos.z - d.z < 0.95) {
-      if (d.open) { play(chimeBuf, 0.8, 0.6); startNormal(); return; }
+      if (d.open) { play(chimeBuf, 0.8, 0.6); d.start(); return; }
       if (lobbyNoteTimer <= 0) { showMessage(`${d.mode} is coming soon`, 2, '#e8e0c8'); lobbyNoteTimer = 2.5; }
     }
   }
-  desktopHud.textContent = 'Lobby: walk into the NORMAL door to play';
+  desktopHud.textContent = 'Lobby: walk into the NORMAL or BASKETBALL door to play';
+}
+
+
+// ---------- Basketball gym ----------
+// An old school gym off the lobby: photo wood court with painted lines, block walls, bleachers you can climb,
+// high-bay lights, two hoops with nets, a real bouncing ball and a scoreboard.
+const GX0 = 100, GX1 = 126, GZ0 = 0, GZ1 = 16, GH = 7.5;
+const COURT = { x0: 101, x1: 125, z0: 0.8, z1: 12.6 }, CZ = (0.8 + 12.6) / 2;
+const RIM_Y = 3.05, RIM_R = 0.23, BALL_R = 0.12;
+const gym = new THREE.Group(); scene.add(gym); gym.visible = false;
+const gymBoxes = [], gymLamps = [];
+const hoops = [];                    // { rim: Vector3, dir: +1/-1 (which way the hoop faces) }
+const woodTex2 = canvasTex(256, 256, (g, w, h) => {
+  for (let x = 0; x < w; x += 16) { g.fillStyle = `hsl(32, 45%, ${48 + Math.random() * 10}%)`; g.fillRect(x, 0, 15, h); g.fillStyle = '#6a4a28'; g.fillRect(x + 15, 0, 1, h); }
+}, [24 / 2, 11.8 / 2]);
+const courtMat = new THREE.MeshStandardMaterial({ map: woodTex2, roughness: 0.35 });          // glossy varnished court
+const gymWallMat = new THREE.MeshStandardMaterial({ color: 0xc8c8b8, roughness: 0.9 });
+const benchMat = new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.6 });
+photo(courtMat, 'wood_floor', [8, 4], [1.25, 1.05, 0.8]);
+photo(gymWallMat, 'painted_brick', [6, 2.2], [1.05, 1.08, 1.0]);
+photo(benchMat, 'wood_floor_worn', [8, 0.5], [1, 0.95, 0.85]);
+
+function gymBox(w, h, d, mat, x, y, z, solid = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); gym.add(m);
+  if (solid) gymBoxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h / 2, Math.max(0, y - h / 2)]);
+  return m;
+}
+function courtLines() {
+  const W = 2048, H = 1024, sx = W / 24, sz = H / 11.8;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const X = (m) => m * sx, Z = (m) => m * sz;
+  g.lineWidth = 5; g.strokeStyle = 'rgba(245,245,240,0.92)';
+  g.strokeRect(3, 3, W - 6, H - 6);
+  g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke();
+  g.beginPath(); g.ellipse(W / 2, H / 2, X(1.8), Z(1.8), 0, 0, 7); g.stroke();
+  for (const side of [0, 1]) {
+    const bx = side ? W : 0, s = side ? -1 : 1, rimX = bx + s * X(1.58);
+    g.fillStyle = 'rgba(120,20,25,0.55)'; g.fillRect(side ? W - X(5.8) : 0, H / 2 - Z(2.45), X(5.8), Z(4.9));   // painted key
+    g.strokeRect(side ? W - X(5.8) : 0, H / 2 - Z(2.45), X(5.8), Z(4.9));
+    g.beginPath(); g.ellipse(bx + s * X(5.8), H / 2, X(1.8), Z(1.8), 0, side ? Math.PI / 2 : -Math.PI / 2, side ? Math.PI * 1.5 : Math.PI / 2); g.stroke();
+    // three-point line: straight near the sidelines, then an arc of 6 m around the rim
+    const a = Math.asin(Math.min(1, (5.9 - 0.9) / 6.0));
+    g.beginPath(); g.moveTo(bx, Z(0.9)); g.lineTo(rimX + s * X(6 * Math.cos(a)), Z(0.9)); g.stroke();
+    g.beginPath(); g.moveTo(bx, H - Z(0.9)); g.lineTo(rimX + s * X(6 * Math.cos(a)), H - Z(0.9)); g.stroke();
+    g.beginPath();
+    for (let t = -a; t <= a + 1e-3; t += 0.02) { const px = rimX + s * X(6 * Math.cos(t)), pz = H / 2 + Z(6 * Math.sin(t)); t === -a ? g.moveTo(px, pz) : g.lineTo(px, pz); }
+    g.stroke();
+  }
+  g.font = 'bold 90px sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(120,20,25,0.6)'; g.fillText('LOST FLOORS', W / 2, H / 2 + 30);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+const scoreboard = (() => { const c = document.createElement('canvas'); c.width = 512; c.height = 256; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return { c, g: c.getContext('2d'), t }; })();
+let gymScore = 0, gymShots = 0, gymMakes = 0, gymLast = '';
+function drawScoreboard() {
+  const { g, c, t } = scoreboard;
+  g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ff3a2a'; g.font = 'bold 120px monospace'; g.textAlign = 'center'; g.fillText(String(gymScore).padStart(3, '0'), 256, 130);
+  g.fillStyle = '#ffd040'; g.font = 'bold 34px sans-serif'; g.fillText(`MADE ${gymMakes} / ${gymShots} SHOTS`, 256, 190);
+  g.fillStyle = '#7fd0ff'; g.font = 'bold 30px sans-serif'; g.fillText(gymLast, 256, 236);
+  t.needsUpdate = true;
+}
+function buildGym() {
+  const W = GX1 - GX0, D = GZ1 - GZ0, cx = (GX0 + GX1) / 2, cz = (GZ0 + GZ1) / 2;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), courtMat); floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); gym.add(floor);
+  const lines = new THREE.Mesh(new THREE.PlaneGeometry(24, 11.8), new THREE.MeshStandardMaterial({ map: courtLines(), transparent: true, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2 }));
+  lines.rotation.x = -Math.PI / 2; lines.position.set(113, 0.003, CZ); gym.add(lines);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: 0x2a2a28, roughness: 1 }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, GH, cz); gym.add(ceil);
+  [[cx, GZ0, W, 0], [cx, GZ1, W, Math.PI], [GX0, cz, D, Math.PI / 2], [GX1, cz, D, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, GH), gymWallMat); m.position.set(x, GH / 2, z); m.rotation.y = ry; gym.add(m);
+  });
+  // steel roof trusses
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.5, metalness: 0.6 });
+  for (let x = GX0 + 2; x < GX1; x += 4) gymBox(0.25, 0.45, D, steel, x, GH - 0.35, cz, false);
+  gymBox(W, 0.2, 0.2, steel, cx, GH - 0.7, cz, false);
+  // high-bay lamps
+  const lampBody = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.4, metalness: 0.7 });
+  const lampFace = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+  for (const x of [106, 113, 120]) for (const z of [3.5, 10]) {
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.45, 0.4, 16, 1, true), lampBody); shade.position.set(x, GH - 1.2, z); gym.add(shade);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.43, 16), lampFace); face.rotation.x = Math.PI / 2; face.position.set(x, GH - 1.41, z); gym.add(face);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff0d0, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(2.2, 2.2, 1); halo.position.set(x, GH - 1.5, z); gym.add(halo);
+    gymLamps.push(new THREE.Vector3(x, GH - 1.6, z));
+  }
+  // wall pads behind each hoop
+  const pad = new THREE.MeshStandardMaterial({ color: 0x1d3f8a, roughness: 0.8 });
+  gymBox(0.12, 2, 6, pad, GX0 + 0.06, 1.2, CZ, false); gymBox(0.12, 2, 6, pad, GX1 - 0.06, 1.2, CZ, false);
+  // bleachers along the back wall: 4 rows you can sit on or climb
+  for (let i = 0; i < 4; i++) {
+    const z0 = 12.8 + i * 0.8, top = 0.45 * (i + 1);
+    gymBox(14, top, 0.8, benchMat, 113, top / 2, z0 + 0.4);
+  }
+  // hoops
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.2, transparent: true, opacity: 0.92 });
+  const orange = new THREE.MeshStandardMaterial({ color: 0xff5a10, roughness: 0.35, metalness: 0.5 });
+  const netMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f8, roughness: 0.9, wireframe: true });
+  for (const [base, s] of [[COURT.x0, 1], [COURT.x1, -1]]) {
+    const boardX = base + s * 1.2, rimX = boardX + s * (0.15 + RIM_R);
+    gymBox(0.15, 3.5, 0.15, steel, base - s * 0.6, 1.75, CZ);                                   // pole
+    gymBox(Math.abs(boardX - (base - s * 0.6)), 0.12, 0.12, steel, (boardX + base - s * 0.6) / 2, 3.3, CZ);   // arm
+    gymBox(0.05, 1.05, 1.8, white, boardX, 3.425, CZ);                                            // backboard
+    const sq = new THREE.Mesh(new THREE.PlaneGeometry(0.59, 0.45), new THREE.MeshBasicMaterial({ color: 0xff3a10, wireframe: true }));
+    sq.position.set(boardX + s * 0.03, 3.25, CZ); sq.rotation.y = s * Math.PI / 2; gym.add(sq);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(RIM_R, 0.01, 8, 32), orange); rim.rotation.x = Math.PI / 2; rim.position.set(rimX, RIM_Y, CZ); gym.add(rim);
+    const net = new THREE.Mesh(new THREE.CylinderGeometry(RIM_R, RIM_R * 0.6, 0.42, 12, 3, true), netMat); net.position.set(rimX, RIM_Y - 0.21, CZ); gym.add(net);
+    hoops.push({ rim: new THREE.Vector3(rimX, RIM_Y, CZ), s, net });
+  }
+  // scoreboard on the front wall
+  gymBox(3.2, 1.6, 0.2, new THREE.MeshStandardMaterial({ color: 0x111111 }), 113, 5, GZ0 + 0.1, false);
+  const sb = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), new THREE.MeshBasicMaterial({ map: scoreboard.t })); sb.position.set(113, 5, GZ0 + 0.21); gym.add(sb);
+  // exit door back to the lobby
+  const frameM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
+  gymBox(0.12, 2.4, 0.2, frameM, 107.3, 1.2, GZ0 + 0.1, false); gymBox(0.12, 2.4, 0.2, frameM, 108.7, 1.2, GZ0 + 0.1, false);
+  gymBox(1.52, 0.12, 0.2, frameM, 108, 2.4, GZ0 + 0.1, false);
+  const doorway = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.35), new THREE.MeshBasicMaterial({ color: 0x3a2a18 })); doorway.position.set(108, 1.18, GZ0 + 0.02); gym.add(doorway);
+  const exitSign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); exitSign.position.set(108, 2.7, GZ0 + 0.03); gym.add(exitSign);
+  drawScoreboard();
+}
+buildGym();
+rooms.gym = { x0: GX0, x1: GX1, z0: GZ0, z1: GZ1, h: GH, boxes: gymBoxes };
+
+// The ball
+const ballTex = canvasTex(512, 256, (g, w, h) => {
+  g.fillStyle = '#c4561a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '90,30,5' : '230,120,60'},0.25)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  g.strokeStyle = '#1a1208'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+  for (const x of [0, w / 4, w / 2, 3 * w / 4]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+});
+const ballNormal = normalFrom(256, (g, w, h) => { for (let i = 0; i < 20000; i++) { g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1.2, 0, 7); g.fill(); } }, [2, 1], 2);
+const ball = {
+  mesh: new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 20), new THREE.MeshStandardMaterial({ map: ballTex, normalMap: ballNormal, roughness: 0.7 })),
+  v: new THREE.Vector3(), held: null, shotFrom: null, prevY: 0, idle: 0,
+};
+gym.add(ball.mesh);
+const pawVel = { left: [], right: [] }, pawPrev = { left: new THREE.Vector3(), right: new THREE.Vector3() };
+const avgVel = (arr) => { const v = new THREE.Vector3(); arr.forEach(a => v.add(a)); return arr.length ? v.divideScalar(arr.length) : v; };
+const clangBuf = noiseBuffer(0.6, (t) => (Math.sin(t * 2 * Math.PI * 620) + Math.sin(t * 2 * Math.PI * 1480) * 0.6) * Math.exp(-t * 7) * 0.4);
+function resetBall() { ball.held = null; ball.mesh.position.set(110, BALL_R, CZ); ball.v.set(0, 0, 0); ball.shotFrom = null; }
+
+function startBasketball() {
+  state = 'gym'; resetBody();
+  level.visible = false; lobby.visible = false; gym.visible = true;
+  poolLights.forEach((l, i) => { const p = gymLamps[[0, 2, 3, 5][i]]; l.position.copy(p); l.intensity = 55; l.distance = 0; l.color.set(0xfff4e4); });
+  scene.fog.density = 0.008; ambient.intensity = 0.8; flashlightOn = false;
+  monster.group.position.set(9999, 0, 9999);
+  gymScore = gymShots = gymMakes = 0; gymLast = 'FIRST TO 21?'; drawScoreboard(); resetBall();
+  camera.getWorldPosition(headPos);
+  rig.position.x += 112.5 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(102, 0, CZ));
+  else { rig.rotation.y = Math.PI / 2; yaw = Math.PI / 2; pitch = 0; }
+  showMessage(renderer.xr.isPresenting ? 'Grab the ball with grip or trigger.\nThrow it like a real ball.' : 'Press E to pick up the ball,\nE again to shoot.', 5, '#ffd8a0');
+}
+function gymGrab(side) {
+  if (ball.held || !paws[side]?.visible) return;
+  if (paws[side].position.distanceTo(ball.mesh.position) < 0.32) {
+    ball.held = side; controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
+  }
+}
+function gymRelease(side) {
+  if (ball.held !== side) return;
+  ball.held = null;
+  ball.v.copy(avgVel(pawVel[side])).multiplyScalar(1.3);      // a little throw assist
+  ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard();
+}
+function deskGrabOrThrow() {
+  camera.getWorldPosition(headPos);
+  if (ball.held === 'desk') {
+    camera.getWorldDirection(tmpV);
+    ball.held = null; ball.v.copy(tmpV).multiplyScalar(7.2); ball.v.y += 3.2;
+    ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard();
+  } else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) ball.held = 'desk';
+}
+function scored(hoop) {
+  const far = ball.shotFrom && Math.hypot(ball.shotFrom.x - hoop.rim.x, ball.shotFrom.z - hoop.rim.z) > 6.0;
+  const pts = far ? 3 : 2;
+  gymScore += pts; gymMakes++; gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
+  drawScoreboard(); play(chimeBuf, 1, far ? 1.25 : 1);
+  showMessage(`+${pts}`, 1.2, far ? '#7fd0ff' : '#ffd040');
+  ball.shotFrom = null;
+}
+function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
+  const c = new THREE.Vector3(Math.max(x0, Math.min(p.x, x1)), Math.max(bottom, Math.min(p.y, top)), Math.max(z0, Math.min(p.z, z1)));
+  const d = p.distanceTo(c);
+  if (d >= BALL_R) return false;
+  const n = d > 1e-6 ? p.clone().sub(c).divideScalar(d) : new THREE.Vector3(0, 1, 0);
+  p.copy(c).addScaledVector(n, BALL_R);
+  const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -(1 + e) * vn); if (-vn > 1) play(thumpBuf, Math.min(1, -vn * 0.15), 1.6); }
+  return true;
+}
+function updateBall(dt) {
+  const p = ball.mesh.position, v = ball.v;
+  if (ball.held === 'desk') { p.copy(camera.localToWorld(new THREE.Vector3(0.1, -0.25, -0.55))); v.set(0, 0, 0); return; }
+  if (ball.held) { p.copy(paws[ball.held].localToWorld(new THREE.Vector3(0, -0.15, -0.02))); v.copy(avgVel(pawVel[ball.held])); ball.mesh.rotation.y += dt; return; }
+  const steps = 3, h = dt / steps;
+  for (let k = 0; k < steps; k++) {
+    ball.prevY = p.y;
+    v.y -= 9.8 * h; p.addScaledVector(v, h);
+    // floor (bounce with the classic dribble sound)
+    if (p.y < BALL_R) { p.y = BALL_R; if (v.y < 0) { if (-v.y > 0.6) play(thumpBuf, Math.min(1, -v.y * 0.2), 1.3); v.y = -v.y * 0.78; v.x *= 0.97; v.z *= 0.97; } }
+    if (Math.abs(v.y) < 0.3 && p.y < BALL_R + 0.01) { const f = Math.max(0, 1 - 0.6 * h); v.x *= f; v.z *= f; }   // rolling friction
+    if (p.y > GH - BALL_R) { p.y = GH - BALL_R; v.y = -Math.abs(v.y) * 0.5; }
+    if (p.x < GX0 + BALL_R) { p.x = GX0 + BALL_R; v.x = Math.abs(v.x) * 0.6; }
+    if (p.x > GX1 - BALL_R) { p.x = GX1 - BALL_R; v.x = -Math.abs(v.x) * 0.6; }
+    if (p.z < GZ0 + BALL_R) { p.z = GZ0 + BALL_R; v.z = Math.abs(v.z) * 0.6; }
+    if (p.z > GZ1 - BALL_R) { p.z = GZ1 - BALL_R; v.z = -Math.abs(v.z) * 0.6; }
+    for (const [x0, x1, z0, z1, top, bottom] of gymBoxes) ballVsBox(p, v, x0, x1, z0, z1, top, bottom, 0.6);
+    for (const hoop of hoops) {
+      const r = hoop.rim, dx = p.x - r.x, dz = p.z - r.z, dh = Math.hypot(dx, dz);
+      // rim: the closest point on the ring
+      const q = dh > 1e-6 ? new THREE.Vector3(r.x + dx / dh * RIM_R, r.y, r.z + dz / dh * RIM_R) : new THREE.Vector3(r.x + RIM_R, r.y, r.z);
+      const d = p.distanceTo(q);
+      if (d < BALL_R + 0.012) {
+        const n = p.clone().sub(q).divideScalar(Math.max(d, 1e-6)); p.copy(q).addScaledVector(n, BALL_R + 0.012);
+        const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.5 * vn); v.x += rnd(-0.08, 0.08); v.z += rnd(-0.08, 0.08); if (-vn > 0.8) play(clangBuf, Math.min(1, -vn * 0.3), 1); }
+      }
+      // net slows the ball
+      if (dh < RIM_R && p.y < r.y && p.y > r.y - 0.45) { const f = Math.max(0, 1 - 5 * h); v.x *= f; v.z *= f; hoop.net.scale.set(1.05, 1.08, 1.05); }
+      // through the hoop, going down
+      if (ball.prevY >= r.y && p.y < r.y && dh < RIM_R - BALL_R * 0.4 && v.y < 0) scored(hoop);
+    }
+  }
+  // paws knock the ball around (dribbling, slapping, blocking)
+  for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) continue;
+    const pp = paws[sd].position, d = p.distanceTo(pp);
+    if (d < BALL_R + 0.05 && d > 1e-6) {
+      const n = p.clone().sub(pp).divideScalar(d); p.copy(pp).addScaledVector(n, BALL_R + 0.05);
+      const rel = avgVel(pawVel[sd]).sub(v).dot(n); if (rel > 0) v.addScaledVector(n, rel * 1.15);
+    }
+  }
+  // your body pushes it
+  camera.getWorldPosition(headPos);
+  const bx = p.x - headPos.x, bz = p.z - headPos.z, bd = Math.hypot(bx, bz);
+  if (bd < 0.3 + BALL_R && p.y < headPos.y && bd > 1e-6) { p.x = headPos.x + bx / bd * (0.3 + BALL_R); p.z = headPos.z + bz / bd * (0.3 + BALL_R); v.x += bx / bd * 0.5; v.z += bz / bd * 0.5; }
+  // roll
+  ball.mesh.rotation.x += v.z * dt / BALL_R; ball.mesh.rotation.z -= v.x * dt / BALL_R;
+  hoops.forEach(hp => hp.net.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2));
+}
+let gymFlicker = 0;
+function updateGym(dt) {
+  updatePlayer(dt);
+  for (const sd of ['left', 'right']) {          // paw speed, for throwing and slapping
+    if (!paws[sd].visible) { pawVel[sd].length = 0; continue; }
+    const v = paws[sd].position.clone().sub(pawPrev[sd]).divideScalar(Math.max(dt, 1e-3));
+    if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
+    pawPrev[sd].copy(paws[sd].position);
+  }
+  updateBall(dt);
+  // one tired lamp flickers now and then
+  gymFlicker -= dt;
+  poolLights[3].intensity = gymFlicker > 0 ? (Math.random() < 0.5 ? 8 : 55) : 55;
+  if (Math.random() < 0.002) gymFlicker = rnd(0.3, 1.2);
+  camera.getWorldPosition(headPos);
+  if (Math.abs(headPos.x - 108) < 0.75 && headPos.z - GZ0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = `Basketball: E to grab / shoot · Score ${gymScore} · Made ${gymMakes}/${gymShots}`;
 }
 
 // ---------- Main loop ----------
@@ -1521,6 +1801,7 @@ function tick() {
   }
 
   if (state === 'lobby') updateLobby(dt);
+  if (state === 'gym') updateGym(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
@@ -1538,7 +1819,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
