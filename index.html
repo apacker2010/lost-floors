@@ -1783,19 +1783,27 @@ const PROP_TYPES = {
   barrel:  { label: 'BARREL', half: [0.3, 0.45, 0.3], mass: 12, cyl: true, make: () => new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 20), barrelMat) },
   ball:    { label: 'BALL', radius: BALL_R, mass: 0.6, make: () => new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 16), ball.mesh.material) },
   monster: { label: 'MONSTER', half: [0.3, 1.3, 0.2], mass: 60, make: () => { const g = new THREE.Group(); const m = makeMonster(); m.group.position.y = -1.3; g.add(m.group); g.userData.monster = m; return g; } },
+  spikes:  { label: 'SPIKES', trap: true, fixed: true, half: [0.6, 0.15, 0.6], mass: 0, make: () => makeTrap('spikes') },
+  saw:     { label: 'SAW', trap: true, fixed: true, half: [0.55, 0.65, 0.25], mass: 0, parts: [[[0.35, 0.05, 0.25], [0, -0.6, 0]], [[0.05, 0.2, 0.05], [0, -0.35, 0]], [[0.55, 0.55, 0.03], [0, 0.1, 0]]], make: () => makeTrap('saw') },
+  crusher: { label: 'CRUSHER', trap: true, fixed: true, button: true, half: [0.7, 1.4, 0.7], mass: 0, parts: [[[0.05, 1.4, 0.05], [0.65, 0, 0.65]], [[0.05, 1.4, 0.05], [-0.65, 0, 0.65]], [[0.05, 1.4, 0.05], [0.65, 0, -0.65]], [[0.05, 1.4, 0.05], [-0.65, 0, -0.65]], [[0.7, 0.1, 0.7], [0, 1.3, 0]]], make: () => makeTrap('crusher') },
+  flames:  { label: 'FLAMES', trap: true, fixed: true, button: true, half: [0.4, 0.06, 0.4], mass: 0, make: () => makeTrap('flames') },
+  button:  { label: 'RED BUTTON', trap: true, fixed: true, half: [0.22, 0.55, 0.22], mass: 0, make: () => makeTrap('button') },
+  gib:     { hidden: true, radius: 0.07, mass: 0.3, make: () => new THREE.Mesh(new THREE.IcosahedronGeometry(0.08, 1), goreMat) },
   gopher:  { label: 'GOPHER', half: [0.32, 0.8, 0.28], mass: 15, make: () => { const g = new THREE.Group(); const m = makeGopher(); m.group.position.y = -0.8; g.add(m.group); return g; } },
 };
 function spawnProp(type, pos, quat, frozen = false) {
   const T = PROP_TYPES[type];
-  const shape = T.radius ? new CANNON.Sphere(T.radius) : T.cyl ? new CANNON.Cylinder(T.half[0], T.half[0], T.half[1] * 2, 14) : new CANNON.Box(new CANNON.Vec3(...T.half));
-  const body = new CANNON.Body({ mass: frozen ? 0 : T.mass, shape, linearDamping: 0.05, angularDamping: 0.2 });
+  if (T.fixed) frozen = true;
+  const body = new CANNON.Body({ mass: frozen ? 0 : T.mass, linearDamping: 0.05, angularDamping: 0.2 });
+  if (T.parts) for (const [h, o] of T.parts) body.addShape(new CANNON.Box(new CANNON.Vec3(...h)), new CANNON.Vec3(...o));
+  else body.addShape(T.radius ? new CANNON.Sphere(T.radius) : T.cyl ? new CANNON.Cylinder(T.half[0], T.half[0], T.half[1] * 2, 14) : new CANNON.Box(new CANNON.Vec3(...T.half)));
   body.position.set(pos.x, pos.y, pos.z); if (quat) body.quaternion.set(quat.x, quat.y, quat.z, quat.w);
   if (type === 'ball') { body.material = new CANNON.Material({ restitution: 0.75 }); }
   body.addEventListener('collide', (e) => { const v = Math.abs(e.contact.getImpactVelocityAlongNormal()); if (v > 1.5 && sbSoundCd <= 0) { play(type === 'barrel' ? clangBuf : thumpBuf, Math.min(1, v * 0.12), type === 'ball' ? 1.3 : 0.8); sbSoundCd = 0.05; } });
   world.addBody(body);
   const obj = T.make(); obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   sandbox.add(obj);
-  const p = { type, body, obj, frozen, held: null };
+  const p = { type, body, obj, frozen, held: null, trap: { t: 99, on: false } };
   props.push(p); sbDirty = 1;
   return p;
 }
@@ -1804,9 +1812,9 @@ function removeProp(p) {
   world.removeBody(p.body); sandbox.remove(p.obj); props.splice(props.indexOf(p), 1); sbDirty = 1;
   play(splatBuf, 0.5, 1.6);
 }
-function clearProps() { while (props.length) removeProp(props[0]); }
+function clearProps() { while (props.length) removeProp(props[0]); for (const m of sbSplats) sandbox.remove(m); sbSplats.length = 0; }
 function saveBuild() {
-  try { localStorage.setItem('lostfloors.sandbox', JSON.stringify(props.filter(p => !p.held).map(p => ({ t: p.type, p: p.body.position.toArray(), q: p.body.quaternion.toArray(), f: p.frozen })))); return true; } catch { return false; }
+  try { localStorage.setItem('lostfloors.sandbox', JSON.stringify(props.filter(p => !p.held && p.type !== 'gib').map(p => ({ t: p.type, p: p.body.position.toArray(), q: p.body.quaternion.toArray(), f: p.frozen })))); return true; } catch { return false; }
 }
 function loadBuild() {
   let data = []; try { data = JSON.parse(localStorage.getItem('lostfloors.sandbox') || '[]'); } catch {}
@@ -1838,7 +1846,7 @@ function buildSandbox() {
   const panel = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.3, 0.1), new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.6, metalness: 0.4 }));
   panel.position.set(cx, 1.45, SZ0 + 0.05); sandbox.add(panel);
   const title = textPlane('SPAWNER  ·  slap a button', 5, 0.35, '#ffd040', 'rgba(0,0,0,0)', 70); title.position.set(cx, 2.4, SZ0 + 0.11); sandbox.add(title);
-  const entries = [...Object.keys(PROP_TYPES).map(t => ({ id: t, label: PROP_TYPES[t].label, color: '#2d6cdf' })),
+  const entries = [...Object.keys(PROP_TYPES).filter(t => !PROP_TYPES[t].trap && !PROP_TYPES[t].hidden).map(t => ({ id: t, label: PROP_TYPES[t].label, color: '#2d6cdf' })),
     { id: 'freeze', label: 'FREEZE: OFF', color: '#3a8a3a' }, { id: 'save', label: 'SAVE', color: '#8a7a2a' }, { id: 'load', label: 'LOAD', color: '#8a5a2a' }, { id: 'clear', label: 'CLEAR ALL', color: '#a02020' }];
   entries.forEach((en, i) => {
     const row = i < 7 ? 0 : 1, col = row ? i - 7 : i, n = row ? 4 : 7;
@@ -1846,6 +1854,16 @@ function buildSandbox() {
     const mesh = textPlane(en.label, 1.2, 0.55, '#fff', en.color, 70); mesh.position.set(x, y, SZ0 + 0.12); sandbox.add(mesh);
     sbPads.push({ ...en, x, y, mesh });
   });
+  // death trap panel
+  const tpanel = new THREE.Mesh(new THREE.BoxGeometry(8, 1.6, 0.1), new THREE.MeshStandardMaterial({ color: 0x2a1010, roughness: 0.6, metalness: 0.4 }));
+  tpanel.position.set(228.6, 1.6, SZ0 + 0.05); sandbox.add(tpanel);
+  const ttitle = textPlane('DEATH TRAPS', 4, 0.35, '#ff4040', 'rgba(0,0,0,0)', 70); ttitle.position.set(228.6, 2.2, SZ0 + 0.11); sandbox.add(ttitle);
+  ['spikes', 'saw', 'crusher', 'flames', 'button'].forEach((id, i) => {
+    const x = 228.6 + (i - 2) * 1.5, y = 1.45;
+    const mesh = textPlane(PROP_TYPES[id].label, 1.35, 0.55, '#fff', id === 'button' ? '#d01010' : '#7a1a1a', 64); mesh.position.set(x, y, SZ0 + 0.12); sandbox.add(mesh);
+    sbPads.push({ id, label: PROP_TYPES[id].label, x, y, mesh });
+  });
+  const tnote = textPlane('red button sets off crushers + flames', 4, 0.25, '#ffb0b0', 'rgba(0,0,0,0)', 50); tnote.position.set(228.6, 0.95, SZ0 + 0.11); sandbox.add(tnote);
   // door back to the lobby
   const frameM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(SX0 + 2, 1.2, SZ0 + 0.05); sandbox.add(door);
@@ -1906,7 +1924,7 @@ function holdProp(p, holder, anchorObj) {
 }
 function dropProp(p, vel) {
   p.held = null;
-  if (sbFreeze) { p.frozen = true; p.body.type = CANNON.Body.STATIC; p.body.mass = 0; p.body.velocity.set(0, 0, 0); p.body.angularVelocity.set(0, 0, 0); }
+  if (sbFreeze || PROP_TYPES[p.type].fixed) { p.frozen = true; p.body.type = CANNON.Body.STATIC; p.body.mass = 0; p.body.velocity.set(0, 0, 0); p.body.angularVelocity.set(0, 0, 0); }
   else { p.frozen = false; p.body.type = CANNON.Body.DYNAMIC; p.body.mass = PROP_TYPES[p.type].mass; p.body.updateMassProperties(); p.body.velocity.set(vel.x, vel.y, vel.z); p.body.wakeUp(); }
   p.body.updateMassProperties(); sbDirty = 1;
 }
@@ -1928,8 +1946,9 @@ function lookedAtProp() {
   return props.find(p => { let o = hits[0].object; while (o) { if (o === p.obj) return true; o = o.parent; } return false; });
 }
 function sbKey(code) {
-  const keyMap = { Digit1: 'crate', Digit2: 'wall', Digit3: 'plank', Digit4: 'barrel', Digit5: 'ball', Digit6: 'monster', Digit7: 'gopher', KeyG: 'freeze', KeyK: 'save', KeyL: 'load', KeyC: 'clear' };
+  const keyMap = { Digit1: 'crate', Digit2: 'wall', Digit3: 'plank', Digit4: 'barrel', Digit5: 'ball', Digit6: 'monster', Digit7: 'gopher', Digit8: 'spikes', Digit9: 'saw', Digit0: 'crusher', Minus: 'flames', Equal: 'button', KeyG: 'freeze', KeyK: 'save', KeyL: 'load', KeyC: 'clear' };
   if (keyMap[code]) { pressPad(keyMap[code]); return; }
+  if (code === 'KeyB') { triggerTraps(); return; }
   const held = props.find(p => p.held === 'desk');
   camera.getWorldDirection(tmpV);
   if (code === 'KeyE') { if (held) dropProp(held, tmpV.clone().multiplyScalar(1)); else { const p = lookedAtProp(); if (p) holdProp(p, 'desk', camera); } }
@@ -1944,16 +1963,17 @@ function startSandbox() {
   scene.fog.density = 0.006; ambient.intensity = 0.8; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
   if (!props.length) { const n = loadBuild(); if (!n) { spawnProp('crate', new THREE.Vector3(216, 0.3, 6)); spawnProp('crate', new THREE.Vector3(216, 0.9, 6)); spawnProp('barrel', new THREE.Vector3(219, 0.45, 6)); } }
-  camera.getWorldPosition(headPos);
-  rig.position.x += (SX0 + SX1) / 2 - headPos.x; rig.position.z += 3.2 - headPos.z;
-  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3((SX0 + SX1) / 2, 0, 0));
-  else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
+  sbRespawn(); sbDead = 0; sbSafe = 1; redVeil.material.opacity = 0;
   showMessage(renderer.xr.isPresenting ? 'Slap a button to spawn things.\nGrip to grab. A/X while holding deletes.' : '1-7 spawn · E grab/drop · T throw · R rotate · Q delete · G freeze', 6, '#9cf');
 }
-function leaveSandbox() { saveBuild(); for (const p of props) if (p.held) dropProp(p, new THREE.Vector3()); sandbox.visible = false; }
+function leaveSandbox() { sbDead = 0; redVeil.material.opacity = 0; saveBuild(); for (const p of props) if (p.held) dropProp(p, new THREE.Vector3()); sandbox.visible = false; }
 
 function updateSandbox(dt) {
-  updatePlayer(dt);
+  if (sbDead > 0) {                                   // you died: red, then back to the start
+    sbDead -= dt; redVeil.material.opacity = Math.min(0.9, sbDead * 0.7);
+    if (sbDead <= 0) { redVeil.material.opacity = 0; sbRespawn(); sbSafe = 1.5; }
+  } else updatePlayer(dt);
+  sbSafe -= dt;
   sbSoundCd -= dt; sbPadCd -= dt;
   camera.getWorldPosition(headPos);
   for (const sd of ['left', 'right']) {          // paw speed
@@ -1963,6 +1983,7 @@ function updateSandbox(dt) {
     pawPrev[sd].copy(paws[sd].position);
     const pb = pawBodies[sd]; pb.position.copy(paws[sd].position); pb.velocity.copy(avgVel(pawVel[sd]));
     // slap a spawner button
+    if (sbDead > 0) continue;
     if (sbPadCd <= 0) for (const pad of sbPads) if (Math.abs(paws[sd].position.x - pad.x) < 0.6 && Math.abs(paws[sd].position.y - pad.y) < 0.28 && paws[sd].position.z - SZ0 < 0.25) {
       pressPad(pad.id); sbPadCd = 0.7; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 50); break;
     }
@@ -1981,19 +2002,192 @@ function updateSandbox(dt) {
     p.body.velocity.set((tmpS.x - prev.x) / dt, (tmpS.y - prev.y) / dt, (tmpS.z - prev.z) / dt);
   }
   world.fixedStep(1 / 60, dt);
+  updateTraps(dt);
   // sync meshes; build the list of surfaces you can climb and stand on
   const boxes = rooms.sandbox.boxes; boxes.length = 0;
   for (const p of props) {
     p.obj.position.copy(p.body.position); p.obj.quaternion.copy(p.body.quaternion);
     if (p.body.position.y < -5) { p.body.position.set(p.body.position.x, 2, p.body.position.z); p.body.velocity.set(0, 0, 0); }
-    if (!p.held) { p.body.updateAABB(); const lo = p.body.aabb.lowerBound, hi = p.body.aabb.upperBound; boxes.push([lo.x, hi.x, lo.z, hi.z, hi.y, Math.max(0, lo.y)]); }
+    if (!p.held && p.type !== 'gib') p.body.shapes.forEach((sh, i) => {     // each solid piece is something you can bump into or stand on
+      const wp = p.body.pointToWorldFrame(p.body.shapeOffsets[i]), wq = p.body.quaternion.mult(p.body.shapeOrientations[i]);
+      sh.calculateWorldAABB(wp, wq, aabbLo, aabbHi); boxes.push([aabbLo.x, aabbHi.x, aabbLo.z, aabbHi.z, aabbHi.y, Math.max(0, aabbLo.y)]);
+    });
     const m = p.obj.userData.monster;                // spawned monsters slowly turn their heads to watch you
     if (m) { const local = p.obj.worldToLocal(headPos.clone()); m.head.rotation.y += (Math.max(-1.2, Math.min(1.2, Math.atan2(local.x, local.z))) - m.head.rotation.y) * Math.min(1, dt * 0.8); }
   }
   boxes.push([SX0 + 1.3, SX0 + 2.7, SZ0, SZ0 + 0.1, 2.4, 0]);     // the lobby door frame
   if (sbDirty && (sbDirty += dt) > 3) { saveBuild(); sbDirty = 0; }   // autosave a few seconds after a change
   if (Math.abs(headPos.x - (SX0 + 2)) < 0.75 && headPos.z - SZ0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `Sandbox · ${props.length} things · 1 crate 2 wall 3 plank 4 barrel 5 ball 6 monster 7 gopher · E grab · T throw · R rotate · Q delete · G freeze ${sbFreeze ? 'ON' : 'OFF'}`;
+  desktopHud.textContent = `Sandbox · ${props.length} things · 1 crate 2 wall 3 plank 4 barrel 5 ball 6 monster 7 gopher · E grab · T throw · R rotate · Q delete · G freeze ${sbFreeze ? 'ON' : 'OFF'} · traps: 8 spikes 9 saw 0 crusher - flames = button · B press button`;
+}
+
+
+// ---------- Sandbox death traps ----------
+const aabbLo = new CANNON.Vec3(), aabbHi = new CANNON.Vec3();
+const sbSplats = [];
+let sbDead = 0, sbSafe = 0;
+const steelMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.25, metalness: 0.95 });
+const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2e3034, roughness: 0.5, metalness: 0.8 });
+const hazardMat = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#e8b400'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#151515';
+  for (let i = -128; i < 256; i += 48) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 24, 0); g.lineTo(i + 24 + 128, 128); g.lineTo(i + 128, 128); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, metalness: 0.3 });
+})();
+const fireMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const fireCoreMat = new THREE.MeshBasicMaterial({ color: 0xffe28a, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const fireBuf = noiseBuffer(2.5, (t, w, brown) => (w * 0.35 + brown * 5) * Math.min(1, t * 10) * Math.min(1, (2.5 - t) * 2));
+const sawBuf = noiseBuffer(0.8, (t, w) => (Math.sin(t * 2 * Math.PI * 1900) * 0.3 + w * 0.25) * Math.exp(-t * 2));
+const alarmBuf = noiseBuffer(0.6, (t) => Math.sin(t * 2 * Math.PI * (t % 0.3 < 0.15 ? 700 : 520)) * 0.4);
+function makeTrap(kind) {
+  const g = new THREE.Group(); g.userData.kind = kind;
+  if (kind === 'spikes') {
+    const mat = steelMat.clone(); g.userData.bloodMats = [mat];
+    g.add(part(new THREE.BoxGeometry(1.2, 0.06, 1.2), darkSteelMat, 0, -0.12, 0));
+    const cone = new THREE.ConeGeometry(0.045, 0.24, 8);
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) g.add(part(cone, mat, -0.48 + i * 0.24, 0.03, -0.48 + j * 0.24));
+  } else if (kind === 'saw') {
+    g.add(part(new THREE.BoxGeometry(0.7, 0.1, 0.5), hazardMat, 0, -0.6, 0));
+    g.add(part(new THREE.CylinderGeometry(0.05, 0.06, 0.45, 10), darkSteelMat, 0, -0.33, 0));
+    const shape = new THREE.Shape(), teeth = 40;
+    for (let i = 0; i <= teeth * 2; i++) { const a = i / (teeth * 2) * Math.PI * 2, r = i % 2 ? 0.55 : 0.5; shape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+    const hole = new THREE.Path(); hole.absarc(0, 0, 0.05, 0, Math.PI * 2, true); shape.holes.push(hole);
+    const bladeMat = steelMat.clone(); g.userData.bloodMats = [bladeMat];
+    const blade = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false, curveSegments: 4 }), bladeMat);
+    blade.geometry.translate(0, 0, -0.006); blade.position.y = 0.1; g.add(blade); g.userData.blade = blade;
+    const hub = part(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 16), darkSteelMat, 0, 0.1, 0); hub.rotation.x = Math.PI / 2; g.add(hub);
+  } else if (kind === 'crusher') {
+    for (const [x, z] of [[0.65, 0.65], [-0.65, 0.65], [0.65, -0.65], [-0.65, -0.65]]) g.add(part(new THREE.BoxGeometry(0.1, 2.8, 0.1), hazardMat, x, 0, z));
+    g.add(part(new THREE.BoxGeometry(1.4, 0.2, 1.4), darkSteelMat, 0, 1.3, 0));
+    const blockMat = darkSteelMat.clone(); blockMat.color.set(0x45484c); g.userData.bloodMats = [blockMat];
+    const block = new THREE.Group(); block.position.y = 1.0; g.add(block); g.userData.block = block;
+    block.add(part(new THREE.BoxGeometry(1.2, 0.4, 1.2), blockMat, 0, 0, 0));
+    block.add(part(new THREE.BoxGeometry(1.22, 0.1, 1.22), hazardMat, 0, 0.12, 0));
+    // floor marking so you can see where it lands
+    const mark = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ color: 0xd0a000, transparent: true, opacity: 0.25, depthWrite: false }));
+    mark.rotation.x = -Math.PI / 2; mark.position.y = -1.39; g.add(mark);
+  } else if (kind === 'flames') {
+    g.add(part(new THREE.BoxGeometry(0.8, 0.1, 0.8), darkSteelMat, 0, -0.01, 0));
+    for (let i = 0; i < 5; i++) g.add(part(new THREE.BoxGeometry(0.6, 0.012, 0.04), new THREE.MeshBasicMaterial({ color: 0x401000 }), 0, 0.045, -0.24 + i * 0.12));
+    g.userData.slats = g.children.slice(1);
+    const fire = new THREE.Group(); fire.visible = false; g.add(fire); g.userData.fire = fire;
+    for (let i = 0; i < 9; i++) {                // a ragged bundle of flame tongues
+      const core = i < 3, h = core ? rnd(1.2, 1.7) : rnd(1.6, 2.5), c = part(new THREE.ConeGeometry(core ? 0.14 : rnd(0.14, 0.24), h, 9, 1, true), core ? fireCoreMat : fireMat, rnd(-0.18, 0.18), h / 2, rnd(-0.18, 0.18));
+      c.rotation.set(rnd(-0.15, 0.15), rnd(0, 6), rnd(-0.15, 0.15)); fire.add(c);
+    }
+  } else if (kind === 'button') {
+    g.add(part(new THREE.BoxGeometry(0.36, 1.0, 0.36), hazardMat, 0, -0.05, 0));
+    g.add(part(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 24), darkSteelMat, 0, 0.47, 0));
+    const cap = part(new THREE.SphereGeometry(0.13, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe01010, emissive: 0x500000, roughness: 0.3 }), 0, 0.48, 0);
+    g.add(cap); g.userData.cap = cap;
+  }
+  return g;
+}
+const localPt = new THREE.Vector3();
+// does this trap hurt something at world point `pt`? (r = how fat the thing is)
+function trapHits(p, pt, r) {
+  const k = p.type, T = p.trap;
+  localPt.copy(pt); p.obj.worldToLocal(localPt);
+  const { x, y, z } = localPt;
+  if (k === 'spikes') return Math.abs(x) < 0.6 + r * 0.3 && Math.abs(z) < 0.6 + r * 0.3 && y < 0.35 && y > -0.3;
+  if (k === 'saw') return Math.hypot(x, y - 0.1) < 0.6 + r * 0.6 && Math.abs(z) < r + 0.03;
+  if (k === 'crusher') return T.on && T.t < 0.35 && Math.abs(x) < 0.62 && Math.abs(z) < 0.62 && y < 1.2;
+  if (k === 'flames') return T.on && T.t > 0.15 && Math.hypot(x, z) < 0.5 + r * 0.3 && y < 2.4 && y > -0.2;
+  return false;
+}
+const TRAP_NAMES = { spikes: 'The spikes', saw: 'The saw', crusher: 'The crusher', flames: 'The flames' };
+function triggerTraps() {
+  let n = 0;
+  for (const p of props) if (PROP_TYPES[p.type].button && !(p.trap.on && p.trap.t < 1.5)) { p.trap.on = true; p.trap.t = 0; n++; }
+  play(alarmBuf, 0.9, 1);
+  for (const b of props) if (b.type === 'button') b.trap.t = 0;
+  if (!n) showMessage('Nothing to set off yet.\nSpawn a CRUSHER or FLAMES first.', 2.5, '#ff8080');
+}
+function bloodyTrap(p) {
+  if (!GORE) return;
+  for (const m of p.obj.userData.bloodMats || []) m.color.lerp(new THREE.Color(0x5a0000), 0.45);
+}
+function addSplat(x, z, size) {
+  if (!GORE) return;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), splatMats[Math.floor(Math.random() * splatMats.length)]);
+  m.rotation.set(-Math.PI / 2, 0, Math.random() * 7); m.position.set(x, 0.012 + sbSplats.length * 0.0002, z); sandbox.add(m); sbSplats.push(m);
+  if (sbSplats.length > 40) sandbox.remove(sbSplats.shift());
+}
+function gibProp(d, trap) {                       // a dummy hits a trap: it comes apart
+  const at = new THREE.Vector3().copy(d.body.position);
+  removeProp(d); play(splatBuf, 2, 0.8); bloodyTrap(trap);
+  if (!GORE) return;
+  bleed(at, new THREE.Vector3(0, 1, 0), 70, 4.5, 1.8); addSplat(at.x, at.z, 1.6);
+  for (let i = 0; i < 7; i++) {
+    const g = spawnProp('gib', at.clone().add(new THREE.Vector3(rnd(-0.2, 0.2), rnd(0, 0.5), rnd(-0.2, 0.2))));
+    g.body.velocity.set(rnd(-4, 4), rnd(2, 6), rnd(-4, 4));
+  }
+  const gibs = props.filter(q => q.type === 'gib'); for (let i = 0; i < gibs.length - 35; i++) removeProp(gibs[i]);
+}
+function sbDie(trap) {
+  sbDead = 2.2; sbSafe = 99;
+  camera.getWorldPosition(headPos);
+  for (const p of props) if (p.held && p.held !== 'desk') dropProp(p, new THREE.Vector3());
+  const held = props.find(p => p.held === 'desk'); if (held) dropProp(held, new THREE.Vector3());
+  play(splatBuf, 2.5, 0.8); play(squealBuf, 1.2, 1); bloodyTrap(trap);
+  if (trap.type === 'saw') play(sawBuf, 1.5, 0.8);
+  if (GORE) { bleed(headPos.clone().setY(Math.max(0.5, headPos.y - 0.4)), new THREE.Vector3(0, 1, 0), 120, 5, 2); addSplat(headPos.x, headPos.z, 2); }
+  for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 400);
+  showMessage(`${TRAP_NAMES[trap.type]} got you.`, 2.2, '#ff5050');
+}
+function sbRespawn() {
+  resetBody(); camera.getWorldPosition(headPos);
+  rig.position.x += (SX0 + SX1) / 2 - headPos.x; rig.position.z += 3.2 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3((SX0 + SX1) / 2, 0, 0));
+  else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
+}
+const chestPt = new THREE.Vector3(), feetPt = new THREE.Vector3();
+function updateTraps(dt) {
+  const traps = props.filter(p => PROP_TYPES[p.type].trap);
+  if (!traps.length) return;
+  camera.getWorldPosition(headPos);
+  chestPt.set(headPos.x, (headPos.y + rig.position.y) / 2, headPos.z);
+  feetPt.set(headPos.x, rig.position.y + 0.1, headPos.z);
+  for (const p of traps) {
+    const T = p.trap, u = p.obj.userData; T.t += dt; p.obj.updateMatrixWorld();
+    if (p.type === 'saw') u.blade.rotation.z -= dt * 40;
+    if (p.type === 'crusher') {
+      const t = T.on ? T.t : 99;
+      u.block.position.y = t < 0.18 ? 1.0 - (t / 0.18) ** 2 * 2.2 : t < 1.4 ? -1.2 : t < 3.4 ? -1.2 + (t - 1.4) / 2 * 2.2 : 1.0;
+      if (T.on && T.t >= 0.18 && !T.slammed) { T.slammed = true; play(thumpBuf, 3, 0.5); play(clangBuf, 1.2, 0.6); }
+      if (T.t > 3.4) { T.on = false; T.slammed = false; }
+    }
+    if (p.type === 'flames') {
+      const on = T.on && T.t < 2.6;
+      u.fire.visible = on && T.t > 0.12;
+      if (on && T.t < 0.05 && !T.roared) { T.roared = true; play(fireBuf, 1.5, 1); }
+      if (u.fire.visible) u.fire.children.forEach((c, i) => { const k = 1 + Math.sin(T.t * 31 + i * 2) * 0.2; c.scale.set(k, 0.7 + Math.random() * 0.45, k); });
+      u.slats.forEach(sl => sl.material.color.setHex(on ? 0xff6a10 : 0x401000));
+      if (!on) { T.on = false; T.roared = false; }
+    }
+    if (p.type === 'button') {
+      u.cap.position.y = T.t < 0.25 ? 0.44 : 0.48;
+      if (sbDead <= 0) for (const sd of ['left', 'right']) {
+        if (!paws[sd].visible || T.t < 0.6) continue;
+        localPt.copy(paws[sd].position); p.obj.worldToLocal(localPt);
+        if (Math.hypot(localPt.x, localPt.z) < 0.17 && localPt.y > 0.4 && localPt.y < 0.62) { triggerTraps(); controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.8, 80); }
+      }
+      continue;
+    }
+    if (p.held) continue;
+    // you
+    if (sbDead <= 0 && sbSafe <= 0) {
+      const pawHit = p.type === 'saw' && ['left', 'right'].some(sd => paws[sd].visible && trapHits(p, paws[sd].position, 0.05));
+      if (pawHit || trapHits(p, headPos, 0.2) || trapHits(p, chestPt, 0.3) || trapHits(p, feetPt, 0.25)) sbDie(p);
+    }
+    // gopher and monster dummies
+    for (const d of props) {
+      if ((d.type !== 'gopher' && d.type !== 'monster') || d.held) continue;
+      const c = d.body.position, h = PROP_TYPES[d.type].half[1] * 0.8;
+      if ([0, h, -h].some(o => trapHits(p, new THREE.Vector3(c.x, c.y + o, c.z), 0.3))) { gibProp(d, p); break; }
+    }
+  }
 }
 
 // ---------- Main loop ----------
@@ -2082,7 +2276,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, props, spawnProp, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
