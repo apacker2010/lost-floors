@@ -907,7 +907,7 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 3.5;
+const HAND_R = 0.06, MAX_SPEED = 5, LAUNCH = 1.0, GROUND_FRICTION = 9, GRAVITY = 20, AIR_DRAG = 0.6, MAX_JUMP_UP = 4;
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
 
@@ -981,14 +981,16 @@ function updateArmMovement(dt) {
     push.divideScalar(touching);
     rig.position.add(push);
     body.hist.push(push.clone().divideScalar(Math.max(dt, 1e-3)));
-    if (body.hist.length > 5) body.hist.shift();
+    if (body.hist.length > 3) body.hist.shift();
     body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length).multiplyScalar(LAUNCH);
   } else {
     body.hist.length = 0;
-    body.vel.y -= 9.8 * dt;
+    body.vel.y -= GRAVITY * dt;                      // heavy: falls fast
+    const drag = Math.max(0, 1 - AIR_DRAG * dt); body.vel.x *= drag; body.vel.z *= drag;
     rig.position.addScaledVector(body.vel, dt);
   }
   if (body.vel.length() > MAX_SPEED) body.vel.setLength(MAX_SPEED);
+  if (body.vel.y > MAX_JUMP_UP) body.vel.y = MAX_JUMP_UP;
   // feet on the floor
   if (rig.position.y <= 0) {
     rig.position.y = 0; if (body.vel.y < 0) body.vel.y = 0;
