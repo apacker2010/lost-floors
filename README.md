@@ -16,3 +16,7 @@ Death traps (red panel on the spawner wall): SPIKES and SAW are always deadly. C
 ## Mining
 Walk through the MINING door. You start in a huge cave system lit by lanterns, with a headlamp and a pickaxe in your right paw. Swing the pick at ore deposits to break them; the ore flies to you and your wrist shows your haul and cash. Swing at plain rock to dig your own tunnels. Deeper caves have rarer ore: coal, copper, iron, silver, gold, amethyst, ruby and diamond. Climb with your arms like everywhere else. The lift by the start takes you back to the lobby.
 Computer: E or click swings, Space jumps, F toggles the headlamp.
+
+## Gun Game
+Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
+Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
