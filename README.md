@@ -12,3 +12,7 @@ The whole game is in `index.html`.
 Walk through the blue SANDBOX door in the lobby. Slap a button on the spawner wall to make crates, Backrooms walls, planks, barrels, balls, monsters or gopher dummies. Grip to grab, let go to throw, A/X while holding deletes. Turn FREEZE on to make things stay exactly where you let go, so you can build towers and bridges and climb them. Builds save automatically on this headset.
 Computer: 1-7 spawn, E grab/drop, T throw, R rotate, Q delete, G freeze, K save, L load, C clear.
 Death traps (red panel on the spawner wall): SPIKES and SAW are always deadly. CRUSHER and FLAMES fire when someone slaps a RED BUTTON you placed. They kill you (you respawn at the start) and shred gopher and monster dummies. Computer: 8 spikes, 9 saw, 0 crusher, - flames, = button, B presses the buttons.
+
+## Mining
+Walk through the MINING door. You start in a huge cave system lit by lanterns, with a headlamp and a pickaxe in your right paw. Swing the pick at ore deposits to break them; the ore flies to you and your wrist shows your haul and cash. Swing at plain rock to dig your own tunnels. Deeper caves have rarer ore: coal, copper, iron, silver, gold, amethyst, ruby and diamond. Climb with your arms like everywhere else. The lift by the start takes you back to the lobby.
+Computer: E or click swings, Space jumps, F toggles the headlamp.

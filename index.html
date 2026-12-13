@@ -43,6 +43,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -918,13 +919,15 @@ function startAudio() {
 const keysDown = {};
 addEventListener('keydown', (e) => {
   keysDown[e.code] = true;
-  if (e.code === 'KeyF' && state === 'play') toggleFlashlight();
+  if (e.code === 'KeyF' && (state === 'play' || state === 'mine')) toggleFlashlight();
   if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
   if (state === 'sandbox') sbKey(e.code);
+  if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
 let yaw = 0, pitch = 0;
+addEventListener('mousedown', () => { if (state === 'mine' && document.pointerLockElement) deskSwing(); });
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== renderer.domElement) return;
   yaw -= e.movementX * 0.0022; pitch = Math.max(-1.4, Math.min(1.4, pitch - e.movementY * 0.0022));
@@ -1137,7 +1140,7 @@ function handSurface(p) {
   const q = p.clone(); let hit = false;
   const room = curRoom();
   const ceil = room ? room.h : WALL_H;
-  if (q.y < HAND_R) { q.y = HAND_R; hit = true; }
+  if (q.y < HAND_R && !room?.cave) { q.y = HAND_R; hit = true; }
   if (q.y > ceil - HAND_R) { q.y = ceil - HAND_R; hit = true; }
   if (room) {
     if (q.x < room.x0 + HAND_R) { q.x = room.x0 + HAND_R; hit = true; }
@@ -1151,6 +1154,10 @@ function handSurface(p) {
       if (bottom > 0.05) opts.push([q.y - (bottom - HAND_R), 'y', bottom - HAND_R]);
       opts.sort((a, b) => a[0] - b[0]);
       q[opts[0][1]] = opts[0][2]; hit = true;
+    }
+    if (room.cave) {                                  // cave rock: push the paw back out to the surface
+      const d = caveD(q.x, q.y, q.z);
+      if (d > -HAND_R) { caveNormal(q.x, q.y, q.z, cN); q.addScaledVector(cN, d + HAND_R); hit = true; }
     }
   } else {
     const [tx, tz] = tileOf(q);
@@ -1307,10 +1314,11 @@ function updatePlayer(dt) {
 const LX0 = -34, LX1 = -16, LZ0 = 0, LZ1 = 13, LH = 3.4;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : null; }
+function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
+  if (room?.cave) return caveGround(x, z, y);
   if (room) for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes)
     if (bottom < 0.05 && x > x0 - 0.15 && x < x1 + 0.15 && z > z0 - 0.15 && z < z1 + 0.15 && y >= top - 0.3) g = Math.max(g, top);
   return g;
@@ -1400,7 +1408,7 @@ function buildLobby() {
   // Mode doors along the front wall
   const modes = [
     { mode: 'Be the Monster', open: false, color: 0x7a1010 },
-    { mode: 'Mining', open: false, color: 0x6a5a40 },
+    { mode: 'Mining', open: true, color: 0xd09040, start: () => startMine() },
     { mode: 'Normal', open: true, color: 0xd8c460, start: () => startNormal() },
     { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
     { mode: 'Sandbox', open: true, color: 0x5a9aff, start: () => startSandbox() },
@@ -1437,6 +1445,7 @@ buildLobby();
 
 rooms.lobby = { x0: LX0, x1: LX1, z0: LZ0, z1: LZ1, h: LH, boxes: lobbyBoxes };
 function collideRoom(room, pos) {
+  if (room.cave) { caveCollide(pos); }
   pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
   pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
   for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {
@@ -1450,6 +1459,7 @@ function collideRoom(room, pos) {
 let lobbyNoteTimer = 0;
 function enterLobby(text) {
   if (state === 'sandbox') leaveSandbox();
+  if (state === 'mine') leaveMine();
   state = 'lobby'; resetBody(); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
@@ -1479,7 +1489,7 @@ function updateLobby(dt) {
       if (lobbyNoteTimer <= 0) { showMessage(`${d.mode} is coming soon`, 2, '#e8e0c8'); lobbyNoteTimer = 2.5; }
     }
   }
-  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL or SANDBOX door to play';
+  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX or MINING door to play';
 }
 
 
@@ -2190,6 +2200,496 @@ function updateTraps(dt) {
   }
 }
 
+
+// ---------- Mining ----------
+// A huge cave system under the lobby. The rock is a 3D "density" grid (1 m cells): above zero is solid rock,
+// below zero is air. Caverns and tunnels are carved out of it, and a smooth surface is built where it crosses zero.
+// Swinging the pickaxe at rock carves more of it away, so you can dig your own tunnels. Ore deposits sit in the walls.
+const MX0 = 300, MY0 = 0, MZ0 = 0;
+const GX = 112, GY = 46, GZ = 112, CH = 16;
+const field = new Float32Array(GX * GY * GZ);
+const FI = (x, y, z) => x + GX * (y + GY * z);
+const mineGroup = new THREE.Group(); scene.add(mineGroup); mineGroup.visible = false;
+rooms.mine = { x0: MX0 + 1.5, x1: MX0 + GX - 2.5, z0: MZ0 + 1.5, z1: MZ0 + GZ - 2.5, h: 999, boxes: [], cave: true };
+let mineReady = false, mineSpawn = new THREE.Vector3(), mineLift = new THREE.Vector3();
+const mineLanterns = [];
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function makeNoise3(rand) {
+  const perm = new Uint8Array(256).map((_, i) => i); for (let i = 255; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+  const vals = new Float32Array(256).map(() => rand() * 2 - 1);
+  const h = (x, y, z) => vals[perm[(perm[(perm[x & 255] + y) & 255] + z) & 255]];
+  const s = (t) => t * t * (3 - 2 * t);
+  return (x, y, z) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), tx = s(x - xi), ty = s(y - yi), tz = s(z - zi);
+    const a = h(xi, yi, zi) + (h(xi + 1, yi, zi) - h(xi, yi, zi)) * tx, b = h(xi, yi + 1, zi) + (h(xi + 1, yi + 1, zi) - h(xi, yi + 1, zi)) * tx;
+    const c = h(xi, yi, zi + 1) + (h(xi + 1, yi, zi + 1) - h(xi, yi, zi + 1)) * tx, d = h(xi, yi + 1, zi + 1) + (h(xi + 1, yi + 1, zi + 1) - h(xi, yi + 1, zi + 1)) * tx;
+    const e = a + (b - a) * ty, f = c + (d - c) * ty; return e + (f - e) * tz;
+  };
+}
+let caveNoise = null;
+// density at a world point (trilinear); outside the block counts as solid
+function caveD(x, y, z) {
+  const fx = x - MX0, fy = y - MY0, fz = z - MZ0;
+  if (!(fx >= 0 && fy >= 0 && fz >= 0 && fx < GX - 1 && fy < GY - 1 && fz < GZ - 1)) return 3;
+  const ix = fx | 0, iy = fy | 0, iz = fz | 0, tx = fx - ix, ty = fy - iy, tz = fz - iz, i = FI(ix, iy, iz), sy = GX, sz = GX * GY;
+  const a = field[i] + (field[i + 1] - field[i]) * tx, b = field[i + sy] + (field[i + sy + 1] - field[i + sy]) * tx;
+  const c = field[i + sz] + (field[i + sz + 1] - field[i + sz]) * tx, d = field[i + sz + sy] + (field[i + sz + sy + 1] - field[i + sz + sy]) * tx;
+  const e = a + (b - a) * ty, f = c + (d - c) * ty; return e + (f - e) * tz;
+}
+// points from rock toward air (the surface's outward direction)
+function caveNormal(x, y, z, out) {
+  const h = 0.35;
+  out.set(caveD(x - h, y, z) - caveD(x + h, y, z), caveD(x, y - h, z) - caveD(x, y + h, z), caveD(x, y, z - h) - caveD(x, y, z + h));
+  const l = out.length(); if (l < 1e-6) out.set(0, 1, 0); else out.divideScalar(l);
+  return out;
+}
+// first rock surface below (x, y + 0.6, z): what you stand on. -1e9 means a drop.
+function caveGround(x, z, y) {
+  let prev = y + 0.6; if (caveD(x, prev, z) > 0) return y;
+  for (let yy = prev - 0.1; yy > y - 6; yy -= 0.1) {
+    if (caveD(x, yy, z) > 0) { let lo = yy, hi = prev; for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (caveD(x, m, z) > 0) lo = m; else hi = m; } return lo; }
+    prev = yy;
+  }
+  return -1e9;
+}
+const cN = new THREE.Vector3();
+function caveCollide(pos) {
+  for (const hgt of [0.7, 1.3]) {
+    const y = rig.position.y + hgt;
+    for (let k = 0; k < 2; k++) {
+      const d = caveD(pos.x, y, pos.z); if (d < -RADIUS) break;
+      caveNormal(pos.x, y, pos.z, cN); const l = Math.hypot(cN.x, cN.z); if (l < 0.2) break;
+      pos.x += cN.x / l * (d + RADIUS); pos.z += cN.z / l * (d + RADIUS);
+    }
+  }
+}
+
+// ----- generating the caves -----
+function genCave(seed) {
+  const rand = mulberry32(seed); caveNoise = makeNoise3(rand);
+  const nz = new Float32Array(GX * GY * GZ);
+  for (let z = 0; z < GZ; z++) for (let y = 0; y < GY; y++) for (let x = 0; x < GX; x++)
+    nz[FI(x, y, z)] = caveNoise(x * 0.13, y * 0.13, z * 0.13) * 1.1 + caveNoise(x * 0.37 + 50, y * 0.37, z * 0.37) * 0.35;
+  field.fill(3);
+  const carve = (cx, cy, cz, r, sy = 1) => {
+    const R = r + 2;
+    for (let z = Math.max(1, Math.floor(cz - R)); z <= Math.min(GZ - 2, Math.ceil(cz + R)); z++)
+      for (let y = Math.max(1, Math.floor(cy - R * sy - 1)); y <= Math.min(GY - 2, Math.ceil(cy + R * sy + 1)); y++)
+        for (let x = Math.max(1, Math.floor(cx - R)); x <= Math.min(GX - 2, Math.ceil(cx + R)); x++) {
+          const i = FI(x, y, z), d = Math.hypot(x - cx, (y - cy) / sy, z - cz) - r + nz[i];
+          if (d < field[i]) field[i] = d;
+        }
+  };
+  const clampP = (p, m) => { p.x = Math.max(m, Math.min(GX - 1 - m, p.x)); p.y = Math.max(m, Math.min(GY - 1 - m, p.y)); p.z = Math.max(m, Math.min(GZ - 1 - m, p.z)); };
+  const lanternSpots = [];
+  const worm = (a, b, r) => {
+    const p = a.clone(), dir = b.clone().sub(a).normalize();
+    for (let s = 0; s < 220 && p.distanceTo(b) > 2; s++) {
+      const want = b.clone().sub(p).normalize();
+      dir.lerp(want, 0.18).add(new THREE.Vector3(rand() - 0.5, (rand() - 0.5) * 0.5, rand() - 0.5).multiplyScalar(0.5)).normalize();
+      dir.y = Math.max(-0.38, Math.min(0.38, dir.y)); dir.normalize();
+      carve(p.x, p.y, p.z, r * (0.8 + rand() * 0.45), 0.85);
+      if (s % 9 === 4) lanternSpots.push(p.clone());
+      p.addScaledVector(dir, 1.1); clampP(p, r + 2);
+    }
+  };
+  const spawn = new THREE.Vector3(56, 31, 56);
+  carve(spawn.x, spawn.y + 1, spawn.z, 5.5, 0.6);
+  const caverns = [];
+  for (let i = 0; i < 8; i++) {
+    const c = new THREE.Vector3(14 + rand() * (GX - 28), 9 + rand() * 22, 14 + rand() * (GZ - 28));
+    const r = 7 + rand() * 6; carve(c.x, c.y, c.z, r, 0.5 + rand() * 0.2); caverns.push(c);
+    for (let k = 0; k < 3; k++) lanternSpots.push(c.clone().add(new THREE.Vector3((rand() - 0.5) * r, 0, (rand() - 0.5) * r)));
+  }
+  caverns.sort((a, b) => a.distanceTo(spawn) - b.distanceTo(spawn));
+  let prev = spawn;
+  for (const c of caverns) { worm(prev, c, 2.1 + rand() * 1.0); prev = c; }
+  for (let i = 0; i < 9; i++) {           // side tunnels and dead ends
+    const from = caverns[Math.floor(rand() * caverns.length)], to = new THREE.Vector3(6 + rand() * (GX - 12), 5 + rand() * (GY - 12), 6 + rand() * (GZ - 12));
+    worm(from, to, 1.7 + rand() * 1.2);
+  }
+  // keep the outer shell solid
+  for (let z = 0; z < GZ; z++) for (let y = 0; y < GY; y++) for (let x = 0; x < GX; x++)
+    if (x < 1 || y < 1 || z < 1 || x > GX - 2 || y > GY - 2 || z > GZ - 2) field[FI(x, y, z)] = 3;
+  // where you start, and the lift back up
+  mineSpawn.set(MX0 + spawn.x, 0, MZ0 + spawn.z); mineSpawn.y = caveGround(mineSpawn.x, mineSpawn.z, MY0 + spawn.y + 1);
+  mineLift.set(mineSpawn.x + 3.2, 0, mineSpawn.z); mineLift.y = caveGround(mineLift.x, mineLift.z, MY0 + spawn.y + 1);
+  // lanterns sit on the floor below their spots
+  mineLanterns.length = 0;
+  for (const s of lanternSpots) {
+    const w = new THREE.Vector3(MX0 + s.x, 0, MZ0 + s.z), g = caveGround(w.x, w.z, MY0 + s.y);
+    if (g < -1e8 || caveD(w.x, g + 0.6, w.z) > -0.3) continue;
+    w.y = g; if (mineLanterns.every(l => l.distanceTo(w) > 5)) mineLanterns.push(w);
+  }
+  mineLanterns.unshift(mineLift.clone().add(new THREE.Vector3(-0.9, 0, 0.9)));   // the lift's own lamp
+  placeOres(rand);
+}
+
+// ----- turning the grid into a smooth rock surface (surface nets), in 16 m chunks -----
+const rockTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#6a645c'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2500; i++) { const v = 70 + Math.random() * 80; g.fillStyle = `rgba(${v},${v * 0.95},${v * 0.88},0.35)`; g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 6, 1 + Math.random() * 6); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+})();
+const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.92, metalness: 0, vertexColors: true });
+new THREE.TextureLoader().load('https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rock_wall_10/rock_wall_10_diff_1k.jpg', (t) => {
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; rockMat.map = t; rockMat.needsUpdate = true;
+});
+// "triplanar": the photo is projected from three sides and blended by which way the rock faces, so there are no seams
+rockMat.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriPos; varying vec3 vTriN;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriPos = (modelMatrix * vec4(position, 1.0)).xyz; vTriN = normalize(mat3(modelMatrix) * normal);');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriPos; varying vec3 vTriN;')
+    .replace('#include <map_fragment>', `
+      vec3 bw = pow(abs(vTriN), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
+      vec3 tp = vTriPos * 0.38;
+      vec4 tri = texture2D(map, tp.zy) * bw.x + texture2D(map, tp.xz) * bw.y + texture2D(map, tp.xy + 0.37) * bw.z;
+      diffuseColor *= tri;`);
+};
+const chunkMeshes = new Map();
+const NCX = Math.ceil((GX - 1) / CH), NCY = Math.ceil((GY - 1) / CH), NCZ = Math.ceil((GZ - 1) / CH);
+const CORNERS = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+function buildChunk(cx, cy, cz) {
+  const key = cx + ',' + cy + ',' + cz, old = chunkMeshes.get(key);
+  if (old) { mineGroup.remove(old); old.geometry.dispose(); chunkMeshes.delete(key); }
+  const x0 = cx * CH, y0 = cy * CH, z0 = cz * CH, x1 = Math.min(x0 + CH, GX - 1), y1 = Math.min(y0 + CH, GY - 1), z1 = Math.min(z0 + CH, GZ - 1);
+  const W = x1 - x0 + 1, H = y1 - y0 + 1;
+  const vid = new Int32Array(W * H * (z1 - z0 + 1)).fill(-1);
+  const pos = [], nrm = [], col = [], idx = [], v = new Float32Array(8), n = new THREE.Vector3();
+  const cellV = (x, y, z) => {                // the surface point inside cell (x, y, z), made on first use
+    if (x < 0 || y < 0 || z < 0 || x > GX - 2 || y > GY - 2 || z > GZ - 2) return -1;
+    const li = (x - x0 + 1) + W * ((y - y0 + 1) + H * (z - z0 + 1));
+    if (vid[li] !== -1) return vid[li];
+    let inside = 0;
+    for (let k = 0; k < 8; k++) { const c = CORNERS[k]; v[k] = field[FI(x + c[0], y + c[1], z + c[2])]; if (v[k] > 0) inside |= 1 << k; }
+    if (inside === 0 || inside === 255) return (vid[li] = -2);
+    let sx = 0, sy = 0, sz = 0, m = 0;
+    for (const [a, b] of EDGES) {
+      if ((v[a] > 0) === (v[b] > 0)) continue;
+      const t = v[a] / (v[a] - v[b]), A = CORNERS[a], B = CORNERS[b];
+      sx += A[0] + (B[0] - A[0]) * t; sy += A[1] + (B[1] - A[1]) * t; sz += A[2] + (B[2] - A[2]) * t; m++;
+    }
+    const wx = MX0 + x + sx / m, wy = MY0 + y + sy / m, wz = MZ0 + z + sz / m;
+    caveNormal(wx, wy, wz, n);
+    pos.push(wx, wy, wz); nrm.push(n.x, n.y, n.z);
+    // natural colour changes: mineral streaks, darker and warmer deeper down, damp floors
+    const streak = caveNoise(wx * 0.08, wy * 0.25, wz * 0.08), depth = (wy - MY0) / GY;
+    let r = 0.78 + streak * 0.22, g = 0.74 + streak * 0.2, bl = 0.7 + streak * 0.16;
+    const k = 0.62 + depth * 0.45; r *= k; g *= k * (0.97 - (1 - depth) * 0.05); bl *= k * (0.93 - (1 - depth) * 0.08);
+    if (n.y > 0.65) { r *= 0.82; g *= 0.8; bl *= 0.8; }
+    col.push(r, g, bl);
+    return (vid[li] = pos.length / 3 - 1);
+  };
+  const quad = (a, b, c, d, solidFirst) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (solidFirst) idx.push(a, b, c, a, c, d); else idx.push(a, c, b, a, d, c);
+  };
+  for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    if (x === 0 || y === 0 || z === 0) continue;
+    const s0 = field[FI(x, y, z)] > 0;
+    if ((field[FI(x + 1, y, z)] > 0) !== s0) quad(cellV(x, y - 1, z - 1), cellV(x, y, z - 1), cellV(x, y, z), cellV(x, y - 1, z), s0);
+    if ((field[FI(x, y + 1, z)] > 0) !== s0) quad(cellV(x - 1, y, z - 1), cellV(x - 1, y, z), cellV(x, y, z), cellV(x, y, z - 1), s0);
+    if ((field[FI(x, y, z + 1)] > 0) !== s0) quad(cellV(x - 1, y - 1, z), cellV(x, y - 1, z), cellV(x, y, z), cellV(x - 1, y, z), s0);
+  }
+  if (!idx.length) return;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx); geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, rockMat); mesh.receiveShadow = true; mesh.castShadow = true; mesh.userData.chunk = true;
+  mineGroup.add(mesh); chunkMeshes.set(key, mesh);
+}
+function buildAllChunks() { for (let z = 0; z < NCZ; z++) for (let y = 0; y < NCY; y++) for (let x = 0; x < NCX; x++) buildChunk(x, y, z); }
+// carve a ball out of the rock and rebuild the chunks it touched
+function digAt(p, r) {
+  const gx = p.x - MX0, gy = p.y - MY0, gz = p.z - MZ0, R = Math.ceil(r + 1);
+  const lo = [Math.max(1, Math.floor(gx - R)), Math.max(1, Math.floor(gy - R)), Math.max(1, Math.floor(gz - R))];
+  const hi = [Math.min(GX - 2, Math.ceil(gx + R)), Math.min(GY - 2, Math.ceil(gy + R)), Math.min(GZ - 2, Math.ceil(gz + R))];
+  let changed = false;
+  for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {
+    const i = FI(x, y, z), d = Math.hypot(x - gx, y - gy, z - gz) - r + caveNoise(x * 0.9, y * 0.9, z * 0.9) * 0.15;
+    if (d < field[i]) { field[i] = d; changed = true; }
+  }
+  if (!changed) return;
+  const c0 = lo.map(v => Math.max(0, Math.floor((v - 1) / CH))), c1 = hi.map((v, k) => Math.min([NCX, NCY, NCZ][k] - 1, Math.floor((v + 1) / CH)));
+  for (let z = c0[2]; z <= c1[2]; z++) for (let y = c0[1]; y <= c1[1]; y++) for (let x = c0[0]; x <= c1[0]; x++) buildChunk(x, y, z);
+}
+
+// ----- ores -----
+const ORES = [
+  { id: 'coal', name: 'Coal', color: 0x1c1b1d, rough: 0.5, metal: 0.1, value: 1, hp: 2, kind: 'lump', weight: (dp) => 3.5 - dp * 1.5 },
+  { id: 'copper', name: 'Copper', color: 0xc8703a, rough: 0.32, metal: 0.95, value: 3, hp: 3, kind: 'lump', weight: (dp) => 2.4 - dp },
+  { id: 'iron', name: 'Iron', color: 0x9c7a66, rough: 0.45, metal: 0.8, value: 5, hp: 3, kind: 'lump', weight: () => 2 },
+  { id: 'silver', name: 'Silver', color: 0xe0e4ea, rough: 0.2, metal: 1, value: 10, hp: 4, kind: 'lump', weight: (dp) => 0.5 + dp },
+  { id: 'gold', name: 'Gold', color: 0xffc23a, rough: 0.22, metal: 1, value: 25, hp: 4, kind: 'lump', weight: (dp) => dp * 1.3 },
+  { id: 'amethyst', name: 'Amethyst', color: 0xa070ff, emissive: 0x3a1680, rough: 0.12, metal: 0.2, value: 15, hp: 4, kind: 'crystal', weight: () => 0.7 },
+  { id: 'ruby', name: 'Ruby', color: 0xff2a48, emissive: 0x60000e, rough: 0.1, metal: 0.2, value: 40, hp: 5, kind: 'crystal', weight: (dp) => dp * dp * 1.1 },
+  { id: 'diamond', name: 'Diamond', color: 0xe8fbff, emissive: 0x2a5a70, rough: 0.03, metal: 0.3, value: 100, hp: 7, kind: 'crystal', weight: (dp) => dp > 0.55 ? (dp - 0.55) * 2 : 0 },
+];
+// a lumpy nugget: bumps depend only on direction, so the surface stays closed
+const bumpy = (detail, amt) => { const g = mergeVertices(new THREE.IcosahedronGeometry(0.1, detail)); const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i) * 10, y = p.getY(i) * 10, z = p.getZ(i) * 10; const k = 1 + amt * (Math.sin(x * 4.1 + y * 2.3) * 0.5 + Math.sin(y * 5.3 - z * 3.1) * 0.35 + Math.sin(z * 6.7 + x * 1.7) * 0.25);
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.8, p.getZ(i) * k); } g.computeVertexNormals(); return g; };
+const lumpGeo = bumpy(1, 0.22), hostGeo = bumpy(2, 0.12);
+const crystalGeo = (() => { const g = new THREE.CylinderGeometry(0.0, 0.055, 0.1, 6); g.translate(0, 0.33, 0); const b = new THREE.CylinderGeometry(0.055, 0.06, 0.28, 6); b.translate(0, 0.14, 0);
+  const pos = [...b.toNonIndexed().attributes.position.array, ...g.toNonIndexed().attributes.position.array]; const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); m.computeVertexNormals(); return m; })();
+ORES.forEach(o => {
+  o.mat = new THREE.MeshStandardMaterial({ color: o.color, roughness: o.rough, metalness: o.metal, emissive: o.emissive || 0x000000, emissiveIntensity: o.emissive ? 0.9 : 0, envMapIntensity: 3 });
+  o.geo = o.kind === 'crystal' ? crystalGeo : lumpGeo;
+});
+let oreNodes = [], oreMeshes = [];
+const hostRockMat = new THREE.MeshStandardMaterial({ color: 0x2a2522, roughness: 0.9, metalness: 0.1 });
+function placeOres(rand) {
+  for (const m of oreMeshes) { mineGroup.remove(m); m.dispose?.(); }
+  oreNodes = []; oreMeshes = [];
+  const n = new THREE.Vector3(), tries = 9000;
+  for (let t = 0; t < tries && oreNodes.length < 320; t++) {
+    const x = 2 + Math.floor(rand() * (GX - 4)), y = 2 + Math.floor(rand() * (GY - 4)), z = 2 + Math.floor(rand() * (GZ - 4));
+    const f = field[FI(x, y, z)]; if (f < 0.15 || f > 1.2) continue;
+    const w = new THREE.Vector3(MX0 + x, MY0 + y, MZ0 + z); caveNormal(w.x, w.y, w.z, n);
+    w.addScaledVector(n, f);                          // slide out to the surface
+    if (Math.abs(caveD(w.x, w.y, w.z)) > 0.15) continue;
+    if (caveD(w.x + n.x * 0.6, w.y + n.y * 0.6, w.z + n.z * 0.6) > -0.2) continue;   // needs open air in front
+    if (oreNodes.some(o => o.pos.distanceToSquared(w) < 6.5) || w.distanceTo(mineSpawn) < 3) continue;
+    const dp = 1 - (w.y - MY0) / GY;
+    const ws = ORES.map(o => Math.max(0, o.weight(dp))), sum = ws.reduce((a, b) => a + b);
+    let r = rand() * sum, ti = 0; while (r > ws[ti]) { r -= ws[ti]; ti++; }
+    oreNodes.push({ type: ORES[ti], pos: w, n: n.clone(), hp: ORES[ti].hp, alive: true, pieces: [] });
+  }
+  // one instanced mesh per ore type (cheap to draw), plus a darker host-rock lump behind each deposit
+  const up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m4 = new THREE.Matrix4(), sc = new THREE.Vector3();
+  const host = new THREE.InstancedMesh(hostGeo, hostRockMat, oreNodes.length); host.userData.host = true;
+  oreNodes.forEach((o, i) => { q.setFromUnitVectors(up, o.n); m4.compose(o.pos.clone().addScaledVector(o.n, -0.05), q, sc.set(3, 0.7, 3)); host.setMatrixAt(i, m4); o.hostIdx = i; });
+  host.receiveShadow = true; mineGroup.add(host); oreMeshes.push(host);
+  for (const type of ORES) {
+    const nodes = oreNodes.filter(o => o.type === type); if (!nodes.length) continue;
+    const per = type.kind === 'crystal' ? 6 : 7;
+    const im = new THREE.InstancedMesh(type.geo, type.mat, nodes.length * per); im.castShadow = true; im.userData.ore = type;
+    let k = 0;
+    for (const o of nodes) {
+      q.setFromUnitVectors(up, o.n);
+      const t1 = new THREE.Vector3(1, 0, 0).applyQuaternion(q), t2 = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      for (let j = 0; j < per; j++) {
+        const a = rand() * Math.PI * 2, rr = j === 0 ? 0 : 0.08 + rand() * 0.22, p = o.pos.clone().addScaledVector(t1, Math.cos(a) * rr).addScaledVector(t2, Math.sin(a) * rr);
+        if (type.kind === 'crystal') {
+          const tilt = new THREE.Vector3(Math.cos(a) * rr * 1.3, 1, Math.sin(a) * rr * 1.3).normalize();
+          q2.setFromUnitVectors(up, tilt); m4.compose(p.addScaledVector(o.n, -0.04), q.clone().multiply(q2), sc.setScalar(0.7 + rand() * 0.9));
+        } else {
+          q2.setFromEuler(new THREE.Euler(rand() * 6, rand() * 6, rand() * 6)); m4.compose(p.addScaledVector(o.n, -0.01), q2, sc.setScalar(0.6 + rand() * 0.8));
+        }
+        im.setMatrixAt(k, m4); o.pieces.push([im, k]); k++;
+      }
+    }
+    mineGroup.add(im); oreMeshes.push(im);
+  }
+}
+
+// ----- lanterns -----
+let lanternMeshes = [];
+const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffb060, fog: false });
+function buildLanterns() {
+  for (const m of lanternMeshes) mineGroup.remove(m);
+  const cage = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.11, 0.3, 6, 1, true), new THREE.MeshStandardMaterial({ color: 0x2a2520, metalness: 0.7, roughness: 0.5, wireframe: true }), mineLanterns.length);
+  const glow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 10, 8), lanternGlowMat, mineLanterns.length);
+  const base = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.13, 0.04, 10), new THREE.MeshStandardMaterial({ color: 0x3a3028, metalness: 0.6, roughness: 0.5 }), mineLanterns.length);
+  const m4 = new THREE.Matrix4();
+  mineLanterns.forEach((p, i) => { m4.makeTranslation(p.x, p.y + 0.17, p.z); cage.setMatrixAt(i, m4); glow.setMatrixAt(i, m4); m4.makeTranslation(p.x, p.y + 0.02, p.z); base.setMatrixAt(i, m4); });
+  lanternMeshes = [cage, glow, base]; mineGroup.add(cage, glow, base);
+}
+// the lift that takes you back up
+const liftGroup = new THREE.Group(); mineGroup.add(liftGroup);
+function buildLift() {
+  liftGroup.clear();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5a3e24, roughness: 0.85 }); photo(wood, 'wood_planks', [1, 2], [1, 0.9, 0.8]);
+  for (const [x, z] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) liftGroup.add(part(new THREE.BoxGeometry(0.14, 4, 0.14), wood, x, 2, z));
+  liftGroup.add(part(new THREE.BoxGeometry(1.6, 0.12, 1.6), wood, 0, 0.06, 0));
+  const sign = textPlane('LIFT ▲ LOBBY', 1.2, 0.3, '#ffd27a', '#2a1a0c', 70); sign.position.set(-0.78, 2.3, 0); sign.rotation.y = -Math.PI / 2; liftGroup.add(sign);
+  const lamp = part(new THREE.SphereGeometry(0.08, 10, 8), lanternGlowMat, 0, 2.6, 0); liftGroup.add(lamp);
+  liftGroup.position.copy(mineLift);
+}
+
+// ----- the pickaxe -----
+function makePickaxe() {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6a4428, roughness: 0.7 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8a8e94, roughness: 0.35, metalness: 0.9 });
+  const handle = part(new THREE.CylinderGeometry(0.016, 0.02, 0.6, 10), wood, 0, 0, -0.22); handle.rotation.x = Math.PI / 2; g.add(handle);
+  const head = new THREE.Group(); head.position.z = -0.5; g.add(head);
+  head.add(part(new THREE.BoxGeometry(0.05, 0.12, 0.06), steel, 0, 0, 0));
+  const tipA = part(new THREE.ConeGeometry(0.03, 0.2, 8), steel, 0, 0.15, 0); head.add(tipA);
+  const tipB = part(new THREE.ConeGeometry(0.03, 0.2, 8), steel, 0, -0.15, 0); tipB.rotation.x = Math.PI; head.add(tipB);
+  g.userData.tips = [tipA, tipB]; g.userData.head = head;
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+const vrPick = makePickaxe(); vrPick.visible = false;
+const deskPick = makePickaxe(); deskPick.visible = false; camera.add(deskPick);
+deskPick.position.set(0.34, -0.42, -0.3); deskPick.rotation.set(0.25, 0.35, -0.5);
+let deskSwingT = 1, pickCd = 0;
+const tipPrev = [new THREE.Vector3(), new THREE.Vector3()];
+
+// ----- chips, dust and loot -----
+const CHIPS = 90;
+const chips = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.025), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CHIPS);
+chips.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CHIPS * 3), 3);
+const chipData = Array.from({ length: CHIPS }, () => ({ p: new THREE.Vector3(0, -50, 0), v: new THREE.Vector3(), life: 0 }));
+let chipNext = 0; mineGroup.add(chips); chips.frustumCulled = false;
+function spray(at, dir, count, color, speed = 3) {
+  const c = new THREE.Color(color);
+  for (let i = 0; i < count; i++) {
+    const d = chipData[chipNext]; chips.setColorAt(chipNext, c); chipNext = (chipNext + 1) % CHIPS;
+    d.p.copy(at); d.life = 0.6 + Math.random() * 0.6;
+    d.v.copy(dir).add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5)).normalize().multiplyScalar(speed * (0.4 + Math.random()));
+  }
+  chips.instanceColor.needsUpdate = true;
+}
+const loot = [];
+let mineInv = {}, mineCash = 0;
+try { const s = JSON.parse(localStorage.getItem('lostfloors.mining') || '{}'); mineInv = s.inv || {}; mineCash = s.cash || 0; } catch {}
+const saveMine = () => { try { localStorage.setItem('lostfloors.mining', JSON.stringify({ inv: mineInv, cash: mineCash })); } catch {} };
+const clinkBuf = noiseBuffer(0.35, (t, w) => (Math.sin(t * 2 * Math.PI * 2300) * 0.5 + Math.sin(t * 2 * Math.PI * 3400) * 0.3 + w * 0.4) * Math.exp(-t * 22));
+const crumbleBuf = noiseBuffer(0.6, (t, w, brown) => (brown * 7 + w * 0.25) * Math.exp(-t * 6));
+const dripBuf = noiseBuffer(0.3, (t) => Math.sin(2 * Math.PI * t * (1400 - t * 2500)) * Math.exp(-t * 18) * 0.5);
+
+function hitOre(o, at) {
+  o.hp--; pickCd = 0.22;
+  play(clinkBuf, 0.9, 0.8 + Math.random() * 0.4); spray(at, o.n, 8, o.type.color, 2.5); spray(at, o.n, 4, 0x6a645c, 2);
+  if (o.hp > 0) return;
+  // break it: the pieces pop out and fly to you
+  o.alive = false; play(crumbleBuf, 1.4, 1.1);
+  const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  for (const [im, k] of o.pieces) { im.getMatrixAt(k, m4); m4.decompose(p, q, s); im.setMatrixAt(k, m4.makeScale(0, 0, 0)); im.instanceMatrix.needsUpdate = true;
+    const mesh = new THREE.Mesh(o.type.geo, o.type.mat); mesh.position.copy(p); mesh.quaternion.copy(q); mesh.scale.copy(s).multiplyScalar(0.8); mineGroup.add(mesh);
+    loot.push({ mesh, type: o.type, v: o.n.clone().multiplyScalar(2.5).add(new THREE.Vector3(Math.random() - 0.5, Math.random(), Math.random() - 0.5)), t: 0 }); }
+  const host = oreMeshes[0]; host.getMatrixAt(o.hostIdx, m4); host.setMatrixAt(o.hostIdx, m4.makeScale(0, 0, 0)); host.instanceMatrix.needsUpdate = true;
+  digAt(o.pos.clone().addScaledVector(o.n, -0.25), 0.5);
+}
+function swingAt(tip, speed, side) {
+  if (pickCd > 0 || speed < 1.6) return false;
+  const o = oreNodes.find(o => o.alive && o.pos.distanceTo(tip) < 0.36);
+  if (o) { hitOre(o, tip); if (side) controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.7, 50); return true; }
+  if (caveD(tip.x, tip.y, tip.z) > -0.03 && speed > 2) {
+    caveNormal(tip.x, tip.y, tip.z, cN);
+    digAt(tip, 0.55); pickCd = 0.28;
+    play(crumbleBuf, 0.9, 0.8 + Math.random() * 0.5); play(clinkBuf, 0.3, 0.5); spray(tip, cN, 12, 0x7a7068, 3);
+    if (side) controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.9, 60);
+    return true;
+  }
+  return false;
+}
+const ray = new THREE.Raycaster();
+function deskSwing() {
+  if (deskSwingT < 1) return;
+  deskSwingT = 0;
+  setTimeout(() => {
+    if (state !== 'mine') return;
+    ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 3.2;
+    const hits = ray.intersectObjects([...chunkMeshes.values(), ...oreMeshes.slice(1)], false);
+    if (!hits.length) { play(stepBuf, 0.3, 2); return; }
+    const h = hits[0], ore = h.object.userData.ore;
+    if (ore) { const node = oreNodes.find(o => o.alive && o.pieces.some(([im, k]) => im === h.object && k === h.instanceId)); if (node) { pickCd = 0; hitOre(node, h.point); return; } }
+    pickCd = 0; const near = oreNodes.find(o => o.alive && o.pos.distanceTo(h.point) < 0.45);
+    if (near) hitOre(near, h.point); else swingAt(h.point.clone().addScaledVector(ray.ray.direction, 0.1), 5, null);
+  }, 130);
+}
+
+function drawMineWrist() {
+  const { g, c, tex } = wrist;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ffd25a'; g.font = 'bold 26px sans-serif'; g.fillText(`$${mineCash}`, 10, 28);
+  g.font = 'bold 17px sans-serif';
+  ORES.forEach((o, i) => { g.fillStyle = '#' + new THREE.Color(o.color).offsetHSL(0, 0, o.id === 'coal' ? 0.4 : 0.1).getHexString(); g.fillText(`${o.name} ${mineInv[o.id] || 0}`, 10 + (i % 2) * 124, 52 + Math.floor(i / 2) * 20); });
+  tex.needsUpdate = true;
+}
+function mineHudText() { return `Mining · $${mineCash} · ` + ORES.map(o => `${o.name} ${mineInv[o.id] || 0}`).join(' · ') + ' · E/click swing pick · Space jump · F lamp'; }
+
+function startMine() {
+  if (!mineReady) {
+    showMessage('Digging out the caves...', 3, '#ffd27a');
+    genCave((Math.random() * 1e9) | 0); buildAllChunks(); buildLanterns(); buildLift(); mineReady = true;
+  }
+  state = 'mine'; resetBody();
+  level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; mineGroup.visible = true;
+  monster.group.position.set(9999, 0, 9999);
+  scene.fog.color.set(0x050404); scene.background.set(0x020202); scene.fog.density = 0.04; ambient.intensity = 0.09;
+  poolLights.forEach(l => { l.color.set(0xffa860); l.distance = 13; l.intensity = 0; });
+  // headlamp: the flashlight moves to your head and the pickaxe goes in your right paw
+  camera.add(flashHolder); flashHolder.position.set(0, 0.06, 0); flashBody.visible = flashPaw.visible = false;
+  flashlightOn = true; flashlight.intensity = 7; flashlight.angle = 0.6; flashlight.distance = 22;
+  paws.right.add(vrPick); vrPick.visible = renderer.xr.isPresenting; deskPick.visible = !renderer.xr.isPresenting;
+  camera.getWorldPosition(headPos);
+  rig.position.x += mineSpawn.x - headPos.x; rig.position.z += mineSpawn.z - headPos.z; rig.position.y = mineSpawn.y;
+  if (!renderer.xr.isPresenting) { yaw = Math.PI / 2; pitch = 0; }
+  showMessage(renderer.xr.isPresenting ? 'Swing your pickaxe at ore (or any rock) to mine it.\nLift behind you goes back up.' : 'E or click to swing the pick · Space to jump\nThe lift goes back to the lobby', 6, '#ffd27a');
+}
+function leaveMine() {
+  mineGroup.visible = false; vrPick.visible = deskPick.visible = false;
+  scene.fog.color.set(0x1a160a); scene.background.set(0x14120a);
+  flashBody.visible = flashPaw.visible = true; flashlight.intensity = 0; flashlight.angle = 0.42; flashlight.distance = 20;
+  if (controllers.right) { paws.right.add(flashHolder); flashHolder.position.set(0, 0, 0); } else { camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1); }
+  saveMine();
+}
+let mineLightT = 0, dripT = 3, mineGrounded = false;
+function updateMine(dt) {
+  const inVR = renderer.xr.isPresenting;
+  vrPick.visible = inVR; deskPick.visible = !inVR;
+  updatePlayer(dt);
+  camera.getWorldPosition(headPos);
+  if (!inVR) {                                     // on a computer: gravity, steps and jumping
+    body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
+    const g = caveGround(headPos.x, headPos.z, rig.position.y);
+    mineGrounded = rig.position.y <= g + 0.02;
+    if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
+    if (keysDown.Space && mineGrounded) body.vel.y = 6.2;
+  }
+  camera.getWorldPosition(headPos);
+  const hd = caveD(headPos.x, headPos.y + 0.12, headPos.z);      // head against the rock above
+  if (hd > -0.12) { rig.position.y -= Math.min(0.3, hd + 0.12); if (body.vel.y > 0) body.vel.y = 0; }
+  if (rig.position.y < MY0 - 4) { rig.position.y = mineSpawn.y; camera.getWorldPosition(headPos); rig.position.x += mineSpawn.x - headPos.x; rig.position.z += mineSpawn.z - headPos.z; body.vel.set(0, 0, 0); }
+  flashlight.intensity = flashlightOn ? 7 : 0;
+
+  // the pickaxe
+  pickCd -= dt;
+  if (inVR && controllers.right && vrPick.parent) {
+    vrPick.updateMatrixWorld(true);
+    vrPick.userData.tips.forEach((tip, i) => {
+      const w = tip.getWorldPosition(new THREE.Vector3()), sp = w.distanceTo(tipPrev[i]) / Math.max(dt, 1e-3);
+      if (sp < 30) swingAt(w, sp, 'right'); tipPrev[i].copy(w);
+    });
+  }
+  if (deskSwingT < 1) { deskSwingT = Math.min(1, deskSwingT + dt * 3.2); const s = Math.sin(deskSwingT * Math.PI); deskPick.rotation.x = 0.25 - s * 1.4; deskPick.position.y = -0.42 + s * 0.12; }
+
+  // lanterns: the 4 nearest get the real lights
+  mineLightT -= dt;
+  if (mineLightT <= 0) {
+    mineLightT = 0.3;
+    const near = mineLanterns.map(p => [p, p.distanceToSquared(headPos)]).sort((a, b) => a[1] - b[1]).slice(0, 4);
+    poolLights.forEach((l, i) => { if (near[i]) { l.position.copy(near[i][0]).y += 0.5; l.intensity = 9; } else l.intensity = 0; });
+  }
+  // chips
+  const m4 = new THREE.Matrix4();
+  for (let i = 0; i < CHIPS; i++) { const d = chipData[i]; if (d.life > 0) { d.life -= dt; d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt); if (caveD(d.p.x, d.p.y, d.p.z) > 0) d.v.set(0, 0, 0); }
+    m4.makeTranslation(d.p.x, d.life > 0 ? d.p.y : -50, d.p.z); chips.setMatrixAt(i, m4); }
+  chips.instanceMatrix.needsUpdate = true;
+  // loot flies out, then homes in on you
+  for (let i = loot.length - 1; i >= 0; i--) {
+    const L = loot[i]; L.t += dt;
+    if (L.t < 0.35) { L.v.y -= 6 * dt; L.mesh.position.addScaledVector(L.v, dt); }
+    else { const to = headPos.clone().setY(headPos.y - 0.45).sub(L.mesh.position); const d = to.length(); L.mesh.position.addScaledVector(to.normalize(), Math.min(d, (4 + L.t * 8) * dt)); if (d < 0.25) {
+      mineGroup.remove(L.mesh); loot.splice(i, 1); mineInv[L.type.id] = (mineInv[L.type.id] || 0) + 1; mineCash += L.type.value; saveMine();
+      play(chimeBuf, 0.35, 1 + Math.min(1.2, L.type.value / 40)); showMessage(`+1 ${L.type.name}  ($${L.type.value})`, 1.4, '#' + new THREE.Color(L.type.color).offsetHSL(0, 0, L.type.id === 'coal' ? 0.5 : 0.1).getHexString()); } }
+    L.mesh.rotation.y += dt * 6;
+  }
+  // water drips somewhere in the dark
+  dripT -= dt; if (dripT <= 0) { dripT = 2 + Math.random() * 6; play(dripBuf, 0.15 + Math.random() * 0.25, 0.8 + Math.random() * 0.5); }
+  // the lift
+  if (Math.hypot(headPos.x - mineLift.x, headPos.z - mineLift.z) < 0.6 && Math.abs(rig.position.y - mineLift.y) < 1) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = mineHudText(); drawMineWrist();
+}
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -2259,6 +2759,7 @@ function tick() {
   if (state === 'lobby') updateLobby(dt);
   if (state === 'gym') updateGym(dt);
   if (state === 'sandbox') updateSandbox(dt);
+  if (state === 'mine') updateMine(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
@@ -2276,7 +2777,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
