@@ -228,11 +228,35 @@ const splatMats = splatTexes.map(decal), smearMat = decal(smearTex);
 
 const wallMats = wallTexes.map(t => new THREE.MeshStandardMaterial({ map: t, normalMap: wallNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.8 }));
 const wallMat = wallMats[0];
+const lobbyFloorMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
 const trimMat = new THREE.MeshStandardMaterial({ color: 0x9c8e6c, roughness: 0.55 });          // painted baseboard
 const plateMat = new THREE.MeshStandardMaterial({ color: 0xe8e0c8, roughness: 0.35 });
 const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: floorNormal, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 1 });
 const ceilMat = new THREE.MeshStandardMaterial({ map: ceilTex, normalMap: ceilNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 });
 const lampMats = [0, 1, 2, 3].map(() => new THREE.MeshBasicMaterial({ color: 0xfff6c8 }));
+// Real photo-scanned textures (free, CC0, from Poly Haven), loaded straight from their CDN.
+// If they can't load, the code-drawn textures above stay in place.
+const PH = (id, kind) => `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/${id}/${id}_${kind}_1k.jpg`;
+const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin('anonymous');
+const photoCache = {};
+function photo(mat, id, repeat, tint, offset = [0, 0]) {
+  const get = (kind, cb) => {
+    const key = id + kind;
+    const apply = (base) => { const t = base.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.offset.set(...offset); t.anisotropy = 8; t.needsUpdate = true; cb(t); mat.needsUpdate = true; };
+    if (photoCache[key]) photoCache[key].then(apply);
+    else photoCache[key] = new Promise(res => texLoader.load(PH(id, kind), res, undefined, () => {})).then(t => { apply(t); return t; });
+  };
+  get('diff', t => { t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.color.setRGB(...tint); });
+  get('nor_gl', t => { mat.normalMap = t; mat.normalScale.set(1, 1); });
+  get('rough', t => { mat.roughnessMap = t; mat.roughness = 1; });
+}
+photo(wallMats[0], 'decrepit_wallpaper', [1, 1.25], [1.45, 1.2, 0.55]);
+photo(wallMats[1], 'decrepit_wallpaper', [1, 1.25], [1.4, 1.15, 0.5], [0.5, 0.3]);
+photo(wallMats[2], 'decrepit_wallpaper', [1, 1.25], [1.35, 1.1, 0.45], [0.25, 0.6]);
+photo(floorMat, 'dirty_carpet', [N * TILE / 2, N * TILE / 2], [1.9, 1.6, 0.8]);
+photo(ceilMat, 'ceiling_interior', [N * TILE / 2, N * TILE / 2], [1.2, 1.12, 0.9]);
+photo(lobbyFloorMat, 'old_wood_floor', [6, 4.5], [1.1, 1, 0.95]);
+
 const lampFrameMat = new THREE.MeshStandardMaterial({ color: 0x9a9480, roughness: 0.5, metalness: 0.3 });
 
 // Real lights: a pool of 4 that sits in the ceiling lamps closest to you (cheap enough for Quest)
@@ -1296,7 +1320,8 @@ function buildLobby() {
     g.fillStyle = '#2b3a34'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#34463e'; for (let x = 0; x < w; x += 32) for (let y = 0; y < h; y += 32) { g.beginPath(); g.arc(x + 16, y + 16, 6, 0, 7); g.fill(); }
   }, [W / 2, 2]);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ map: woodTex }));
+  if (!lobbyFloorMat.map) lobbyFloorMat.map = woodTex;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), lobbyFloorMat);
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); lobby.add(floor);
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ color: 0x4a4238 }));
   ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, LH, cz); lobby.add(ceil);
