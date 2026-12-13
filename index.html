@@ -54,6 +54,9 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);                       // sharper centre, cheaper edges on Quest
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
 document.body.appendChild(renderer.domElement);
 // Enter VR button. Always offered when the browser has WebXR, even if it says it isn't supported, so we can see the real error.
 const vrBtn = document.createElement('button'); vrBtn.id = 'vrbtn'; vrBtn.textContent = 'ENTER VR';
@@ -82,7 +85,7 @@ vrBtn.addEventListener('click', async (e) => {
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x14120a);
-scene.fog = new THREE.FogExp2(0x14120a, 0.075);
+scene.fog = new THREE.FogExp2(0x1a160a, 0.06);
 
 const rig = new THREE.Group();
 scene.add(rig);
@@ -90,7 +93,7 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 8
 camera.position.y = 1.6;
 rig.add(camera);
 
-const ambient = new THREE.HemisphereLight(0xfff3b0, 0x3a3415, 0.55);
+const ambient = new THREE.HemisphereLight(0xfff3b0, 0x3a3415, 0.3);
 scene.add(ambient);
 
 // ---------- Procedural textures ----------
@@ -104,22 +107,72 @@ function canvasTex(w, h, draw, repeat) {
   t.anisotropy = 4;
   return t;
 }
-const wallTex = canvasTex(256, 256, (g, w, h) => {
-  g.fillStyle = '#c9b85e'; g.fillRect(0, 0, w, h);
-  for (let x = 0; x < w; x += 16) { g.fillStyle = (x / 16) % 2 ? '#bfae55' : '#cdbd66'; g.fillRect(x, 0, 8, h); }
-  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(80,60,10,${Math.random() * 0.08})`; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); }
-  g.fillStyle = 'rgba(90,70,20,0.25)'; g.fillRect(0, h - 20, w, 20); // dirty baseboard
+// Each surface gets a colour texture and a normal map (fake bumps) drawn in code
+function normalFrom(size, drawHeight, repeat, strength = 3) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, size, size); drawHeight(g, size, size);
+  const src = g.getImageData(0, 0, size, size).data, out = g.createImageData(size, size);
+  const H = (x, y) => src[(((y + size) % size) * size + ((x + size) % size)) * 4] / 255;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength;
+    const l = Math.hypot(dx, dy, 1), k = (y * size + x) * 4;
+    out.data[k] = (-dx / l * 0.5 + 0.5) * 255; out.data[k + 1] = (dy / l * 0.5 + 0.5) * 255; out.data[k + 2] = (1 / l * 0.5 + 0.5) * 255; out.data[k + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (repeat) t.repeat.set(repeat[0], repeat[1]); t.anisotropy = 4;
+  return t;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+// Wallpaper: one texture per 2.4 m wall face. Damask diamonds, panel seams, water stains, grime at the bottom.
+const wallSeed = Array.from({ length: 6 }, () => [rnd(40, 470), rnd(0.15, 0.5)]);
+function wallPattern(g, w, h, heightPass) {
+  for (let y = 0; y < h; y += 36) for (let x = (y / 36) % 2 ? 18 : 0; x < w; x += 36) {
+    g.fillStyle = heightPass ? 'rgba(255,255,255,0.18)' : 'rgba(150,125,40,0.35)';
+    g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 7, y); g.lineTo(x, y + 9); g.lineTo(x - 7, y); g.fill();
+  }
+  for (let x = 0; x <= w; x += 128) { g.fillStyle = heightPass ? '#000' : 'rgba(70,55,15,0.55)'; g.fillRect(x - 1, 0, 3, h); }
+}
+const wallTex = canvasTex(512, 512, (g, w, h) => {
+  const grad = g.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, '#cfbd66'); grad.addColorStop(1, '#bba650');
+  g.fillStyle = grad; g.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 12) { g.fillStyle = 'rgba(255,240,170,0.06)'; g.fillRect(x, 0, 5, h); }
+  wallPattern(g, w, h, false);
+  for (const [sx, len] of wallSeed) {             // water stains running down from the ceiling
+    const st = g.createLinearGradient(0, 0, 0, h * len); st.addColorStop(0, 'rgba(110,80,20,0.45)'); st.addColorStop(1, 'rgba(110,80,20,0)');
+    g.fillStyle = st; g.beginPath(); g.ellipse(sx, 0, rnd(12, 40), h * len, 0, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(60,45,10,${Math.random() * 0.1})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  const grime = g.createLinearGradient(0, h - 90, 0, h); grime.addColorStop(0, 'rgba(60,45,10,0)'); grime.addColorStop(1, 'rgba(50,35,8,0.65)');
+  g.fillStyle = grime; g.fillRect(0, h - 90, w, 90);
+  g.fillStyle = '#6e5c2a'; g.fillRect(0, h - 26, w, 26);   // baseboard
+  g.fillStyle = 'rgba(255,240,180,0.25)'; g.fillRect(0, h - 26, w, 2);
 });
-const floorTex = canvasTex(256, 256, (g, w, h) => {
-  g.fillStyle = '#8a7a3a'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 6000; i++) { const v = 100 + Math.random() * 60; g.fillStyle = `rgb(${v},${v * 0.88},${v * 0.42})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
-  for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(40,30,5,0.18)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 20 + Math.random() * 40, 0, 7); g.fill(); }
-}, [N, N]);
-const ceilTex = canvasTex(128, 128, (g, w, h) => {
-  g.fillStyle = '#d8d0a8'; g.fillRect(0, 0, w, h);
-  g.strokeStyle = '#9d9572'; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
-  for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(70,60,30,0.15)'; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
-}, [N * 1.5, N * 1.5]);
+const wallNormal = normalFrom(512, (g, w, h) => {
+  wallPattern(g, w, h, true);
+  for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.15)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  g.fillStyle = '#b0b0b0'; g.fillRect(0, h - 26, w, 26); g.fillStyle = '#000'; g.fillRect(0, h - 27, w, 2);
+}, null, 2.5);
+// Carpet: damp, mottled, fibrous
+const carpetHeight = (g, w, h) => { for (let i = 0; i < 40000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},0.5)`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); } };
+const floorTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#8c7a3c'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '60,48,15' : '170,150,80'},0.08)`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, rnd(30, 110), 0, 7); g.fill(); }
+  for (let i = 0; i < 30000; i++) { const v = rnd(90, 170); g.fillStyle = `rgba(${v},${v * 0.87},${v * 0.42},0.55)`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+  for (let i = 0; i < 4; i++) { g.fillStyle = 'rgba(45,32,6,0.22)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, rnd(25, 70), rnd(20, 50), rnd(0, 3), 0, 7); g.fill(); }
+}, [N * TILE / 2.4, N * TILE / 2.4]);
+const floorNormal = normalFrom(512, carpetHeight, [N * TILE / 2.4, N * TILE / 2.4], 1.2);
+// Ceiling: 60 cm acoustic tiles with metal grid, 2 x 2 per texture
+const ceilGrid = (g, w, h, c) => { g.fillStyle = c; for (let k = 0; k <= 2; k++) { g.fillRect(k * w / 2 - 4, 0, 8, h); g.fillRect(0, k * h / 2 - 4, w, 8); } };
+const ceilTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#d6cfb2'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 5000; i++) { g.fillStyle = `rgba(90,80,50,${Math.random() * 0.35})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+  for (let i = 0; i < 3; i++) { const st = g.createRadialGradient(0, 0, 0, 0, 0, 60); st.addColorStop(0, 'rgba(120,90,30,0.35)'); st.addColorStop(1, 'rgba(120,90,30,0)'); g.save(); g.translate(Math.random() * w, Math.random() * h); g.fillStyle = st; g.fillRect(-60, -60, 120, 120); g.restore(); }
+  ceilGrid(g, w, h, '#a8a28a');
+}, [N * TILE / 1.2, N * TILE / 1.2]);
+const ceilNormal = normalFrom(512, (g, w, h) => {
+  for (let i = 0; i < 5000; i++) { g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+  ceilGrid(g, w, h, '#ffffff');
+}, [N * TILE / 1.2, N * TILE / 1.2], 3);
 const glowTex = canvasTex(64, 64, (g, w, h) => {
   const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
@@ -138,10 +191,21 @@ const smearTex = canvasTex(128, 128, (g, w, h) => splat(g, w, h, true));
 const decal = (tex) => new THREE.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 const splatMats = splatTexes.map(decal), smearMat = decal(smearTex);
 
-const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
-const floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
-const ceilMat = new THREE.MeshLambertMaterial({ map: ceilTex });
+const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, normalMap: wallNormal, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.85 });
+const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: floorNormal, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 1 });
+const ceilMat = new THREE.MeshStandardMaterial({ map: ceilTex, normalMap: ceilNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 });
 const lampMats = [0, 1, 2, 3].map(() => new THREE.MeshBasicMaterial({ color: 0xfff6c8 }));
+const lampFrameMat = new THREE.MeshStandardMaterial({ color: 0x9a9480, roughness: 0.5, metalness: 0.3 });
+
+// Real lights: a pool of 4 that sits in the ceiling lamps closest to you (cheap enough for Quest)
+const lampSpots = [];          // positions of every ceiling lamp on this floor
+const poolLights = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xfff0c4, 0, 9, 1.6); scene.add(l); return l; });
+let poolTimer = 0, poolMode = 'maze';
+const POOL_POWER = 9;
+function placePoolLights(head) {
+  const near = lampSpots.map(p => [p, (p.x - head.x) ** 2 + (p.z - head.z) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, 4);
+  poolLights.forEach((l, i) => { if (near[i]) { l.position.copy(near[i][0]); l.userData.on = true; } else l.userData.on = false; });
+}
 
 // ---------- Level state ----------
 let grid = [];               // grid[z][x] = 1 wall, 0 floor
@@ -221,8 +285,8 @@ function makeBattery() {
 }
 
 // ---------- The player: a gopher ----------
-const furMat = new THREE.MeshLambertMaterial({ color: 0x8b5a2b });
-const bellyMat = new THREE.MeshLambertMaterial({ color: 0xc89a64 });
+const furMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 1 });
+const bellyMat = new THREE.MeshStandardMaterial({ color: 0xc89a64, roughness: 1 });
 const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
 function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; }
 function makeGopher() {
@@ -347,12 +411,17 @@ function buildLevel() {
   }
   level.add(walls);
 
-  // Ceiling lamp panels on a checker of floor tiles, split into 4 groups that flicker separately
-  const lampGeo = new THREE.PlaneGeometry(1.2, 0.6);
+  // Ceiling lamps: a metal frame, a glowing diffuser and a soft halo, on a checker of floor tiles
+  const lampGeo = new THREE.PlaneGeometry(1.2, 0.6), frameGeo = new THREE.BoxGeometry(1.32, 0.05, 0.72);
+  const haloMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff0b0, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
+  lampSpots.length = 0;
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x] && (x + z) % 3 === 0) {
+    const px = (x + 0.5) * TILE, pz = (z + 0.5) * TILE;
+    const frame = new THREE.Mesh(frameGeo, lampFrameMat); frame.position.set(px, WALL_H - 0.02, pz); level.add(frame);
     const lamp = new THREE.Mesh(lampGeo, lampMats[(x * 7 + z * 3) % 4]);
-    lamp.rotation.x = Math.PI / 2; lamp.position.set((x + 0.5) * TILE, WALL_H - 0.01, (z + 0.5) * TILE);
-    level.add(lamp);
+    lamp.rotation.x = Math.PI / 2; lamp.position.set(px, WALL_H - 0.05, pz); level.add(lamp);
+    const halo = new THREE.Sprite(haloMat); halo.scale.set(2.2, 1.4, 1); halo.position.set(px, WALL_H - 0.2, pz); level.add(halo);
+    lampSpots.push(new THREE.Vector3(px, WALL_H - 0.35, pz));
   }
 
   // Start = random floor tile; exit = farthest reachable tile
@@ -426,7 +495,7 @@ function buildLevel() {
 // ---------- Monster ("The Hum") ----------
 const monster = (() => {
   const group = new THREE.Group();
-  const skin = new THREE.MeshLambertMaterial({ color: 0x0b0a08 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x0b0a08, roughness: 0.3, metalness: 0.1 });  // wet-looking
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 1.7, 10), skin); body.position.y = 1.35;
   const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.08, 0.9, 8), skin); legs.position.y = 0.45;
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), skin); head.scale.set(0.9, 1.35, 0.9); head.position.y = 2.42;
@@ -541,14 +610,17 @@ camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
 
 // ---------- VR controllers ----------
 const controllers = { left: null, right: null };
+// Paws live in the world (not on the controllers) so they can stop on surfaces while your real hand keeps going
+const paws = { left: new THREE.Group(), right: new THREE.Group() };
+paws.left.add(makePaw()); scene.add(paws.left, paws.right); paws.left.visible = paws.right.visible = false;
 for (let i = 0; i < 2; i++) {
   const grip = renderer.xr.getController(i);
   grip.addEventListener('connected', (e) => {
     grip.userData.source = e.data;
     const hand = e.data.handedness === 'left' ? 'left' : 'right';
     controllers[hand] = grip;
-    if (hand === 'right') { grip.add(flashHolder); flashHolder.position.set(0, 0, 0); }
-    if (hand === 'left') { grip.add(wristHud); grip.add(makePaw()); }
+    if (hand === 'right') { paws.right.add(flashHolder); flashHolder.position.set(0, 0, 0); }
+    if (hand === 'left') { paws.left.add(wristHud); }
   });
   grip.addEventListener('disconnected', () => {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
@@ -645,11 +717,13 @@ renderer.xr.addEventListener('sessionstart', () => {
   camera.rotation.set(0, 0, 0); camera.position.set(0, 0, 0); begin();
 });
 renderer.xr.addEventListener('sessionend', () => {
+  paws.left.visible = paws.right.visible = false; resetBody();
   camera.position.set(0, 1.6, 0); camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
 });
 
 function begin() {
   overlay.style.display = 'none';
+  Object.assign(vrBtn.style, { left: 'auto', right: '12px', bottom: 'auto', top: '12px', transform: 'none', padding: '8px 16px', fontSize: '14px' });
   startAudio();
   if (state === 'menu') enterLobby('Welcome to the lobby');
 }
@@ -726,6 +800,7 @@ function updateDeath(dt) {
       let len = 0; while (len < 3.2 && !isWall(...tileOf(d.at.clone().addScaledVector(dir, len + 0.4)))) len += 0.2;
       if (len > bestLen) { bestLen = len; best = dir; }
     }
+    resetBody();
     const spot = d.at.clone().addScaledVector(best || d.fromDir.clone().negate(), Math.max(1.2, bestLen));
     camera.getWorldPosition(headPos);
     rig.position.x += spot.x - headPos.x; rig.position.z += spot.z - headPos.z;
@@ -829,6 +904,113 @@ function collide(pos) {
   }
 }
 
+// ---------- Arm-swing movement ----------
+// Put a paw on the floor or a wall and push: the world stays put and you move the other way.
+// Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
+const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 3.5;
+const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
+const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
+
+// If point p is inside the world, return where it should be pushed out to; otherwise null
+function handSurface(p) {
+  const q = p.clone(); let hit = false;
+  const ceil = state === 'lobby' ? LH : WALL_H;
+  if (q.y < HAND_R) { q.y = HAND_R; hit = true; }
+  if (q.y > ceil - HAND_R) { q.y = ceil - HAND_R; hit = true; }
+  if (state === 'lobby') {
+    if (q.x < LX0 + HAND_R) { q.x = LX0 + HAND_R; hit = true; }
+    if (q.x > LX1 - HAND_R) { q.x = LX1 - HAND_R; hit = true; }
+    if (q.z < LZ0 + HAND_R) { q.z = LZ0 + HAND_R; hit = true; }
+    if (q.z > LZ1 - HAND_R) { q.z = LZ1 - HAND_R; hit = true; }
+    for (const [x0, x1, z0, z1, top = 0.9] of lobbyBoxes) {      // furniture: walls on the sides, a surface on top
+      if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R) continue;
+      const opts = [[top + HAND_R - q.y, 'y', top + HAND_R], [q.x - (x0 - HAND_R), 'x', x0 - HAND_R], [x1 + HAND_R - q.x, 'x', x1 + HAND_R],
+                    [q.z - (z0 - HAND_R), 'z', z0 - HAND_R], [z1 + HAND_R - q.z, 'z', z1 + HAND_R]].sort((a, b) => a[0] - b[0]);
+      q[opts[0][1]] = opts[0][2]; hit = true;
+    }
+  } else {
+    const [tx, tz] = tileOf(q);
+    for (let z = tz - 1; z <= tz + 1; z++) for (let x = tx - 1; x <= tx + 1; x++) {
+      if (!isWall(x, z)) continue;
+      const x0 = x * TILE, x1 = x0 + TILE, z0 = z * TILE, z1 = z0 + TILE;
+      const cx = Math.max(x0, Math.min(q.x, x1)), cz = Math.max(z0, Math.min(q.z, z1));
+      const dx = q.x - cx, dz = q.z - cz, d = Math.hypot(dx, dz);
+      if (d > 1e-6) { if (d < HAND_R) { q.x = cx + dx / d * HAND_R; q.z = cz + dz / d * HAND_R; hit = true; } continue; }
+      // the paw went inside a wall: push it out of the nearest face that opens onto a hallway
+      const faces = [[q.x - x0, -1, 0, x0 - HAND_R], [x1 - q.x, 1, 0, x1 + HAND_R], [q.z - z0, 0, -1, z0 - HAND_R], [z1 - q.z, 0, 1, z1 + HAND_R]]
+        .filter(f => !isWall(x + f[1], z + f[2])).sort((a, b) => a[0] - b[0]);
+      const f = faces[0]; if (!f) continue;
+      if (f[1]) q.x = f[3]; else q.z = f[3];
+      hit = true;
+    }
+  }
+  return hit ? q : null;
+}
+
+function updateArmMovement(dt) {
+  rig.updateMatrixWorld(true);
+  const push = new THREE.Vector3(); let touching = 0, noise = 0;
+  for (const side of ['left', 'right']) {
+    const c = controllers[side], h = handState[side];
+    paws[side].visible = !!c;
+    if (!c) { h.touch = false; continue; }
+    c.getWorldPosition(h.raw);
+    h.tapCd -= dt;
+    if (h.touch) {
+      // stuck to the surface: the paw stays where it landed until you pull it away
+      const d = h.raw.clone().sub(h.anchor);
+      if (d.dot(h.normal) > 0.02 || d.length() > 0.35) h.touch = false;
+      else { push.add(h.anchor.clone().sub(h.raw)); touching++; h.vis.copy(h.anchor); }
+    }
+    if (!h.touch) {
+      const s = handSurface(h.raw);
+      if (s) {
+        const n = s.clone().sub(h.raw); if (n.lengthSq() < 1e-8) n.set(0, 1, 0); n.normalize();
+        h.anchor = s; h.normal = n; h.touch = true;
+        push.add(s.clone().sub(h.raw)); touching++; h.vis.copy(s);
+        if (h.tapCd <= 0) {                                // a fresh slap on a surface
+          const hitSpeed = body.vel.length();
+          play(stepBuf, 0.25 + Math.min(0.8, hitSpeed * 0.15), 1.4 + Math.random() * 0.4);
+          c.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.25 + Math.min(0.6, hitSpeed * 0.1), 30);
+          noise = Math.max(noise, 4 + hitSpeed * 2.5); h.tapCd = 0.08;
+        }
+      } else h.vis.copy(h.raw);
+    }
+  }
+  if (touching) {
+    push.divideScalar(touching);
+    rig.position.add(push);
+    body.hist.push(push.clone().divideScalar(Math.max(dt, 1e-3)));
+    if (body.hist.length > 5) body.hist.shift();
+    body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length).multiplyScalar(LAUNCH);
+  } else {
+    body.hist.length = 0;
+    body.vel.y -= 9.8 * dt;
+    rig.position.addScaledVector(body.vel, dt);
+  }
+  if (body.vel.length() > MAX_SPEED) body.vel.setLength(MAX_SPEED);
+  // feet on the floor
+  if (rig.position.y <= 0) {
+    rig.position.y = 0; if (body.vel.y < 0) body.vel.y = 0;
+    if (!touching) { const k = Math.max(0, 1 - GROUND_FRICTION * dt); body.vel.x *= k; body.vel.z *= k; }
+    if (body.airborne) { play(stepBuf, 0.7, 0.6); body.airborne = false; }
+  } else if (!touching) body.airborne = true;
+  // head against the ceiling
+  camera.getWorldPosition(headPos);
+  const ceil = (state === 'lobby' ? LH : WALL_H) - 0.15;
+  if (headPos.y > ceil) { rig.position.y -= headPos.y - ceil; if (body.vel.y > 0) body.vel.y = 0; }
+  // paws follow the controllers' rotation, sitting where they hit
+  rig.updateMatrixWorld(true);
+  for (const side of ['left', 'right']) {
+    const c = controllers[side]; if (!c) continue;
+    if (!handState[side].touch) c.getWorldPosition(handState[side].vis);
+    paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
+  }
+  const hs = Math.hypot(body.vel.x, body.vel.z);
+  return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
+}
+function resetBody() { body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; }
+
 function updatePlayer(dt) {
   const inVR = renderer.xr.isPresenting;
   let mx = 0, mz = 0, running = false;
@@ -869,16 +1051,22 @@ function updatePlayer(dt) {
   if (move.lengthSq() > 1) move.normalize();
   move.multiplyScalar(speed * dt);
 
+  // arm-swing movement (VR only)
+  const armNoise = inVR ? updateArmMovement(dt) : 0;
+
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
   const p = new THREE.Vector3(headPos.x + move.x, 0, headPos.z + move.z);
   if (state === 'lobby') collideLobby(p); else { collide(p); collide(p); }
+  const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
+  if (Math.abs(bx) > 1e-4) body.vel.x = 0;
+  if (Math.abs(bz) > 1e-4) body.vel.z = 0;
   rig.position.x += p.x - headPos.x; rig.position.z += p.z - headPos.z;
 
   // footsteps and noise
-  let noise = 0;
+  let noise = armNoise;
   if (mag > 0.15) {
-    noise = running ? 16 : 5;
+    noise = Math.max(noise, running ? 16 : 5);
     stepTimer -= dt;
     if (stepTimer <= 0) { play(stepBuf, running ? 0.9 : 0.4, 0.8 + Math.random() * 0.4); stepTimer = running ? 0.3 : 0.55; }
   }
@@ -906,7 +1094,7 @@ function textPlane(text, w, h, fg = '#fff', bg = 'rgba(0,0,0,0)', px = 64) {
 }
 function box(w, h, d, mat, x, y, z, solid = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); lobby.add(m);
-  if (solid) lobbyBoxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2]);
+  if (solid) lobbyBoxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h / 2]);
   return m;
 }
 function buildLobby() {
@@ -921,7 +1109,7 @@ function buildLobby() {
   }, [W / 2, 2]);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ map: woodTex }));
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); lobby.add(floor);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ color: 0x1c1a18 }));
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ color: 0x4a4238 }));
   ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, LH, cz); lobby.add(ceil);
   const wallM = new THREE.MeshLambertMaterial({ map: paperTex });
   const trimM = new THREE.MeshLambertMaterial({ color: 0x3a2414 });
@@ -945,7 +1133,7 @@ function buildLobby() {
     const c2 = c1.clone(); c2.position.x = 0.6;
     g.add(seat, back, armL, armR, c1, c2);
     const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.45 : 0.5, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.5 : 1.45;
-    lobbyBoxes.push([x - hw, x + hw, z - hd, z + hd]);
+    lobbyBoxes.push([x - hw, x + hw, z - hd, z + hd, 1.0]);
   };
   couch(cx, 11.6, Math.PI);         // back wall, facing the doors
   couch(cx - 3.6, 8.6, Math.PI / 2);
@@ -1000,7 +1188,7 @@ function buildLobby() {
 
   // Warm lamps (only lit while you're in the lobby)
   [[cx - 4, 6], [cx + 4, 6], [cx, 10]].forEach(([x, z]) => {
-    const l = new THREE.PointLight(0xffc890, 0, 12, 1.2); l.position.set(x, LH - 0.4, z); lobby.add(l); lobbyLights.push(l);
+    lobbyLights.push(new THREE.Vector3(x, LH - 0.5, z));
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 0.35, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd8a0, side: THREE.DoubleSide }));
     shade.position.set(x, LH - 0.35, z); lobby.add(shade);
   });
@@ -1010,7 +1198,8 @@ buildLobby();
 function collideLobby(pos) {
   pos.x = Math.max(LX0 + RADIUS, Math.min(LX1 - RADIUS, pos.x));
   pos.z = Math.max(LZ0 + RADIUS + 0.2, Math.min(LZ1 - RADIUS, pos.z));
-  for (const [x0, x1, z0, z1] of lobbyBoxes) {
+  for (const [x0, x1, z0, z1, top = 0.9] of lobbyBoxes) {
+    if (rig.position.y > top - 0.25) continue;        // standing on top of it
     const cx = Math.max(x0, Math.min(pos.x, x1)), cz = Math.max(z0, Math.min(pos.z, z1));
     const dx = pos.x - cx, dz = pos.z - cz, d = Math.hypot(dx, dz);
     if (d < RADIUS && d > 1e-5) { pos.x += dx / d * (RADIUS - d); pos.z += dz / d * (RADIUS - d); }
@@ -1019,10 +1208,11 @@ function collideLobby(pos) {
 
 let lobbyNoteTimer = 0;
 function enterLobby(text) {
-  state = 'lobby';
+  state = 'lobby'; resetBody();
   level.visible = false; lobby.visible = true;
-  lobbyLights.forEach(l => l.intensity = 9);
-  scene.fog.density = 0.02; ambient.intensity = 0.5; flashlightOn = false;
+  poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
+  lobbyNoteTimer = 0;
+  scene.fog.density = 0.015; ambient.intensity = 0.9; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
   // stand in front of the couches facing the doors
   camera.getWorldPosition(headPos);
@@ -1032,9 +1222,9 @@ function enterLobby(text) {
   if (text) showMessage(text, 4, '#e8d77a');
 }
 function startNormal() {
-  lobbyLights.forEach(l => l.intensity = 0);
-  scene.fog.density = 0.075; lobby.visible = false; level.visible = true;
-  buildLevel(); state = 'play'; yaw = rig.rotation.y;
+  poolLights.forEach(l => { l.color.set(0xfff0c4); l.distance = 9; });
+  scene.fog.density = 0.06; lobby.visible = false; level.visible = true;
+  buildLevel(); resetBody(); state = 'play'; yaw = rig.rotation.y;
   showMessage('Find 3 keys. Find the exit.\nDo not let it see you.', 5, '#e8d77a');
 }
 function updateLobby(dt) {
@@ -1074,7 +1264,8 @@ function tick() {
     for (const k of keys) {
       if (!k.visible) continue;
       k.rotation.y += dt * 1.5; k.position.y = 1.1 + Math.sin(t * 2 + k.id) * 0.06;
-      if (Math.hypot(k.position.x - headPos.x, k.position.z - headPos.z) < 1.0) {
+      const byPaw = ['left', 'right'].some(sd => paws[sd].visible && paws[sd].position.distanceTo(k.position) < 0.35);
+      if (byPaw || Math.hypot(k.position.x - headPos.x, k.position.z - headPos.z) < 1.0) {
         k.visible = false; keysHave++; play(chimeBuf, 1);
         showMessage(keysHave >= KEYS_NEEDED ? 'All keys found.\nThe exit is open.' : `Key ${keysHave} of ${KEYS_NEEDED}`, 3, '#b8ff6a');
         if (keysHave >= KEYS_NEEDED) {
@@ -1096,6 +1287,7 @@ function tick() {
     }
 
     // monster
+    poolTimer -= dt; if (poolTimer <= 0) { placePoolLights(headPos); poolTimer = 0.25; }
     const mdist = updateMonster(dt, headPos, noise);
     growl.setPlaybackRate(monster.mode === 'chase' ? 1.25 : 1);
 
@@ -1105,7 +1297,8 @@ function tick() {
       const f = Math.random() < 0.01 + dread * 0.25 ? 0.15 : 1;
       m.color.setScalar(f * (0.95 - i * 0.03));
     });
-    ambient.intensity = 0.55 * (1 - dread * 0.6);
+    poolLights.forEach(l => { l.intensity = l.userData.on ? POOL_POWER * (Math.random() < 0.01 + dread * 0.25 ? 0.12 : 1) : 0; });
+    ambient.intensity = 0.3 * (1 - dread * 0.6);
     heartTimer -= dt;
     if (dread > 0 && heartTimer <= 0) { play(thumpBuf, 0.5 + dread, 1); heartTimer = 1.1 - dread * 0.75; }
 
@@ -1131,7 +1324,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, handSurface, controllers, paws, handState, body, updateArmMovement, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
