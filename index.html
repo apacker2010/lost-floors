@@ -23,7 +23,8 @@
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
 } }
 </script>
 </head>
@@ -41,6 +42,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as CANNON from 'cannon-es';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -648,7 +650,7 @@ const skinTex = canvasTex(256, 256, (g, w, h) => {
   for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(60,50,45,${Math.random() * 0.12})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
 });
 const skinNormal = normalFrom(256, (g, w, h) => { for (let i = 0; i < 9000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},0.35)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, null, 2);
-const monster = (() => {
+function makeMonster() {
   const group = new THREE.Group();
   const skin = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45, metalness: 0 }); // clammy
   const dark = new THREE.MeshBasicMaterial({ color: 0x050303 });
@@ -716,7 +718,8 @@ const monster = (() => {
   group.add(maw);
   group.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return { group, head, maw, skin, armL, armR, legL, legR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0 };
-})();
+}
+const monster = makeMonster();
 
 function lineOfSight(a, b) {
   const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz), steps = Math.ceil(len / 0.4);
@@ -836,8 +839,8 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); });
-  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); });
+  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); });
   grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
@@ -917,6 +920,7 @@ addEventListener('keydown', (e) => {
   keysDown[e.code] = true;
   if (e.code === 'KeyF' && state === 'play') toggleFlashlight();
   if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
+  if (state === 'sandbox') sbKey(e.code);
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
@@ -1303,7 +1307,7 @@ function updatePlayer(dt) {
 const LX0 = -34, LX1 = -16, LZ0 = 0, LZ1 = 13, LH = 3.4;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : null; }
+function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
@@ -1399,7 +1403,7 @@ function buildLobby() {
     { mode: 'Mining', open: false, color: 0x6a5a40 },
     { mode: 'Normal', open: true, color: 0xd8c460, start: () => startNormal() },
     { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
-    { mode: 'Sandbox', open: false, color: 0x3a6ab0 },
+    { mode: 'Sandbox', open: true, color: 0x5a9aff, start: () => startSandbox() },
   ];
   const frameM = new THREE.MeshLambertMaterial({ color: 0x1e140c });
   modes.forEach((m, i) => {
@@ -1445,7 +1449,8 @@ function collideRoom(room, pos) {
 
 let lobbyNoteTimer = 0;
 function enterLobby(text) {
-  state = 'lobby'; resetBody();
+  if (state === 'sandbox') leaveSandbox();
+  state = 'lobby'; resetBody(); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
@@ -1460,7 +1465,7 @@ function enterLobby(text) {
 }
 function startNormal() {
   poolLights.forEach(l => { l.color.set(0xfff0c4); l.distance = 9; });
-  scene.fog.density = 0.06; lobby.visible = false; level.visible = true; gym.visible = false;
+  scene.fog.density = 0.06; lobby.visible = false; level.visible = true; gym.visible = false; sandbox.visible = false;
   buildLevel(); resetBody(); state = 'play'; yaw = rig.rotation.y;
   showMessage('Find 3 keys. Find the exit.\nDo not let it see you.', 5, '#e8d77a');
 }
@@ -1474,7 +1479,7 @@ function updateLobby(dt) {
       if (lobbyNoteTimer <= 0) { showMessage(`${d.mode} is coming soon`, 2, '#e8e0c8'); lobbyNoteTimer = 2.5; }
     }
   }
-  desktopHud.textContent = 'Lobby: walk into the NORMAL or BASKETBALL door to play';
+  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL or SANDBOX door to play';
 }
 
 
@@ -1618,7 +1623,7 @@ function resetBall() { ball.held = null; ball.mesh.position.set(110, BALL_R, CZ)
 
 function startBasketball() {
   state = 'gym'; resetBody();
-  level.visible = false; lobby.visible = false; gym.visible = true;
+  level.visible = false; lobby.visible = false; gym.visible = true; sandbox.visible = false;
   poolLights.forEach((l, i) => { const p = gymLamps[[0, 2, 3, 5][i]]; l.position.copy(p); l.intensity = 55; l.distance = 0; l.color.set(0xfff4e4); });
   scene.fog.density = 0.008; ambient.intensity = 0.8; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
@@ -1734,6 +1739,263 @@ function updateGym(dt) {
   desktopHud.textContent = `Basketball: E to grab / shoot · Score ${gymScore} · Made ${gymMakes}/${gymShots}`;
 }
 
+
+// ---------- Sandbox ----------
+// A huge empty warehouse with a spawner wall. Spawn props, grab and stack them, throw them,
+// freeze them in mid-air to build, climb what you build, and save it. Real physics (cannon-es).
+const SX0 = 200, SX1 = 236, SZ0 = 0, SZ1 = 30, SH = 6;
+const sandbox = new THREE.Group(); scene.add(sandbox); sandbox.visible = false;
+const sbLamps = [], sbPads = [], props = [];
+let sbFreeze = false, sbDirty = 0, sbPadCd = 0;
+const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
+world.broadphase = new CANNON.SAPBroadphase(world); world.allowSleep = true;
+world.defaultContactMaterial.friction = 0.5; world.defaultContactMaterial.restitution = 0.15;
+// floor, walls and ceiling
+const addStatic = (shape, x, y, z, qx = 0, qy = 0) => { const b = new CANNON.Body({ mass: 0, shape }); b.position.set(x, y, z); b.quaternion.setFromEuler(qx, qy, 0); world.addBody(b); return b; };
+addStatic(new CANNON.Plane(), 0, 0, 0, -Math.PI / 2);
+addStatic(new CANNON.Box(new CANNON.Vec3(0.5, SH, SZ1)), SX0 - 0.5, SH, SZ1 / 2);
+addStatic(new CANNON.Box(new CANNON.Vec3(0.5, SH, SZ1)), SX1 + 0.5, SH, SZ1 / 2);
+addStatic(new CANNON.Box(new CANNON.Vec3(SX1 - SX0, SH, 0.5)), (SX0 + SX1) / 2, SH, SZ0 - 0.5);
+addStatic(new CANNON.Box(new CANNON.Vec3(SX1 - SX0, SH, 0.5)), (SX0 + SX1) / 2, SH, SZ1 + 0.5);
+addStatic(new CANNON.Box(new CANNON.Vec3(SX1 - SX0, 0.5, SZ1)), (SX0 + SX1) / 2, SH + 0.5, SZ1 / 2);
+// your body and paws push things around
+const playerBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Cylinder(0.3, 0.3, 1.5, 10) }); world.addBody(playerBody);
+const pawBodies = { left: new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(0.06) }), right: new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(0.06) }) };
+world.addBody(pawBodies.left); world.addBody(pawBodies.right);
+
+// materials (photo textures where they fit)
+const crateMat = new THREE.MeshStandardMaterial({ color: 0x9a7040, roughness: 0.8 });
+const barrelMat = new THREE.MeshStandardMaterial({ color: 0x2a4a8a, roughness: 0.5, metalness: 0.6 });
+const plankMat = new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.7 });
+const sbFloorMat = new THREE.MeshStandardMaterial({ color: 0x777770, roughness: 0.9 });
+const sbWallMat = new THREE.MeshStandardMaterial({ color: 0xb0aa90, roughness: 0.9 });
+photo(crateMat, 'wood_planks', [1, 1], [1.1, 1, 0.9]);
+photo(barrelMat, 'rusty_painted_metal', [2, 1], [1, 1, 1]);
+photo(plankMat, 'wood_floor_worn', [2, 0.3], [1, 1, 1]);
+photo(sbFloorMat, 'concrete_floor_worn_001', [12, 10], [1, 1, 1]);
+photo(sbWallMat, 'concrete_wall_006', [10, 2], [1.15, 1.1, 0.9]);
+
+// what you can spawn: size (half extents), mass, how to draw it
+const PROP_TYPES = {
+  crate:   { label: 'CRATE', half: [0.3, 0.3, 0.3], mass: 8, make: () => new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), crateMat) },
+  wall:    { label: 'WALL', half: [1.2, 1.5, 0.1], mass: 40, make: () => new THREE.Mesh(new THREE.BoxGeometry(2.4, 3, 0.2), wallMats[0]) },
+  plank:   { label: 'PLANK', half: [1.2, 0.04, 0.2], mass: 6, make: () => new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.4), plankMat) },
+  barrel:  { label: 'BARREL', half: [0.3, 0.45, 0.3], mass: 12, cyl: true, make: () => new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 20), barrelMat) },
+  ball:    { label: 'BALL', radius: BALL_R, mass: 0.6, make: () => new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 16), ball.mesh.material) },
+  monster: { label: 'MONSTER', half: [0.3, 1.3, 0.2], mass: 60, make: () => { const g = new THREE.Group(); const m = makeMonster(); m.group.position.y = -1.3; g.add(m.group); g.userData.monster = m; return g; } },
+  gopher:  { label: 'GOPHER', half: [0.32, 0.8, 0.28], mass: 15, make: () => { const g = new THREE.Group(); const m = makeGopher(); m.group.position.y = -0.8; g.add(m.group); return g; } },
+};
+function spawnProp(type, pos, quat, frozen = false) {
+  const T = PROP_TYPES[type];
+  const shape = T.radius ? new CANNON.Sphere(T.radius) : T.cyl ? new CANNON.Cylinder(T.half[0], T.half[0], T.half[1] * 2, 14) : new CANNON.Box(new CANNON.Vec3(...T.half));
+  const body = new CANNON.Body({ mass: frozen ? 0 : T.mass, shape, linearDamping: 0.05, angularDamping: 0.2 });
+  body.position.set(pos.x, pos.y, pos.z); if (quat) body.quaternion.set(quat.x, quat.y, quat.z, quat.w);
+  if (type === 'ball') { body.material = new CANNON.Material({ restitution: 0.75 }); }
+  body.addEventListener('collide', (e) => { const v = Math.abs(e.contact.getImpactVelocityAlongNormal()); if (v > 1.5 && sbSoundCd <= 0) { play(type === 'barrel' ? clangBuf : thumpBuf, Math.min(1, v * 0.12), type === 'ball' ? 1.3 : 0.8); sbSoundCd = 0.05; } });
+  world.addBody(body);
+  const obj = T.make(); obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  sandbox.add(obj);
+  const p = { type, body, obj, frozen, held: null };
+  props.push(p); sbDirty = 1;
+  return p;
+}
+let sbSoundCd = 0;
+function removeProp(p) {
+  world.removeBody(p.body); sandbox.remove(p.obj); props.splice(props.indexOf(p), 1); sbDirty = 1;
+  play(splatBuf, 0.5, 1.6);
+}
+function clearProps() { while (props.length) removeProp(props[0]); }
+function saveBuild() {
+  try { localStorage.setItem('lostfloors.sandbox', JSON.stringify(props.filter(p => !p.held).map(p => ({ t: p.type, p: p.body.position.toArray(), q: p.body.quaternion.toArray(), f: p.frozen })))); return true; } catch { return false; }
+}
+function loadBuild() {
+  let data = []; try { data = JSON.parse(localStorage.getItem('lostfloors.sandbox') || '[]'); } catch {}
+  clearProps();
+  for (const d of data) if (PROP_TYPES[d.t]) spawnProp(d.t, new THREE.Vector3(...d.p), { x: d.q[0], y: d.q[1], z: d.q[2], w: d.q[3] }, d.f);
+  return data.length;
+}
+
+function buildSandbox() {
+  const W = SX1 - SX0, D = SZ1 - SZ0, cx = (SX0 + SX1) / 2, cz = (SZ0 + SZ1) / 2;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), sbFloorMat); floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); floor.receiveShadow = true; sandbox.add(floor);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: 0x252525 })); ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, SH, cz); sandbox.add(ceil);
+  [[cx, SZ0, W, 0], [cx, SZ1, W, Math.PI], [SX0, cz, D, Math.PI / 2], [SX1, cz, D, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, SH), sbWallMat); m.position.set(x, SH / 2, z); m.rotation.y = ry; m.receiveShadow = true; sandbox.add(m);
+  });
+  // floor grid painted on, every 2 m, to help line things up
+  const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gg = gc.getContext('2d');
+  gg.strokeStyle = 'rgba(255,210,60,0.35)'; gg.lineWidth = 3; gg.strokeRect(0, 0, 256, 256);
+  const gt = new THREE.CanvasTexture(gc); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(W / 2, D / 2);
+  const grid = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ map: gt, transparent: true, depthWrite: false }));
+  grid.rotation.x = -Math.PI / 2; grid.position.set(cx, 0.004, cz); sandbox.add(grid);
+  // lamps
+  const lampFace = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+  for (const x of [SX0 + 8, SX1 - 8]) for (const z of [8, 22]) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(2, 0.08, 0.5), lampFace); f.position.set(x, SH - 0.05, z); sandbox.add(f);
+    sbLamps.push(new THREE.Vector3(x, SH - 0.4, z));
+  }
+  // spawner wall: big buttons you slap with a paw
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.3, 0.1), new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.6, metalness: 0.4 }));
+  panel.position.set(cx, 1.45, SZ0 + 0.05); sandbox.add(panel);
+  const title = textPlane('SPAWNER  ·  slap a button', 5, 0.35, '#ffd040', 'rgba(0,0,0,0)', 70); title.position.set(cx, 2.4, SZ0 + 0.11); sandbox.add(title);
+  const entries = [...Object.keys(PROP_TYPES).map(t => ({ id: t, label: PROP_TYPES[t].label, color: '#2d6cdf' })),
+    { id: 'freeze', label: 'FREEZE: OFF', color: '#3a8a3a' }, { id: 'save', label: 'SAVE', color: '#8a7a2a' }, { id: 'load', label: 'LOAD', color: '#8a5a2a' }, { id: 'clear', label: 'CLEAR ALL', color: '#a02020' }];
+  entries.forEach((en, i) => {
+    const row = i < 7 ? 0 : 1, col = row ? i - 7 : i, n = row ? 4 : 7;
+    const x = cx + (col - (n - 1) / 2) * 1.4, y = row ? 0.75 : 1.65;
+    const mesh = textPlane(en.label, 1.2, 0.55, '#fff', en.color, 70); mesh.position.set(x, y, SZ0 + 0.12); sandbox.add(mesh);
+    sbPads.push({ ...en, x, y, mesh });
+  });
+  // door back to the lobby
+  const frameM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(SX0 + 2, 1.2, SZ0 + 0.05); sandbox.add(door);
+  const sign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); sign.position.set(SX0 + 2, 2.65, SZ0 + 0.1); sandbox.add(sign);
+}
+buildSandbox();
+rooms.sandbox = { x0: SX0, x1: SX1, z0: SZ0, z1: SZ1, h: SH, boxes: [] };
+function setFreezeLabel() {
+  const pad = sbPads.find(p => p.id === 'freeze');
+  const fresh = textPlane(sbFreeze ? 'FREEZE: ON' : 'FREEZE: OFF', 1.2, 0.55, '#fff', sbFreeze ? '#2ab04a' : '#3a5a3a', 70);
+  pad.mesh.material.map.dispose(); pad.mesh.material.map = fresh.material.map; pad.mesh.material.needsUpdate = true;
+}
+function pressPad(id) {
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
+  if (PROP_TYPES[id]) {
+    const T = PROP_TYPES[id], hy = T.radius || T.half[1];
+    const at = headPos.clone().addScaledVector(tmpV, 1.3 + (T.half ? Math.max(T.half[0], T.half[2]) : 0));
+    // at the spawner wall, things drop in behind you so they don't block the buttons
+    if (at.z < SZ0 + 2.6) { at.set(headPos.x, 0, headPos.z + 1.8); }
+    const r = (T.radius || Math.max(T.half[0], T.half[2])) + 0.05;
+    const blocked = (x, z) => props.some(p => { if (p.held) return false; p.body.updateAABB(); const lo = p.body.aabb.lowerBound, hi = p.body.aabb.upperBound;
+      return x + r > lo.x && x - r < hi.x && z + r > lo.z && z - r < hi.z; });
+    // find the nearest free floor spot in a widening circle
+    const base = at.clone();
+    for (let i = 0; i < 40; i++) {
+      const a = i * 2.4, d = i ? 0.5 + i * 0.12 : 0;
+      at.x = Math.max(SX0 + 1.3, Math.min(SX1 - 1.3, base.x + Math.cos(a) * d)); at.z = Math.max(SZ0 + 2.2, Math.min(SZ1 - 1.3, base.z + Math.sin(a) * d));
+      if (!blocked(at.x, at.z)) break;
+    }
+    at.y = hy + 0.05;
+    camera.getWorldPosition(headPos);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(headPos.x - at.x, headPos.z - at.z));
+    spawnProp(id, at, q, sbFreeze); play(chimeBuf, 0.5, 1.8);
+  } else if (id === 'freeze') { sbFreeze = !sbFreeze; setFreezeLabel(); showMessage(sbFreeze ? 'Freeze ON: things stay where you let go' : 'Freeze OFF: things fall', 2, '#9f9'); }
+  else if (id === 'save') showMessage(saveBuild() ? 'Build saved' : 'Could not save', 2, '#ffd040');
+  else if (id === 'load') showMessage(`Loaded ${loadBuild()} things`, 2, '#ffd040');
+  else if (id === 'clear') { clearProps(); showMessage('Cleared', 1.5, '#f88'); }
+}
+
+// grabbing
+const tmpM = new THREE.Matrix4(), tmpM2 = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3();
+function nearestProp(point, reach) {
+  let best = null, bd = reach;
+  for (const p of props) {
+    if (p.held) continue;
+    p.body.updateAABB(); const lo = p.body.aabb.lowerBound, hi = p.body.aabb.upperBound;
+    const c = new THREE.Vector3(Math.max(lo.x, Math.min(point.x, hi.x)), Math.max(lo.y, Math.min(point.y, hi.y)), Math.max(lo.z, Math.min(point.z, hi.z)));
+    const d = c.distanceTo(point); if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+function holdProp(p, holder, anchorObj) {
+  p.held = holder; p.body.type = CANNON.Body.KINEMATIC; p.body.mass = 0; p.body.updateMassProperties(); p.body.wakeUp();
+  // remember where it sits relative to the paw (or camera) so it moves with it
+  anchorObj.updateMatrixWorld(true);
+  tmpM.compose(new THREE.Vector3().copy(p.body.position), new THREE.Quaternion().copy(p.body.quaternion), new THREE.Vector3(1, 1, 1));
+  p.rel = tmpM2.copy(anchorObj.matrixWorld).invert().multiply(tmpM).clone();
+}
+function dropProp(p, vel) {
+  p.held = null;
+  if (sbFreeze) { p.frozen = true; p.body.type = CANNON.Body.STATIC; p.body.mass = 0; p.body.velocity.set(0, 0, 0); p.body.angularVelocity.set(0, 0, 0); }
+  else { p.frozen = false; p.body.type = CANNON.Body.DYNAMIC; p.body.mass = PROP_TYPES[p.type].mass; p.body.updateMassProperties(); p.body.velocity.set(vel.x, vel.y, vel.z); p.body.wakeUp(); }
+  p.body.updateMassProperties(); sbDirty = 1;
+}
+function sbGrab(side) {
+  if (!paws[side]?.visible || props.some(p => p.held === side)) return;
+  const p = nearestProp(paws[side].position, 0.18);
+  if (p) { holdProp(p, side, paws[side]); controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40); }
+}
+function sbRelease(side) {
+  const p = props.find(q => q.held === side); if (!p) return;
+  dropProp(p, avgVel(pawVel[side]).multiplyScalar(1.2));
+}
+let deskRayHit = null;
+const raycaster = new THREE.Raycaster();
+function lookedAtProp() {
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera); raycaster.far = 5;
+  const hits = raycaster.intersectObjects(props.filter(p => !p.held).map(p => p.obj), true);
+  if (!hits.length) return null;
+  return props.find(p => { let o = hits[0].object; while (o) { if (o === p.obj) return true; o = o.parent; } return false; });
+}
+function sbKey(code) {
+  const keyMap = { Digit1: 'crate', Digit2: 'wall', Digit3: 'plank', Digit4: 'barrel', Digit5: 'ball', Digit6: 'monster', Digit7: 'gopher', KeyG: 'freeze', KeyK: 'save', KeyL: 'load', KeyC: 'clear' };
+  if (keyMap[code]) { pressPad(keyMap[code]); return; }
+  const held = props.find(p => p.held === 'desk');
+  camera.getWorldDirection(tmpV);
+  if (code === 'KeyE') { if (held) dropProp(held, tmpV.clone().multiplyScalar(1)); else { const p = lookedAtProp(); if (p) holdProp(p, 'desk', camera); } }
+  if (code === 'KeyT' && held) dropProp(held, tmpV.clone().multiplyScalar(9));
+  if (code === 'KeyR' && held) held.rel.premultiply(new THREE.Matrix4().makeRotationY(Math.PI / 4));
+  if (code === 'KeyQ') { const p = held || lookedAtProp(); if (p) removeProp(p); }
+}
+function startSandbox() {
+  state = 'sandbox'; resetBody();
+  level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = true;
+  poolLights.forEach((l, i) => { l.position.copy(sbLamps[i]); l.intensity = 45; l.distance = 0; l.color.set(0xfff4e4); });
+  scene.fog.density = 0.006; ambient.intensity = 0.8; flashlightOn = false;
+  monster.group.position.set(9999, 0, 9999);
+  if (!props.length) { const n = loadBuild(); if (!n) { spawnProp('crate', new THREE.Vector3(216, 0.3, 6)); spawnProp('crate', new THREE.Vector3(216, 0.9, 6)); spawnProp('barrel', new THREE.Vector3(219, 0.45, 6)); } }
+  camera.getWorldPosition(headPos);
+  rig.position.x += (SX0 + SX1) / 2 - headPos.x; rig.position.z += 3.2 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3((SX0 + SX1) / 2, 0, 0));
+  else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
+  showMessage(renderer.xr.isPresenting ? 'Slap a button to spawn things.\nGrip to grab. A/X while holding deletes.' : '1-7 spawn · E grab/drop · T throw · R rotate · Q delete · G freeze', 6, '#9cf');
+}
+function leaveSandbox() { saveBuild(); for (const p of props) if (p.held) dropProp(p, new THREE.Vector3()); sandbox.visible = false; }
+
+function updateSandbox(dt) {
+  updatePlayer(dt);
+  sbSoundCd -= dt; sbPadCd -= dt;
+  camera.getWorldPosition(headPos);
+  for (const sd of ['left', 'right']) {          // paw speed
+    if (!paws[sd].visible) { pawVel[sd].length = 0; pawBodies[sd].position.set(0, -50, 0); continue; }
+    const v = paws[sd].position.clone().sub(pawPrev[sd]).divideScalar(Math.max(dt, 1e-3));
+    if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
+    pawPrev[sd].copy(paws[sd].position);
+    const pb = pawBodies[sd]; pb.position.copy(paws[sd].position); pb.velocity.copy(avgVel(pawVel[sd]));
+    // slap a spawner button
+    if (sbPadCd <= 0) for (const pad of sbPads) if (Math.abs(paws[sd].position.x - pad.x) < 0.6 && Math.abs(paws[sd].position.y - pad.y) < 0.28 && paws[sd].position.z - SZ0 < 0.25) {
+      pressPad(pad.id); sbPadCd = 0.7; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 50); break;
+    }
+    // A/X or B/Y while holding deletes it
+    const gp = controllers[sd]?.userData.source?.gamepad, held = props.find(p => p.held === sd);
+    if (held && gp && (gp.buttons[4]?.pressed || gp.buttons[5]?.pressed)) removeProp(held);
+  }
+  playerBody.position.set(headPos.x, rig.position.y + 0.75, headPos.z);
+  // held things follow the paw / camera
+  for (const p of props) if (p.held) {
+    const anchor = p.held === 'desk' ? camera : paws[p.held];
+    anchor.updateMatrixWorld(true);
+    tmpM.multiplyMatrices(anchor.matrixWorld, p.rel).decompose(tmpS, tmpQ, new THREE.Vector3());
+    const prev = new THREE.Vector3().copy(p.body.position);
+    p.body.position.set(tmpS.x, tmpS.y, tmpS.z); p.body.quaternion.set(tmpQ.x, tmpQ.y, tmpQ.z, tmpQ.w);
+    p.body.velocity.set((tmpS.x - prev.x) / dt, (tmpS.y - prev.y) / dt, (tmpS.z - prev.z) / dt);
+  }
+  world.fixedStep(1 / 60, dt);
+  // sync meshes; build the list of surfaces you can climb and stand on
+  const boxes = rooms.sandbox.boxes; boxes.length = 0;
+  for (const p of props) {
+    p.obj.position.copy(p.body.position); p.obj.quaternion.copy(p.body.quaternion);
+    if (p.body.position.y < -5) { p.body.position.set(p.body.position.x, 2, p.body.position.z); p.body.velocity.set(0, 0, 0); }
+    if (!p.held) { p.body.updateAABB(); const lo = p.body.aabb.lowerBound, hi = p.body.aabb.upperBound; boxes.push([lo.x, hi.x, lo.z, hi.z, hi.y, Math.max(0, lo.y)]); }
+    const m = p.obj.userData.monster;                // spawned monsters slowly turn their heads to watch you
+    if (m) { const local = p.obj.worldToLocal(headPos.clone()); m.head.rotation.y += (Math.max(-1.2, Math.min(1.2, Math.atan2(local.x, local.z))) - m.head.rotation.y) * Math.min(1, dt * 0.8); }
+  }
+  boxes.push([SX0 + 1.3, SX0 + 2.7, SZ0, SZ0 + 0.1, 2.4, 0]);     // the lobby door frame
+  if (sbDirty && (sbDirty += dt) > 3) { saveBuild(); sbDirty = 0; }   // autosave a few seconds after a change
+  if (Math.abs(headPos.x - (SX0 + 2)) < 0.75 && headPos.z - SZ0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = `Sandbox · ${props.length} things · 1 crate 2 wall 3 plank 4 barrel 5 ball 6 monster 7 gopher · E grab · T throw · R rotate · Q delete · G freeze ${sbFreeze ? 'ON' : 'OFF'}`;
+}
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -1802,6 +2064,7 @@ function tick() {
 
   if (state === 'lobby') updateLobby(dt);
   if (state === 'gym') updateGym(dt);
+  if (state === 'sandbox') updateSandbox(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
@@ -1819,7 +2082,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, props, spawnProp, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>

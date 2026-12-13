@@ -7,3 +7,7 @@ A multiplayer-to-be VR horror game prototype for Meta Quest, built with WebXR an
 Add `?gore=off` to the link to turn blood off.
 
 The whole game is in `index.html`.
+
+## Sandbox
+Walk through the blue SANDBOX door in the lobby. Slap a button on the spawner wall to make crates, Backrooms walls, planks, barrels, balls, monsters or gopher dummies. Grip to grab, let go to throw, A/X while holding deletes. Turn FREEZE on to make things stay exactly where you let go, so you can build towers and bridges and climb them. Builds save automatically on this headset.
+Computer: 1-7 spawn, E grab/drop, T throw, R rotate, Q delete, G freeze, K save, L load, C clear.
