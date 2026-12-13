@@ -3182,6 +3182,95 @@ function drawGunWrist() {
 }
 
 
+// ---------- Online play ----------
+// Off until the game is released. Before then it only turns on with ?online=1 in the link (for testing).
+// Each mode is its own set of rooms on the server (up to 10 players per room). You see the other players
+// as gophers with their head and paws. No chat and no typed names on purpose: everyone gets a random name.
+const RELEASED = false;
+const urlParams = new URLSearchParams(location.search);
+const ONLINE = RELEASED || urlParams.get('online') === '1';
+const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
+const net = { ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
+const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
+function netModeOf(s) { return ({ lobby: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag' })[s] || null; }
+const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
+const netIsHost = () => !netActive() || net.host === net.id;
+function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
+function netConnect() {
+  if (net.ws) return;
+  let ws; try { ws = new WebSocket(NET_URL); } catch { return; }
+  net.ws = ws;
+  ws.onopen = () => { net.connected = true; net.retryWait = 2; net.mode = netModeOf(state); netSend({ t: 'hello', name: myName, mode: net.mode || 'lobby' }); };
+  ws.onclose = () => { net.ws = null; net.connected = false; clearPeers(); net.retryT = net.retryWait; net.retryWait = Math.min(30, net.retryWait * 2); };
+  ws.onerror = () => {};
+  ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } netMessage(m); };
+}
+function netMessage(m) {
+  if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
+  if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
+  if (m.t === 'leave') { removePeer(m.id); return; }
+  if (m.t === 'host') { net.host = m.id; return; }
+  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0; } return; }
+  if (m.t === 'state' && m.k === 'tag' && state === 'tag') { net.lastState = m; tagApplyState(m); return; }
+}
+// ----- other players' gophers -----
+function addPeer(id, name) {
+  if (net.peers.has(id)) return;
+  const gph = makeGopher(), g = gph.group; scene.add(g);
+  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.95; g.add(label);
+  const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
+  net.peers.set(id, { id, name, gph, g, label, pawL, pawR, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
+}
+function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); net.peers.delete(id); }
+function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
+const peerFeet = (p) => new THREE.Vector3(p.cur.h.x, p.cur.feet, p.cur.h.z);
+function updatePeers(dt, t) {
+  for (const p of net.peers.values()) {
+    const m = p.pose; if (!m) { p.g.visible = false; continue; }
+    p.g.visible = true; p.seen += dt;
+    const k = p.init ? Math.min(1, dt * 12) : 1; p.init = true;
+    const before = p.cur.h.clone();
+    p.cur.h.lerp(new THREE.Vector3(m.h[0], m.h[1], m.h[2]), k);
+    let dy = m.h[3] - p.cur.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.cur.yaw += dy * k;
+    p.cur.feet += (m.f - p.cur.feet) * k;
+    p.g.position.set(p.cur.h.x, p.cur.feet, p.cur.h.z); p.g.rotation.y = p.cur.yaw;
+    // tilt the head up/down a little with where they look
+    p.gph.head.rotation.x = -(m.h[4] || 0) * 0.6;
+    p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
+    p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
+    for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armL], [p.pawR, m.r, p.gph.armR]]) {
+      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; arm.visible = false; }
+      else { paw.visible = false; arm.visible = true; }
+    }
+    const speed = p.cur.h.distanceTo(before) / Math.max(dt, 1e-3);
+    const sw = speed > 0.4 ? Math.sin(t * 12 + p.id) * Math.min(0.8, speed * 0.25) : 0;
+    p.gph.legL.rotation.x = sw; p.gph.legR.rotation.x = -sw;
+    const green = state === 'tag' && !!p.it;
+    if (green !== !!p.greenShown) { setGreen(p.g, green); setGreen(p.pawL, green); setGreen(p.pawR, green); p.greenShown = green; }
+    p.g.visible = p.seen < 5;
+  }
+}
+function netUpdate(dt, t) {
+  if (!ONLINE || state === 'menu') return;
+  if (!net.ws) { net.retryT -= dt; if (net.retryT <= 0) netConnect(); return; }
+  if (!net.connected) return;
+  const mode = netModeOf(state);
+  if (mode && mode !== net.mode) { net.mode = mode; clearPeers(); netSend({ t: 'mode', mode }); }
+  // send where you are ~12 times a second
+  net.sendT -= dt;
+  if (net.sendT <= 0) {
+    net.sendT = 1 / 12;
+    camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
+    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y) };
+    if (paws.left.visible) m.l = paws.left.position.toArray().map(r2);
+    if (paws.right.visible) m.r = paws.right.position.toArray().map(r2);
+    netSend(m);
+  }
+  updatePeers(dt, t);
+}
+
 // ---------- Tag (infection) ----------
 // One random player starts as the tagger. Anyone tagged turns green and can tag others too.
 // When everyone is green (or the 2:30 timer runs out) a new round starts with a new random tagger.
@@ -3191,7 +3280,7 @@ const park = new THREE.Group(); scene.add(park); park.visible = false;
 rooms.tag = { x0: TX0, x1: TX1, z0: TZ0, z1: TZ1, h: 40, boxes: [] };
 const tagLamps = [], tagPads = [];
 const ROUND_TIME = 150;
-const tg = { players: 6, bots: [], phase: 'play', timer: 0, round: 0, youIt: false, youSurvive: 0, grace: 0, best: Number(localStorage.getItem('lostfloors.tagbest') || 0) };
+const tg = { players: 6, bots: [], humans: [], remoteIt: new Map(), phase: 'play', timer: 0, round: 0, youIt: false, youSurvive: 0, grace: 0, best: Number(localStorage.getItem('lostfloors.tagbest') || 0) };
 const tagBuf = noiseBuffer(0.4, (t, w, brown) => (brown * 6 + Math.sin(t * 2 * Math.PI * (300 - t * 400)) * 0.6) * Math.exp(-t * 9));
 // green versions of materials, made once and shared
 const greenCache = new Map(), GREEN = new THREE.Color(0x3cff3c);
@@ -3288,29 +3377,35 @@ function infectYou() {
   }
   checkAllTagged();
 }
+function tagLeft() { return tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1) + [...net.peers.keys()].filter(id => !tg.remoteIt.get(id)).length * (netActive() ? 1 : 0); }
 function checkAllTagged() {
   if (tg.phase !== 'play') return;
-  const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1);
+  if (!netIsHost()) return;
+  const left = tagLeft();
   if (left === 0) { tg.phase = 'over'; tg.timer = 5; showMessage('Everyone is green!\nNew round in 5...', 5, '#7aff7a'); play(chimeBuf, 1, 0.8); }
   else if (left === 1 && msgTimer <= 0) showMessage(tg.youIt ? 'One left!' : 'You are the last one!', 2, '#ffd040');
 }
 function tagNewRound() {
   tg.round++; tg.phase = 'play'; tg.timer = ROUND_TIME; tg.grace = 3; tg.youSurvive = 0;
-  while (tg.bots.length > tg.players - 1) { const b = tg.bots.pop(); park.remove(b.g); }
-  while (tg.bots.length < tg.players - 1) tg.bots.push(makeTagBot());
+  const remotes = netActive() ? [...net.peers.keys()] : [];
+  const nBots = Math.max(0, tg.players - 1 - remotes.length);
+  while (tg.bots.length > nBots) { const b = tg.bots.pop(); park.remove(b.g); }
+  while (tg.bots.length < nBots) tg.bots.push(makeTagBot());
+  tg.remoteIt = new Map(remotes.map(id => [id, false]));
   tg.youIt = false; setGreen(paws.left, false); setGreen(paws.right, false); greenVeil.material.opacity = 0;
   const spots = [];
   const free = (x, z) => !rooms.tag.boxes.some(b => x > b[0] - 0.6 && x < b[1] + 0.6 && z > b[2] - 0.6 && z < b[3] + 0.6) && spots.every(s => Math.hypot(s.x - x, s.z - z) > 4);
   const pick = () => { for (let i = 0; i < 200; i++) { const x = TX0 + 3 + Math.random() * (TX1 - TX0 - 6), z = TZ0 + 3 + Math.random() * (TZ1 - TZ0 - 6); if (free(x, z)) { const v = new THREE.Vector3(x, 0, z); spots.push(v); return v; } } return new THREE.Vector3(TCX, 0, 10); };
   // you start near the board; everyone else spreads out
-  const you = new THREE.Vector3(TCX, 0, 4); spots.push(you);
+  const you = new THREE.Vector3(TCX + (netActive() ? ((net.id % 12) - 6) * 1.3 : 0), 0, 4); spots.push(you);   // online players line up instead of standing inside each other
   resetBody(); camera.getWorldPosition(headPos); rig.position.x += you.x - headPos.x; rig.position.z += you.z - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(TCX, 0, 20)); else { yaw = Math.PI; pitch = 0; }
   for (const b of tg.bots) { b.it = false; setGreen(b.g, false); const s = pick(); b.g.position.copy(s); b.y = 0; b.vy = 0; b.climb = null; b.g.rotation.set(0, Math.random() * 6, 0); }
   // a random first tagger
-  const who = Math.floor(Math.random() * tg.players);
-  if (who === tg.players - 1) { tg.youIt = true; setGreen(paws.left, true); setGreen(paws.right, true); greenVeil.material.opacity = 0.12; showMessage(`Round ${tg.round}: YOU are it!\nTag everyone (they get a 3 second head start)`, 4, '#7aff7a'); }
-  else { const b = tg.bots[who]; b.it = true; setGreen(b.g, true); showMessage(`Round ${tg.round}: a green gopher is it.\nRUN!`, 3, '#ffd040'); }
+  const total = 1 + tg.bots.length + remotes.length, who = Math.floor(Math.random() * total);
+  if (who >= 1 + tg.bots.length) { tg.remoteIt.set(remotes[who - 1 - tg.bots.length], true); showMessage(`Round ${tg.round}: another player is it.\nRUN!`, 3, '#ffd040'); }
+  else if (who === 0) { tg.youIt = true; setGreen(paws.left, true); setGreen(paws.right, true); greenVeil.material.opacity = 0.12; showMessage(`Round ${tg.round}: YOU are it!\nTag everyone (they get a 3 second head start)`, 4, '#7aff7a'); }
+  else { const b = tg.bots[who - 1]; b.it = true; setGreen(b.g, true); showMessage(`Round ${tg.round}: a green gopher is it.\nRUN!`, 3, '#ffd040'); }
   play(alarmBuf, 0.7, 1.4);
 }
 function tagBoxTopUnder(x, z, y) {          // highest box top under (x, z) that's at or below y + 0.35
@@ -3344,19 +3439,18 @@ function moveTagBot(b, dir, speed, dt) {
 function updateTagBot(b, dt, t) {
   const gph = b.gph, p = b.g.position;
   let dir = new THREE.Vector3(), speed = 0;
-  const youPos = headPos.clone().setY(rig.position.y);
   if (tg.phase === 'play') {
     if (b.it) {
       if (tg.grace <= 0) {                          // chase the nearest player who isn't green
         let best = Infinity, tgt = null;
-        if (!tg.youIt) { best = youPos.distanceTo(p); tgt = youPos; }
+        for (const h of tg.humans) if (!h.it) { const d = h.pos.distanceTo(p); if (d < best) { best = d; tgt = h.pos; } }
         for (const o of tg.bots) if (!o.it) { const d = o.g.position.distanceTo(p); if (d < best) { best = d; tgt = o.g.position; } }
         if (tgt) { dir.subVectors(tgt, p).setY(0); const lead = Math.min(1, best / 4); dir.normalize(); speed = 3.7 * b.speedK * (best < 2.2 ? 1.25 : 1); }
       }
     } else {
       // run from green players that are close; otherwise wander
       for (const o of tg.bots) if (o.it) { const away = p.clone().sub(o.g.position).setY(0), d = away.length(); if (d < 13) dir.addScaledVector(away.normalize(), 1 / Math.max(0.5, d * d) * 10); }
-      if (tg.youIt) { const away = p.clone().sub(youPos).setY(0), d = away.length(); if (d < 13) dir.addScaledVector(away.normalize(), 1 / Math.max(0.5, d * d) * 10); }
+      for (const h of tg.humans) if (h.it) { const away = p.clone().sub(h.pos).setY(0), d = away.length(); if (d < 13) dir.addScaledVector(away.normalize(), 1 / Math.max(0.5, d * d) * 10); }
       const edge = 4;                               // don't get pinned against the fence
       if (p.x < TX0 + edge) dir.x += (TX0 + edge - p.x) * 0.6; if (p.x > TX1 - edge) dir.x -= (p.x - (TX1 - edge)) * 0.6;
       if (p.z < TZ0 + edge) dir.z += (TZ0 + edge - p.z) * 0.6; if (p.z > TZ1 - edge) dir.z -= (p.z - (TZ1 - edge)) * 0.6;
@@ -3400,28 +3494,47 @@ function updateTag(dt) {
     if (keysDown.Space && tagGrounded) body.vel.y = 7.6;
     camera.getWorldPosition(headPos);
   }
-  if (tg.phase === 'play') {
-    tg.timer -= dt; tg.grace -= dt; if (!tg.youIt) tg.youSurvive += dt;
-    if (tg.timer <= 0) { tg.phase = 'over'; tg.timer = 5; const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1); showMessage(`Time! ${left} survived${tg.youIt ? '' : ', including YOU'}\nNew round in 5...`, 5, '#ffd040'); }
-  } else if (tg.phase === 'over') { tg.timer -= dt; if (tg.timer <= 0) tagNewRound(); }
-  for (const b of tg.bots) updateTagBot(b, dt, t);
-  // tags
-  if (tg.phase === 'play' && tg.grace <= 0) {
-    const youFeet = rig.position.y;
-    for (const b of tg.bots) {
-      const bp = b.g.position, flat = Math.hypot(bp.x - headPos.x, bp.z - headPos.z), vert = Math.abs(bp.y - youFeet);
-      if (b.it && !tg.youIt && flat < 0.75 && vert < 1.3) infectYou();
-      if (tg.youIt && !b.it) {
-        const touch = ['left', 'right'].some(sd => paws[sd].visible && paws[sd].position.distanceTo(bp.clone().setY(bp.y + 0.9)) < 0.55)
-          || (flat < (inVR ? 0.6 : 0.95) && vert < 1.3);
-        if (touch) infectBot(b, 'you');
+  // everyone the bots care about: you plus online players
+  tg.humans = [{ id: 'you', pos: headPos.clone().setY(rig.position.y), it: tg.youIt }];
+  if (netActive()) for (const p of net.peers.values()) { p.it = !!tg.remoteIt.get(p.id); if (p.pose) tg.humans.push({ id: p.id, pos: peerFeet(p), it: p.it, peer: p }); }
+  if (tg.phase === 'play' && !tg.youIt) tg.youSurvive += dt;
+  if (netIsHost()) {
+    // this game runs the round: timers, bots and who tagged whom
+    if (tg.phase === 'play') {
+      tg.timer -= dt; tg.grace -= dt;
+      if (tg.timer <= 0) { tg.phase = 'over'; tg.timer = 5; const left = tagLeft(); showMessage(`Time! ${left} survived${tg.youIt ? '' : ', including YOU'}\nNew round in 5...`, 5, '#ffd040'); }
+    } else if (tg.phase === 'over') { tg.timer -= dt; if (tg.timer <= 0) tagNewRound(); }
+    for (const b of tg.bots) updateTagBot(b, dt, t);
+    if (tg.phase === 'play' && tg.grace <= 0) {
+      const ents = [...tg.humans.map(h => ({ h, feet: h.pos, it: h.it, you: h.id === 'you',
+        paws: h.id === 'you' ? ['left', 'right'].filter(sd => paws[sd].visible).map(sd => paws[sd].position) : [h.peer.pawL, h.peer.pawR].filter(pw => pw.visible).map(pw => pw.position) })),
+        ...tg.bots.map(b => ({ b, feet: b.g.position, it: b.it, paws: [] }))];
+      for (const a of ents) if (a.it) for (const c of ents) if (!c.it && c !== a && tagTouches(a, c, inVR)) {
+        c.it = true;
+        if (c.b) infectBot(c.b, a.you ? 'you' : a);
+        else if (c.you) infectYou();
+        else { tg.remoteIt.set(c.h.id, true); play(tagBuf, 0.8, 1); checkAllTagged(); }
       }
     }
-    for (const a of tg.bots) if (a.it) for (const b of tg.bots) if (!b.it && a.g.position.distanceTo(b.g.position) < 0.75) infectBot(b, a);
+    if (netActive()) { tg.sendT = (tg.sendT || 0) - dt; if (tg.sendT <= 0) { tg.sendT = 0.1; netSend(tagState()); } }
+  } else {
+    // someone else runs the round: follow their bots smoothly
+    if (tg.phase === 'play' || tg.phase === 'over') tg.timer -= dt;
+    for (const b of tg.bots) {
+      if (!b.net) continue;
+      const [x, y, z, ry, , cl] = b.net, k = Math.min(1, dt * 10), before = b.g.position.clone();
+      b.g.position.lerp(new THREE.Vector3(x, y, z), k); b.y = b.g.position.y;
+      let dy = ry - b.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.g.rotation.y += dy * k;
+      const sp = b.g.position.distanceTo(before) / Math.max(dt, 1e-3), sw = sp > 0.5 ? Math.sin(t * 14 + b.speedK * 10) * Math.min(0.8, sp * 0.25) : 0;
+      b.gph.legL.rotation.x = sw; b.gph.legR.rotation.x = -sw;
+      b.gph.armL.rotation.x = b.gph.armR.rotation.x = cl ? -2.6 + Math.sin(t * 16) * 0.4 : b.it ? -1.4 : 0;
+    }
   }
   // heartbeat when a green one is close and you're not green
   if (!tg.youIt && tg.phase === 'play') {
-    let near = Infinity; for (const b of tg.bots) if (b.it) near = Math.min(near, b.g.position.distanceTo(headPos.clone().setY(rig.position.y)));
+    let near = Infinity, me = headPos.clone().setY(rig.position.y);
+    for (const b of tg.bots) if (b.it) near = Math.min(near, b.g.position.distanceTo(me));
+    for (const h of tg.humans) if (h.it && h.id !== 'you') near = Math.min(near, h.pos.distanceTo(me));
     const dread = Math.max(0, 1 - near / 7); tagHeartT -= dt;
     if (dread > 0 && tagHeartT <= 0) { play(thumpBuf, 0.4 + dread, 1); tagHeartT = 1 - dread * 0.7; }
   }
@@ -3434,11 +3547,43 @@ function updateTag(dt) {
     if (pad) { pressTagPad(pad); tagPadCd = 0.7; break; }
   }
   if (Math.hypot(headPos.x - (TX0 + 2), headPos.z - TZ0) < 0.9) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1);
+  const left = tagLeft();
   desktopHud.textContent = `Tag · round ${tg.round} · ${tg.youIt ? 'YOU ARE GREEN: tag them' : 'run!'} · ${left}/${tg.players} not green · ${Math.max(0, Math.ceil(tg.timer))}s · best ${tg.best}s · Space jump · Z/X/C/V 4-10 players · Enter new round`;
   drawTagWrist(left);
 }
+// does green player/bot `a` touch `c`? (body bump, or a paw on them)
+function tagTouches(a, c, inVR) {
+  const flat = Math.hypot(a.feet.x - c.feet.x, a.feet.z - c.feet.z), vert = Math.abs(a.feet.y - c.feet.y);
+  if (flat < (a.you && !inVR ? 0.95 : 0.75) && vert < 1.3) return true;
+  return a.paws.some(p => Math.hypot(p.x - c.feet.x, p.z - c.feet.z) < 0.45 && p.y > c.feet.y - 0.1 && p.y < c.feet.y + 1.7);
+}
+function tagState() {
+  const r2 = (v) => Math.round(v * 100) / 100, it = [...tg.remoteIt].filter(([, v]) => v).map(([id]) => id);
+  if (tg.youIt) it.push(net.id);
+  return { t: 'state', k: 'tag', ph: tg.phase, tm: Math.round(tg.timer * 10) / 10, rd: tg.round, gr: Math.round(tg.grace * 10) / 10, pl: tg.players, it,
+    bots: tg.bots.map(b => [r2(b.g.position.x), r2(b.g.position.y), r2(b.g.position.z), r2(b.g.rotation.y), b.it ? 1 : 0, b.climb ? 1 : 0]) };
+}
+function tagApplyState(m) {
+  if (netIsHost()) return;
+  const newRound = m.rd !== tg.round, ended = tg.phase === 'play' && m.ph === 'over';
+  tg.round = m.rd; tg.phase = m.ph; tg.timer = m.tm; tg.grace = m.gr;
+  if (tg.players !== m.pl) { tg.players = m.pl; refreshTagPads(); }
+  tg.remoteIt = new Map([...net.peers.keys()].map(id => [id, m.it.includes(id)]));
+  const meIt = m.it.includes(net.id);
+  if (meIt && !tg.youIt) infectYou();
+  if (!meIt && tg.youIt) { tg.youIt = false; setGreen(paws.left, false); setGreen(paws.right, false); greenVeil.material.opacity = 0; }
+  while (tg.bots.length > m.bots.length) { const b = tg.bots.pop(); park.remove(b.g); }
+  while (tg.bots.length < m.bots.length) { const b = makeTagBot(); b.fresh = true; tg.bots.push(b); }
+  m.bots.forEach((arr, i) => {
+    const b = tg.bots[i]; b.net = arr;
+    if (b.fresh) { b.g.position.set(arr[0], arr[1], arr[2]); b.fresh = false; }
+    const it = !!arr[4]; if (it !== b.it) { b.it = it; setGreen(b.g, it); }
+  });
+  if (newRound) { tg.youSurvive = 0; showMessage(meIt ? `Round ${tg.round}: YOU are it!` : `Round ${tg.round}: RUN!`, 3, meIt ? '#7aff7a' : '#ffd040'); }
+  else if (ended) showMessage('Round over!\nNew round in 5...', 4, '#7aff7a');
+}
 function pressTagPad(p) {
+  if (!netIsHost()) { showMessage('Only the first player in this room\ncan change that', 2, '#ffd040'); return; }
   if (p.kind === 'count') { tg.players = p.id; refreshTagPads(); tagNewRound(); }
   if (p.kind === 'new') tagNewRound();
 }
@@ -3529,6 +3674,7 @@ function tick() {
   if (state === 'tag') updateTag(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
+  netUpdate(dt, timer.getElapsed());
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
   else if (restartTimer === 0) doRestart();
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) { center.mesh.visible = false; document.getElementById('msg').textContent = ''; } }
@@ -3544,7 +3690,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>

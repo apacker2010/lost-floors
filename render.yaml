@@ -1,0 +1,10 @@
+# One-click setup on Render (render.com): New > Blueprint > pick this repository.
+services:
+  - type: web
+    name: lost-floors-server
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /

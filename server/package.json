@@ -1,0 +1,11 @@
+{
+  "name": "lost-floors-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Online rooms for Lost Floors: relays player movement and game events between headsets.",
+  "main": "server.js",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
