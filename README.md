@@ -20,3 +20,7 @@ Computer: E or click swings, Space jumps, F toggles the headlamp.
 ## Gun Game
 Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
 Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
+
+## Tag (infection)
+Walk through the light green TAG door. One random player starts as the tagger. Anyone who gets tagged turns green and can tag others too. When everyone is green (or after 2:30) a new round starts with a new random tagger. Climb the tower and platforms with your arms to escape. Touch the board on the fence to pick 4, 6, 8 or 10 players. For now the other players are bots.
+Computer: WASD + Shift run, Space jump, walk into someone to tag them, Z/X/C/V player count, Enter new round.

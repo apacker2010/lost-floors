@@ -924,6 +924,7 @@ addEventListener('keydown', (e) => {
   if (state === 'sandbox') sbKey(e.code);
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'gun') gunKey(e.code);
+  if (state === 'tag') tagKey(e.code);
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
@@ -1315,7 +1316,7 @@ function updatePlayer(dt) {
 const LX0 = -34, LX1 = -16, LZ0 = 0, LZ1 = 13, LH = 3.4;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : null; }
+function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
@@ -1414,6 +1415,7 @@ function buildLobby() {
     { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
     { mode: 'Sandbox', open: true, color: 0x5a9aff, start: () => startSandbox() },
     { mode: 'Gun Game', open: true, color: 0x40c060, start: () => startGunGame() },
+    { mode: 'Tag', open: true, color: 0x7aff7a, start: () => startTag() },
   ];
   const frameM = new THREE.MeshLambertMaterial({ color: 0x1e140c });
   modes.forEach((m, i) => {
@@ -1463,6 +1465,7 @@ function enterLobby(text) {
   if (state === 'sandbox') leaveSandbox();
   if (state === 'mine') leaveMine();
   if (state === 'gun') leaveGunGame();
+  if (state === 'tag') leaveTag();
   state = 'lobby'; resetBody(); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
@@ -1492,7 +1495,7 @@ function updateLobby(dt) {
       if (lobbyNoteTimer <= 0) { showMessage(`${d.mode} is coming soon`, 2, '#e8e0c8'); lobbyNoteTimer = 2.5; }
     }
   }
-  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING or GUN GAME door to play';
+  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play';
 }
 
 
@@ -3178,6 +3181,280 @@ function drawGunWrist() {
   tex.needsUpdate = true;
 }
 
+
+// ---------- Tag (infection) ----------
+// One random player starts as the tagger. Anyone tagged turns green and can tag others too.
+// When everyone is green (or the 2:30 timer runs out) a new round starts with a new random tagger.
+// For now the other players are bots; they run, climb and chase like you.
+const TX0 = 600, TX1 = 650, TZ0 = 0, TZ1 = 40, TCX = (TX0 + TX1) / 2;
+const park = new THREE.Group(); scene.add(park); park.visible = false;
+rooms.tag = { x0: TX0, x1: TX1, z0: TZ0, z1: TZ1, h: 40, boxes: [] };
+const tagLamps = [], tagPads = [];
+const ROUND_TIME = 150;
+const tg = { players: 6, bots: [], phase: 'play', timer: 0, round: 0, youIt: false, youSurvive: 0, grace: 0, best: Number(localStorage.getItem('lostfloors.tagbest') || 0) };
+const tagBuf = noiseBuffer(0.4, (t, w, brown) => (brown * 6 + Math.sin(t * 2 * Math.PI * (300 - t * 400)) * 0.6) * Math.exp(-t * 9));
+// green versions of materials, made once and shared
+const greenCache = new Map(), GREEN = new THREE.Color(0x3cff3c);
+function greenOf(m) {
+  if (!greenCache.has(m)) {
+    const g = m.clone(); g.onBeforeCompile = m.onBeforeCompile; g.customProgramCacheKey = m.customProgramCacheKey;
+    if (g.color) g.color.lerp(GREEN, 0.7); if (g.emissive) { g.emissive.set(0x0c5a12); g.emissiveIntensity = 1; }
+    greenCache.set(m, g);
+  }
+  return greenCache.get(m);
+}
+function setGreen(root, on) {
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    if (on) { if (!o.userData.origMat) o.userData.origMat = o.material; o.material = greenOf(o.userData.origMat); }
+    else if (o.userData.origMat) o.material = o.userData.origMat;
+  });
+}
+const greenVeil = overlaySphere(0x20ff40);
+
+function buildPark() {
+  const grass = new THREE.MeshStandardMaterial({ color: 0x6a7a4a, roughness: 1 }); photo(grass, 'leafy_grass', [14, 11], [1, 1, 1]);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x9a7448, roughness: 0.8 }); photo(wood, 'plywood', [1, 1], [1.05, 1, 0.95]);
+  const rough = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9 }); photo(rough, 'rough_wood', [1, 1], [1, 1, 1]);
+  const bark = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 }); photo(bark, 'pine_bark', [1, 3], [1, 1, 1]);
+  const leaves = new THREE.MeshStandardMaterial({ color: 0x2f5a26, roughness: 0.9 });
+  const fenceM = new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }); photo(fenceM, 'rough_wood', [16, 1], [1, 0.95, 0.9]);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(TX1 - TX0, TZ1 - TZ0), grass); floor.rotation.x = -Math.PI / 2; floor.position.set(TCX, 0, (TZ0 + TZ1) / 2); floor.receiveShadow = true; park.add(floor);
+  const FH = 2.2;
+  [[TCX, TZ0, TX1 - TX0, 0], [TCX, TZ1, TX1 - TX0, Math.PI], [TX0, (TZ0 + TZ1) / 2, TZ1 - TZ0, Math.PI / 2], [TX1, (TZ0 + TZ1) / 2, TZ1 - TZ0, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, FH), fenceM); m.position.set(x, FH / 2, z); m.rotation.y = ry; park.add(m);
+  });
+  const add = (cx, cz, w, d, h, mat, visible = true) => {
+    if (visible) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(cx, h / 2, cz); m.castShadow = m.receiveShadow = true; park.add(m); }
+    rooms.tag.boxes.push([cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, h, 0]);
+  };
+  // the big stepped tower in the middle
+  add(TCX, 20, 5, 5, 1.1, rough); add(TCX + 0.6, 20.4, 3, 3, 2.1, wood); add(TCX + 0.9, 20.8, 1.6, 1.6, 3.0, rough);
+  // step-up platforms in the corners
+  for (const [x, z, s] of [[608, 8, 1], [642, 32, -1], [608, 32, 1], [642, 8, -1]]) { add(x, z, 3, 3, 1.0, wood); add(x + s * 1.9, z, 1.6, 2, 2.0, rough); }
+  // hiding walls, logs and crates
+  add(615, 18, 0.4, 5, 2.2, rough); add(635, 22, 0.4, 5, 2.2, rough);
+  add(618, 33, 6, 0.6, 0.6, bark); add(632, 7, 6, 0.6, 0.6, bark);
+  for (const [x, z] of [[605, 22, 0], [645, 18], [621, 6], [629, 34], [612, 27], [638, 13]]) add(x, z, 1.2, 1.2, 1.2, wood);
+  // trees (too tall to climb over: things to run around)
+  for (const [x, z] of [[604, 4], [646, 36], [604, 36], [646, 4], [620, 14], [630, 26], [612, 38], [638, 2]]) {
+    park.add(part(new THREE.CylinderGeometry(0.22, 0.32, 6, 10), bark, x, 3, z));
+    const crown = part(new THREE.IcosahedronGeometry(2.2, 1), leaves, x, 6.8, z, 1, 0.8, 1); crown.castShadow = true; park.add(crown);
+    add(x, z, 0.6, 0.6, 6, null, false);
+  }
+  // lights high above
+  for (const [x, z] of [[612, 10], [638, 10], [612, 30], [638, 30]]) tagLamps.push(new THREE.Vector3(x, 14, z));
+  // player-count board on the south fence
+  const board = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.8, 0.1), new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.6 }));
+  board.position.set(TCX, 1.3, TZ0 + 0.06); park.add(board);
+  const title = textPlane('TAG · infection', 4, 0.35, '#7aff7a', 'rgba(0,0,0,0)', 70); title.position.set(TCX, 1.95, TZ0 + 0.12); park.add(title);
+  [4, 6, 8, 10].forEach((n, i) => addTagPad({ kind: 'count', id: n }, TCX - 3 + i * 1.5, 1.15, `${n} PLAYERS`));
+  addTagPad({ kind: 'new', id: 'new' }, TCX + 3, 1.15, 'NEW ROUND');
+  // door back to the lobby
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(TX0 + 2, 1.2, TZ0 + 0.05); park.add(door);
+  const sign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); sign.position.set(TX0 + 2, 2.65, TZ0 + 0.1); park.add(sign);
+}
+function addTagPad(data, x, y, label) {
+  const mesh = textPlane(label, 1.35, 0.55, '#fff', '#2a4a2a', 56); mesh.position.set(x, y, TZ0 + 0.13); park.add(mesh);
+  tagPads.push({ ...data, x, y, mesh, label });
+}
+function refreshTagPads() {
+  for (const p of tagPads) {
+    const on = p.kind === 'count' && p.id === tg.players;
+    const fresh = textPlane(p.label, 1.35, 0.55, on ? '#111' : '#fff', on ? '#7aff7a' : p.kind === 'new' ? '#5a4a1a' : '#2a4a2a', 56);
+    p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
+  }
+}
+
+// ----- tag bots -----
+function makeTagBot() {
+  const gph = makeGopher(); park.add(gph.group);
+  return { gph, g: gph.group, it: false, y: 0, vy: 0, climb: null, wander: new THREE.Vector3(), wanderT: 0, speedK: 0.92 + Math.random() * 0.16 };
+}
+function infectBot(b, by) {
+  if (b.it) return; b.it = true; setGreen(b.g, true); play(tagBuf, 0.8, 1 + Math.random() * 0.2);
+  if (by === 'you') { controllers.right?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 60); controllers.left?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 60); }
+  checkAllTagged();
+}
+function infectYou() {
+  if (tg.youIt) return; tg.youIt = true;
+  setGreen(paws.left, true); setGreen(paws.right, true); greenVeil.material.opacity = 0.12;
+  play(tagBuf, 1.2, 0.8);
+  for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 250);
+  if (tg.phase === 'play') {
+    const t = Math.round(tg.youSurvive);
+    if (t > tg.best) { tg.best = t; try { localStorage.setItem('lostfloors.tagbest', String(t)); } catch {} }
+    showMessage(`You got tagged after ${t}s!\nYou're green now: tag everyone`, 3, '#7aff7a');
+  }
+  checkAllTagged();
+}
+function checkAllTagged() {
+  if (tg.phase !== 'play') return;
+  const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1);
+  if (left === 0) { tg.phase = 'over'; tg.timer = 5; showMessage('Everyone is green!\nNew round in 5...', 5, '#7aff7a'); play(chimeBuf, 1, 0.8); }
+  else if (left === 1 && msgTimer <= 0) showMessage(tg.youIt ? 'One left!' : 'You are the last one!', 2, '#ffd040');
+}
+function tagNewRound() {
+  tg.round++; tg.phase = 'play'; tg.timer = ROUND_TIME; tg.grace = 3; tg.youSurvive = 0;
+  while (tg.bots.length > tg.players - 1) { const b = tg.bots.pop(); park.remove(b.g); }
+  while (tg.bots.length < tg.players - 1) tg.bots.push(makeTagBot());
+  tg.youIt = false; setGreen(paws.left, false); setGreen(paws.right, false); greenVeil.material.opacity = 0;
+  const spots = [];
+  const free = (x, z) => !rooms.tag.boxes.some(b => x > b[0] - 0.6 && x < b[1] + 0.6 && z > b[2] - 0.6 && z < b[3] + 0.6) && spots.every(s => Math.hypot(s.x - x, s.z - z) > 4);
+  const pick = () => { for (let i = 0; i < 200; i++) { const x = TX0 + 3 + Math.random() * (TX1 - TX0 - 6), z = TZ0 + 3 + Math.random() * (TZ1 - TZ0 - 6); if (free(x, z)) { const v = new THREE.Vector3(x, 0, z); spots.push(v); return v; } } return new THREE.Vector3(TCX, 0, 10); };
+  // you start near the board; everyone else spreads out
+  const you = new THREE.Vector3(TCX, 0, 4); spots.push(you);
+  resetBody(); camera.getWorldPosition(headPos); rig.position.x += you.x - headPos.x; rig.position.z += you.z - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(TCX, 0, 20)); else { yaw = Math.PI; pitch = 0; }
+  for (const b of tg.bots) { b.it = false; setGreen(b.g, false); const s = pick(); b.g.position.copy(s); b.y = 0; b.vy = 0; b.climb = null; b.g.rotation.set(0, Math.random() * 6, 0); }
+  // a random first tagger
+  const who = Math.floor(Math.random() * tg.players);
+  if (who === tg.players - 1) { tg.youIt = true; setGreen(paws.left, true); setGreen(paws.right, true); greenVeil.material.opacity = 0.12; showMessage(`Round ${tg.round}: YOU are it!\nTag everyone (they get a 3 second head start)`, 4, '#7aff7a'); }
+  else { const b = tg.bots[who]; b.it = true; setGreen(b.g, true); showMessage(`Round ${tg.round}: a green gopher is it.\nRUN!`, 3, '#ffd040'); }
+  play(alarmBuf, 0.7, 1.4);
+}
+function tagBoxTopUnder(x, z, y) {          // highest box top under (x, z) that's at or below y + 0.35
+  let g = 0;
+  for (const b of rooms.tag.boxes) if (x > b[0] - 0.05 && x < b[1] + 0.05 && z > b[2] - 0.05 && z < b[3] + 0.05 && b[4] <= y + 0.35) g = Math.max(g, b[4]);
+  return g;
+}
+function moveTagBot(b, dir, speed, dt) {
+  const p = b.g.position;
+  if (b.climb) {                                  // scrambling up a box
+    b.y += 2.8 * dt; b.vy = 0;
+    if (b.y >= b.climb.top) { b.y = b.climb.top; p.x += b.climb.dir.x * 0.45; p.z += b.climb.dir.z * 0.45; b.climb = null; }
+  } else {
+    p.x += dir.x * speed * dt; p.z += dir.z * speed * dt;
+    p.x = Math.max(TX0 + 0.4, Math.min(TX1 - 0.4, p.x)); p.z = Math.max(TZ0 + 0.4, Math.min(TZ1 - 0.4, p.z));
+    for (const box of rooms.tag.boxes) {
+      if (b.y >= box[4] - 0.3) continue;            // it's below our feet
+      const cx = Math.max(box[0], Math.min(p.x, box[1])), cz = Math.max(box[2], Math.min(p.z, box[3])), dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz);
+      if (d < 0.35) {
+        const nx = d > 1e-5 ? dx / d : -dir.x, nz = d > 1e-5 ? dz / d : -dir.z;
+        if (box[4] - b.y <= 3.2 && -(nx * dir.x + nz * dir.z) > 0.4 && dir.lengthSq() > 0.1) { b.climb = { top: box[4], dir: dir.clone() }; break; }
+        p.x = cx + nx * 0.35; p.z = cz + nz * 0.35;
+      }
+    }
+    const ground = tagBoxTopUnder(p.x, p.z, b.y);
+    b.vy -= GRAVITY * dt; b.y += b.vy * dt; if (b.y <= ground) { b.y = ground; b.vy = 0; }
+  }
+  p.y = b.y;
+  if (dir.lengthSq() > 0.01) { const want = Math.atan2(dir.x, dir.z); let dy = want - b.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.g.rotation.y += dy * Math.min(1, dt * 10); }
+}
+function updateTagBot(b, dt, t) {
+  const gph = b.gph, p = b.g.position;
+  let dir = new THREE.Vector3(), speed = 0;
+  const youPos = headPos.clone().setY(rig.position.y);
+  if (tg.phase === 'play') {
+    if (b.it) {
+      if (tg.grace <= 0) {                          // chase the nearest player who isn't green
+        let best = Infinity, tgt = null;
+        if (!tg.youIt) { best = youPos.distanceTo(p); tgt = youPos; }
+        for (const o of tg.bots) if (!o.it) { const d = o.g.position.distanceTo(p); if (d < best) { best = d; tgt = o.g.position; } }
+        if (tgt) { dir.subVectors(tgt, p).setY(0); const lead = Math.min(1, best / 4); dir.normalize(); speed = 3.7 * b.speedK * (best < 2.2 ? 1.25 : 1); }
+      }
+    } else {
+      // run from green players that are close; otherwise wander
+      for (const o of tg.bots) if (o.it) { const away = p.clone().sub(o.g.position).setY(0), d = away.length(); if (d < 13) dir.addScaledVector(away.normalize(), 1 / Math.max(0.5, d * d) * 10); }
+      if (tg.youIt) { const away = p.clone().sub(youPos).setY(0), d = away.length(); if (d < 13) dir.addScaledVector(away.normalize(), 1 / Math.max(0.5, d * d) * 10); }
+      const edge = 4;                               // don't get pinned against the fence
+      if (p.x < TX0 + edge) dir.x += (TX0 + edge - p.x) * 0.6; if (p.x > TX1 - edge) dir.x -= (p.x - (TX1 - edge)) * 0.6;
+      if (p.z < TZ0 + edge) dir.z += (TZ0 + edge - p.z) * 0.6; if (p.z > TZ1 - edge) dir.z -= (p.z - (TZ1 - edge)) * 0.6;
+      if (dir.lengthSq() > 0.02) { dir.normalize(); speed = 3.0 * b.speedK; }
+      else { b.wanderT -= dt; if (b.wanderT <= 0) { b.wander.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize(); b.wanderT = 1 + Math.random() * 2; } dir.copy(b.wander); speed = 1.2; }
+    }
+  }
+  moveTagBot(b, dir, speed, dt);
+  const moving = speed > 0.5 && !b.climb;
+  const sw = moving ? Math.sin(t * (speed > 2 ? 14 : 8) + b.speedK * 10) * (speed > 2 ? 0.8 : 0.4) : 0;
+  gph.legL.rotation.x = sw; gph.legR.rotation.x = -sw;
+  if (b.climb) { gph.armL.rotation.x = gph.armR.rotation.x = -2.6 + Math.sin(t * 16) * 0.4; }
+  else if (b.it) { gph.armL.rotation.x = gph.armR.rotation.x = -1.4 + Math.sin(t * 6) * 0.1; }
+  else { gph.armL.rotation.x = -sw * 0.8; gph.armR.rotation.x = sw * 0.8; }
+}
+
+function startTag() {
+  if (!tagLamps.length) buildPark();
+  state = 'tag'; resetBody();
+  level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; park.visible = true;
+  monster.group.position.set(9999, 0, 9999);
+  poolLights.forEach((l, i) => { l.position.copy(tagLamps[i]); l.intensity = 260; l.distance = 0; l.color.set(0xfff2dc); });
+  scene.fog.density = 0.008; ambient.intensity = 1.1; flashlightOn = false; flashlight.intensity = 0;
+  scene.background.set(0x7a9ac0); scene.fog.color.set(0x7a9ac0);
+  refreshTagPads(); tg.round = 0; tagNewRound();
+}
+function leaveTag() {
+  park.visible = false; greenVeil.material.opacity = 0; setGreen(paws.left, false); setGreen(paws.right, false);
+  scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
+}
+let tagPadCd = 0, tagHeartT = 0, tagGrounded = false;
+function updateTag(dt) {
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
+  updatePlayer(dt);
+  camera.getWorldPosition(headPos);
+  if (!inVR) {                                       // on a computer: gravity and jumping (Space)
+    body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
+    const g = groundAt(headPos.x, headPos.z, rig.position.y);
+    tagGrounded = rig.position.y <= g + 0.02;
+    if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
+    if (keysDown.Space && tagGrounded) body.vel.y = 7.6;
+    camera.getWorldPosition(headPos);
+  }
+  if (tg.phase === 'play') {
+    tg.timer -= dt; tg.grace -= dt; if (!tg.youIt) tg.youSurvive += dt;
+    if (tg.timer <= 0) { tg.phase = 'over'; tg.timer = 5; const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1); showMessage(`Time! ${left} survived${tg.youIt ? '' : ', including YOU'}\nNew round in 5...`, 5, '#ffd040'); }
+  } else if (tg.phase === 'over') { tg.timer -= dt; if (tg.timer <= 0) tagNewRound(); }
+  for (const b of tg.bots) updateTagBot(b, dt, t);
+  // tags
+  if (tg.phase === 'play' && tg.grace <= 0) {
+    const youFeet = rig.position.y;
+    for (const b of tg.bots) {
+      const bp = b.g.position, flat = Math.hypot(bp.x - headPos.x, bp.z - headPos.z), vert = Math.abs(bp.y - youFeet);
+      if (b.it && !tg.youIt && flat < 0.75 && vert < 1.3) infectYou();
+      if (tg.youIt && !b.it) {
+        const touch = ['left', 'right'].some(sd => paws[sd].visible && paws[sd].position.distanceTo(bp.clone().setY(bp.y + 0.9)) < 0.55)
+          || (flat < (inVR ? 0.6 : 0.95) && vert < 1.3);
+        if (touch) infectBot(b, 'you');
+      }
+    }
+    for (const a of tg.bots) if (a.it) for (const b of tg.bots) if (!b.it && a.g.position.distanceTo(b.g.position) < 0.75) infectBot(b, a);
+  }
+  // heartbeat when a green one is close and you're not green
+  if (!tg.youIt && tg.phase === 'play') {
+    let near = Infinity; for (const b of tg.bots) if (b.it) near = Math.min(near, b.g.position.distanceTo(headPos.clone().setY(rig.position.y)));
+    const dread = Math.max(0, 1 - near / 7); tagHeartT -= dt;
+    if (dread > 0 && tagHeartT <= 0) { play(thumpBuf, 0.4 + dread, 1); tagHeartT = 1 - dread * 0.7; }
+  }
+  // the board
+  tagPadCd -= dt;
+  if (tagPadCd <= 0) for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) continue; const pp = paws[sd].position;
+    if (pp.z - TZ0 > 0.3) continue;
+    const pad = tagPads.find(q => Math.abs(pp.x - q.x) < 0.65 && Math.abs(pp.y - q.y) < 0.28);
+    if (pad) { pressTagPad(pad); tagPadCd = 0.7; break; }
+  }
+  if (Math.hypot(headPos.x - (TX0 + 2), headPos.z - TZ0) < 0.9) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  const left = tg.bots.filter(b => !b.it).length + (tg.youIt ? 0 : 1);
+  desktopHud.textContent = `Tag · round ${tg.round} · ${tg.youIt ? 'YOU ARE GREEN: tag them' : 'run!'} · ${left}/${tg.players} not green · ${Math.max(0, Math.ceil(tg.timer))}s · best ${tg.best}s · Space jump · Z/X/C/V 4-10 players · Enter new round`;
+  drawTagWrist(left);
+}
+function pressTagPad(p) {
+  if (p.kind === 'count') { tg.players = p.id; refreshTagPads(); tagNewRound(); }
+  if (p.kind === 'new') tagNewRound();
+}
+function tagKey(code) {
+  const i = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(code); if (i >= 0) pressTagPad({ kind: 'count', id: [4, 6, 8, 10][i] });
+  if (code === 'Enter') pressTagPad({ kind: 'new' });
+}
+function drawTagWrist(left) {
+  const { g, c, tex } = wrist;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
+  g.font = 'bold 28px sans-serif'; g.fillStyle = tg.youIt ? '#7aff7a' : '#ffd040'; g.fillText(tg.youIt ? 'YOU ARE IT' : 'RUN!', 10, 34);
+  g.font = 'bold 22px sans-serif'; g.fillStyle = '#ddd'; g.fillText(`${left}/${tg.players} left`, 10, 70); g.fillText(`${Math.max(0, Math.ceil(tg.timer))}s`, 170, 70);
+  g.fillStyle = '#9cf'; g.fillText(`best ${tg.best}s`, 10, 104);
+  tex.needsUpdate = true;
+}
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -3249,6 +3526,7 @@ function tick() {
   if (state === 'sandbox') updateSandbox(dt);
   if (state === 'mine') updateMine(dt);
   if (state === 'gun') updateGunGame(dt);
+  if (state === 'tag') updateTag(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
@@ -3266,7 +3544,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, gg, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
