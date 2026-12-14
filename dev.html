@@ -1567,7 +1567,7 @@ function buildLobby() {
     lobby.add(outer);
     const ex = lying ? BH / 2 : BR, ez = BR;   // lying barrels are only placed along x (ry 0)
     const bx = [x - ex, x + ex, z - ez, z + ez, lying ? 2 * BR : BH]; lobbyBoxes.push(bx);
-    real(lying ? 'barrel_03' : 'barrel_03', lobby, x, 0, z, lying ? 0 : Math.random() * 6, lying ? { rz: Math.PI / 2, ry2: 0, hide: [outer], box: bx } : { hide: [outer], box: bx });
+    real('wine_barrel_01', lobby, x, 0, z, lying ? 0 : Math.random() * 6, lying ? { rz: Math.PI / 2, ry2: 0, hide: [outer], box: bx } : { hide: [outer], box: bx });
   };
   // crates
   const crateTex = canvasTex(256, 256, (g, w, h) => {
@@ -1583,7 +1583,7 @@ function buildLobby() {
   barrel(LX0 + 0.8, 5.5); barrel(LX0 + 0.8, 6.2); barrel(LX0 + 1.45, 5.85); barrel(LX0 + 2.2, 7.3, true);
   crate(LX0 + 0.85, 7.6, 0.75); crate(LX0 + 0.85, 7.6, 0.55, 0.75, 0.3);
   // right front corner
-  barrel(LX1 - 0.85, 2.6); barrel(LX1 - 0.85, 3.3); crate(LX1 - 1.7, 2.9, 0.65, 0, 0.2);
+  barrel(LX1 - 0.85, 3.0); crate(LX1 - 1.7, 2.9, 0.65, 0, 0.2);
   // beside the fireplace
   barrel(fx - 4.4, fz - 0.6); barrel(fx - 5.05, fz - 0.6); barrel(fx - 4.72, fz - 1.2); crate(fx - 5.9, fz - 0.6, 0.7, 0, 0.1); crate(fx - 5.9, fz - 0.6, 0.5, 0.7, 0.5);
   // stacked firewood next to the fire
@@ -1602,7 +1602,7 @@ function buildLobby() {
   floorLamp(fx - 4.2, fz - 7.1); floorLamp(fx + 4.2, fz - 7.1); floorLamp(LX1 - 1.1, 9.8);
 
   // more barrels in the front-left corner
-  barrel(LX0 + 0.85, 2.55); barrel(LX0 + 0.85, 3.2); crate(LX0 + 1.6, 2.8, 0.6, 0, 0.35);
+  barrel(LX0 + 0.85, 2.9); crate(LX0 + 1.6, 2.8, 0.6, 0, 0.35);
   // wooden benches along the walls, and a long runner rug from the doors to the middle
   const bench = (x, z, alongZ) => {
     const geos = [new THREE.BoxGeometry(1.8, 0.07, 0.42).translate(0, 0.45, 0), new THREE.BoxGeometry(1.8, 0.3, 0.05).translate(0, 0.72, -0.2)];
@@ -4190,7 +4190,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
