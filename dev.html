@@ -1498,7 +1498,7 @@ function buildLobby() {
   for (const z of [LZ1 - 3.5, LZ1 - 8.5]) for (const [x, ry] of [[LX0 + 0.35, Math.PI / 2], [LX1 - 0.35, -Math.PI / 2]]) {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.4), shelfM); s.position.set(x + (ry > 0 ? 0.25 : -0.25), 1.25, z); s.rotation.y = ry; lobby.add(s);
     const sb = box(0.45, 2.5, 2.3, darkWood, x + (ry > 0 ? -0.02 : 0.02), 1.25, z);
-    real('wooden_bookshelf_worn', lobby, x + (ry > 0 ? 0.05 : -0.05), 0, z, ry, { fitH: 2.3, hide: [s, sb], box: lobbyBoxes[lobbyBoxes.length - 1] });
+    real('wooden_bookshelf_worn', lobby, x + (ry > 0 ? 0.05 : -0.05), 0, z, ry, { fitH: 2.3, hide: [sb], box: lobbyBoxes[lobbyBoxes.length - 1], onLoad: () => { s.position.x = x + (ry > 0 ? -0.1 : 0.1); s.scale.set(0.68, 0.9, 1); s.position.y = 1.15; } });   // books stay, at the back of the real shelf
   }
   // your gopher on a pedestal in the middle of the hall
   box(1.2, 0.7, 1.2, stone, cx, 0.35, 11);
@@ -1567,7 +1567,7 @@ function buildLobby() {
     lobby.add(outer);
     const ex = lying ? BH / 2 : BR, ez = BR;   // lying barrels are only placed along x (ry 0)
     const bx = [x - ex, x + ex, z - ez, z + ez, lying ? 2 * BR : BH]; lobbyBoxes.push(bx);
-    real(lying ? 'Barrel_02' : 'Barrel_01', lobby, x, 0, z, lying ? 0 : Math.random() * 6, lying ? { rz: Math.PI / 2, ry2: 0, hide: [outer], box: bx } : { hide: [outer], box: bx });
+    real(lying ? 'barrel_03' : 'barrel_03', lobby, x, 0, z, lying ? 0 : Math.random() * 6, lying ? { rz: Math.PI / 2, ry2: 0, hide: [outer], box: bx } : { hide: [outer], box: bx });
   };
   // crates
   const crateTex = canvasTex(256, 256, (g, w, h) => {
@@ -4190,7 +4190,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
