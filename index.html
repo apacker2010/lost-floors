@@ -101,7 +101,8 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 8
 camera.position.y = 1.6;
 // In VR you're gopher-sized: your view and hands sit GOPHER_DROP lower than in real life,
 // so your hands reach the ground for arm-swing movement without crouching.
-const GOPHER_DROP = 0.6;
+const GOPHER_DROP = 0.75;
+const GOPHER_SCALE = 0.75;   // whole gopher model size (bots, other players, statue)
 const vrBody = new THREE.Group(); rig.add(vrBody);
 vrBody.add(camera);
 
@@ -686,6 +687,7 @@ function makeGopher(fur = 0) {
   [torso, head, armL, armR, legL, legR].forEach(mergeDeep);   // ~90 pieces down to ~25 draw calls per gopher
   g.traverse(o => { if (o.isMesh && !shellMats.includes(o.material)) o.castShadow = true; });
   if (fur) refur(g, fur);
+  g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
   return { group: g, head, armL, armR, legL, legR };
 }
 // Your paw in VR: furry wrist, pink palm, five long digging claws
@@ -4562,7 +4564,7 @@ function netMessage(m) {
 function addPeer(id, name) {
   if (net.peers.has(id)) return;
   const gph = makeGopher(), g = gph.group; scene.add(g);
-  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.35; g.add(label);
+  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.1; g.add(label);
   const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
   net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, fur: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
