@@ -1521,8 +1521,8 @@ function buildLobby() {
   { const p = leafBase.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, y * y * 0.9); } leafBase.computeVertexNormals(); }
   const terracotta = std(0x9a5a3a, 0.85), soilM = std(0x2a1c12, 1), stemM = std(0x4a3a22, 0.9);
   const plant = (x, z, s = 1, tall = false) => {
-    const potH = 0.55 * s, potR = 0.3 * s, pg = new THREE.Group(); pg.add(pg);
-    pg.add(part(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 20), terracotta, x, potH / 2, z));
+    const potH = 0.55 * s, potR = 0.3 * s, pg = new THREE.Group(); lobby.add(pg);
+    const potM = part(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 20), terracotta, x, potH / 2, z); pg.add(potM);
     const rim = part(new THREE.TorusGeometry(potR, 0.035 * s, 8, 20), terracotta, x, potH, z); rim.rotation.x = Math.PI / 2; pg.add(rim);
     const soil = part(new THREE.CircleGeometry(potR * 0.95, 20), soilM, x, potH - 0.04, z); soil.rotation.x = -Math.PI / 2; pg.add(soil);
     const top = potH + (tall ? 1.0 * s : 0.02);
@@ -1535,7 +1535,7 @@ function buildLobby() {
     }
     pg.add(new THREE.Mesh(mergeGeometries(geos), leafMat));
     const bx = [x - potR, x + potR, z - potR, z + potR, potH]; lobbyBoxes.push(bx);
-    real('potted_plant_04', lobby, x, 0, z, Math.random() * 6, { fitH: (tall ? 1.9 : 1.15) * s, hide: [pg], box: bx, onLoad: () => { bx[4] = potH; } });
+    real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; soil.position.y = wb.max.y - 0.05 * s; } });   // a real clay pot under the leaves
   };
   // corners, between the doors, beside the fireplace, along the walls
   plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
