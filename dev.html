@@ -3113,8 +3113,12 @@ function makeGun(id) {
   if (id === 'sniper') { B(0.04, 0.06, 0.5, gunAccent, 0, 0.03, -0.05); C(0.01, 0.4, gunMetal, 0, 0.04, -0.5); C(0.022, 0.22, gunMetal, 0, 0.11, -0.05); B(0.035, 0.09, 0.2, gunAccent, 0, 0.0, 0.25); B(0.03, 0.09, 0.04, gunGrip, 0, -0.04, 0.08); muzzleZ = -0.7; }
   // the pistol and the sniper rifle use real scanned-quality models (Poly Haven, CC0) once they load
   const procParts = [...g.children];
-  if (id === 'pistol') real('service_pistol', g, 0, -0.08, -0.05, 0, { ry2: Math.PI / 2, only: ['service_pistol_pistol_a', 'service_pistol_slide_a', 'service_pistol_hammer_a', 'service_pistol_trigger_a'], hide: procParts });
-  if (id === 'sniper') real('bolt_action_rifle_7_62', g, 0, -0.1, -0.12, 0, { ry2: Math.PI / 2, scale: 0.85, only: ['bolt_action_rifle_7_62_scope', 'bolt_action_rifle_7_62_wrap', 'bolt_action_rifle_7_62', 'bolt_action_rifle_7_62_bolt_a', 'bolt_action_rifle_7_62_trigger'], hide: procParts });
+  // short guns use the real pistol (bigger for the SMG), long guns the real rifle (only the sniper keeps the scope)
+  const PISTOL = ['service_pistol_pistol_a', 'service_pistol_slide_a', 'service_pistol_hammer_a', 'service_pistol_trigger_a'];
+  const RIFLE = ['bolt_action_rifle_7_62_wrap', 'bolt_action_rifle_7_62', 'bolt_action_rifle_7_62_bolt_a', 'bolt_action_rifle_7_62_trigger'];
+  const short = { pistol: 1, revolver: 1.15, smg: 1.45 }[id], long = { rifle: 0.72, lmg: 0.8, shotgun: 0.68, sniper: 0.85 }[id];
+  if (short) real('service_pistol', g, 0, -0.08 * short, -0.05 * short, 0, { ry2: Math.PI / 2, scale: short, only: PISTOL, hide: procParts });
+  if (long) real('bolt_action_rifle_7_62', g, 0, -0.1, -0.12, 0, { ry2: Math.PI / 2, scale: long, only: id === 'sniper' ? [...RIFLE, 'bolt_action_rifle_7_62_scope'] : RIFLE, hide: procParts });
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.04, muzzleZ); g.add(muzzle);
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd080, transparent: true, opacity: 0.9, fog: false }));
   flash.scale.set(1, 1, 2.2); flash.visible = false; muzzle.add(flash);
