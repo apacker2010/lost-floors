@@ -510,6 +510,44 @@ const furNormal = normalFrom(256, (g, w, h) => furStrokes(g, w, h, () => `rgba($
 const furMat = new THREE.MeshStandardMaterial({ map: furTex, normalMap: furNormal, color: 0xffffff, roughness: 1 });
 const bellyMat = new THREE.MeshStandardMaterial({ map: bellyTex, normalMap: furNormal, color: 0xffffff, roughness: 1 });
 const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
+// ---------- Extra gore: bones, veins, guts ----------
+const boneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.45 });
+const veinMat = new THREE.MeshStandardMaterial({ color: 0x4a0610, roughness: 0.25 });
+const fleshMat = new THREE.MeshStandardMaterial({ color: 0x8a1018, roughness: 0.3, emissive: 0x200004 });
+const gutMat = new THREE.MeshStandardMaterial({ color: 0xc8606a, roughness: 0.18, emissive: 0x1a0004 });
+const organMat = new THREE.MeshStandardMaterial({ color: 0x6a1a20, roughness: 0.2 });
+const boneGeo = new THREE.CylinderGeometry(0.014, 0.017, 0.1, 8), knobGeo = new THREE.SphereGeometry(0.026, 8, 6);
+// a torn-off end: raw meat, a broken bone sticking out and veins hanging loose. dir = which way the bone points (+1 up, -1 down)
+function makeStump(r = 0.07, dir = 1) {
+  const g = new THREE.Group();
+  g.add(part(new THREE.SphereGeometry(r, 10, 6), fleshMat, 0, 0, 0, 1, 0.45, 1));
+  const bone = part(boneGeo, boneMat, 0.01, dir * 0.06, 0); bone.rotation.z = (Math.random() - 0.5) * 0.4; g.add(bone);
+  g.add(part(knobGeo, boneMat, 0.01 + Math.sin(-bone.rotation.z) * 0.05 * dir, dir * 0.11, 0, 0.8, 0.7, 0.8));          // splintered end
+  for (let k = 0; k < 3; k++) {
+    const a = Math.random() * 6.28, pts = [new THREE.Vector3(Math.cos(a) * r * 0.6, 0, Math.sin(a) * r * 0.6)];
+    for (let j = 1; j < 5; j++) pts.push(pts[j - 1].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.04, dir * (0.025 + Math.random() * 0.02), (Math.random() - 0.5) * 0.04)));
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.0045 + Math.random() * 0.003, 5), veinMat));
+  }
+  return g;
+}
+// intestines and organs spilled on the floor around 'at'
+function spillGuts(parent, at, dir = new THREE.Vector3(1, 0, 0)) {
+  if (!GORE) return;
+  const g = new THREE.Group(); g.position.set(at.x, 0, at.z); parent.add(g);
+  for (let s = 0; s < 2; s++) {
+    const pts = []; let p = new THREE.Vector3(0, 0.05, 0), a = Math.atan2(dir.z, dir.x) + (Math.random() - 0.5) * 2;
+    for (let j = 0; j < 14; j++) { pts.push(p.clone()); a += (Math.random() - 0.5) * 2.2; p = p.clone().add(new THREE.Vector3(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12)); p.y = 0.035 + Math.random() * 0.02; }
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.028 - s * 0.006, 8), gutMat));
+  }
+  for (let k = 0; k < 3; k++) g.add(part(new THREE.SphereGeometry(0.06, 10, 8), organMat, (Math.random() - 0.5) * 0.5, 0.04, (Math.random() - 0.5) * 0.5, 1.3, 0.55, 0.9));
+  for (let k = 0; k < 4; k++) { const rib = part(new THREE.TorusGeometry(0.1, 0.008, 5, 12, Math.PI * 0.7), boneMat, (Math.random() - 0.5) * 0.6, 0.02, (Math.random() - 0.5) * 0.6); rib.rotation.set(-Math.PI / 2, 0, Math.random() * 6); g.add(rib); }
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.017; pool.scale.setScalar(2.4); g.add(pool);
+  return g;
+}
+// the body side of a torn neck: spine poking up out of the meat
+function neckStump(group) { const s = makeStump(0.1, 1); s.position.set(0, 1.26, 0.02); group.add(s); return s; }
+// once a torn-off head stops rolling it ends up lying face-up on the floor
+function settleHead(obj) { if (obj.userData.isHead && !obj.userData.settled) { obj.userData.settled = true; obj.rotation.set(-Math.PI / 2 + (Math.random() - 0.5) * 0.4, 0, Math.random() * 6.28); } }
 function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; }
 // Fuzzy fur: extra "shell" layers pushed out along the surface, each with fewer hairs, so the outline looks soft
 const shellTex = (() => {
@@ -534,19 +572,41 @@ function furry(mesh) {
   for (const sm of shellMats) { const sh = new THREE.Mesh(mesh.geometry, sm); mesh.add(sh); }
   return mesh;
 }
+// Fur choices: 0 = brown (the Miner), 1 = grey. Same gopher, same face, teeth and hard hat.
+const greyShellTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const img = g.createImageData(256, 256);
+  for (let k = 0; k < img.data.length; k += 4) { const v = rnd(0.75, 1.05); img.data[k] = 112 * v; img.data[k + 1] = 114 * v; img.data[k + 2] = 120 * v; img.data[k + 3] = Math.random() * 255; }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; return t;
+})();
+const FURS = [
+  { name: 'Brown', fur: furMat, belly: bellyMat, shells: shellMats },
+  { name: 'Grey',
+    fur: new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#74767c'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(210, 230)},${rnd(4, 10)}%,${rnd(32, 54)}%)`); }, [3, 3]), normalMap: furNormal, roughness: 1 }),
+    belly: new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#cfd0d2'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(210, 230)},${rnd(3, 8)}%,${rnd(70, 86)}%)`); }, [3, 3]), normalMap: furNormal, roughness: 1 }),
+    shells: shellMats.map((sm, n) => { const i = n + 1, m = new THREE.MeshStandardMaterial({ map: greyShellTex, alphaTest: sm.alphaTest, roughness: 1, color: sm.color.clone() });
+      m.onBeforeCompile = sm.onBeforeCompile; m.customProgramCacheKey = () => 'furshell' + i; return m; }) },
+];
+// swap a gopher's (or paw's) fur to another choice
+function refur(root, to) {
+  const T = FURS[to] || FURS[0];
+  root.traverse(o => { if (!o.isMesh) return; for (const F of FURS) {
+    if (o.material === F.fur) o.material = T.fur; else if (o.material === F.belly) o.material = T.belly;
+    else { const k = F.shells.indexOf(o.material); if (k >= 0) o.material = T.shells[k]; } } });
+}
 const skinPink = new THREE.MeshStandardMaterial({ color: 0xb98a80, roughness: 0.55 });
 const clawMat = new THREE.MeshStandardMaterial({ color: 0xd9ccb0, roughness: 0.35 });
 
 // A pocket gopher, stood upright: stout pear-shaped body, short neck, cheek pouches,
 // tiny eyes and ears, orange incisors, big digging claws and a short naked tail.
-function makeGopher() {
+function makeGopher(fur = 0) {
   const g = new THREE.Group();
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
   const profile = [[0.001, 0.3], [0.17, 0.33], [0.27, 0.42], [0.32, 0.58], [0.335, 0.75], [0.315, 0.92], [0.275, 1.08], [0.22, 1.21], [0.16, 1.3], [0.001, 1.35]]
     .map(([r, y]) => new THREE.Vector2(r, y));
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 28), furMat)); body.scale.z = 0.85;
   const tummy = part(S(0.24), bellyMat, 0, 0.8, 0.19, 1.0, 1.4, 0.55);   // tan belly
-  const head = new THREE.Group(); head.position.set(0, 1.44, 0.03); head.scale.setScalar(1.15);
+  const head = new THREE.Group(); head.position.set(0, 1.44, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(part(S(0.19), furMat, 0, 0, 0, 1, 0.9, 1.1)));                              // skull
   head.add(furry(part(S(0.1), furMat, 0, -0.045, 0.16, 1, 0.85, 1)));                          // snout
   for (const sx of [-1, 1]) head.add(furry(part(S(0.085), bellyMat, sx * 0.12, -0.07, 0.07, 0.9, 0.85, 1.1))); // stuffed cheek pouches
@@ -593,6 +653,7 @@ function makeGopher() {
   g.add(torso, head, armL, armR, legL, legR);
   [torso, head, armL, armR, legL, legR].forEach(mergeDeep);   // ~90 pieces down to ~25 draw calls per gopher
   g.traverse(o => { if (o.isMesh && !shellMats.includes(o.material)) o.castShadow = true; });
+  if (fur) refur(g, fur);
   return { group: g, head, armL, armR, legL, legR };
 }
 // Your paw in VR: furry wrist, pink palm, five long digging claws
@@ -1160,8 +1221,8 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); });
-  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (state === 'hunt' || state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); });
+  grip.addEventListener('squeezeend', () => { if (state === 'hunt' || state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); });
   grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
@@ -1251,6 +1312,7 @@ addEventListener('keydown', (e) => {
   if (state === 'vote') voteKey(e.code);
   if (state === 'lobby') pcKey(e.code);
   if (e.code === 'KeyM' && ONLINE) setVoice(!voice.on);
+  if (e.code === 'KeyE' && state === 'huntover') huntGrab();
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped' || state === 'huntover')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
@@ -1258,7 +1320,7 @@ let yaw = 0, pitch = 0;
 addEventListener('mousedown', () => {
   if (!document.pointerLockElement) return;
   if (state === 'mine') deskSwing();
-  if (state === 'hunt') huntGrab();
+  if (state === 'hunt' || state === 'huntover') huntGrab();
   if (state === 'vote') voteClick();
   if (state === 'lobby') lbClick();
 });
@@ -1324,7 +1386,7 @@ function detach(obj, vel) {
   level.add(obj); obj.position.copy(wp); obj.quaternion.copy(wq);
   death.gibs.push({ obj, vel, spin: new THREE.Vector3(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5) });
   // raw stump where it came off
-  obj.add(part(new THREE.SphereGeometry(0.07, 8, 6), goreMat, 0, 0, 0, 1, 0.4, 1));
+  if (GORE) { const st = makeStump(obj.userData.isHead ? 0.08 : 0.06, obj.userData.isHead ? -1 : 1); if (obj.userData.isHead) st.position.y = -0.15; obj.add(st); }
 }
 
 function updateDeath(dt) {
@@ -1388,7 +1450,7 @@ function updateDeath(dt) {
       d.stage = 4; play(splatBuf, 3, 0.7); play(growlBuf, 2.5, 1.3);
       const side = new THREE.Vector3(-d.fromDir.z, 0, d.fromDir.x).multiplyScalar(Math.random() < 0.5 ? -1.5 : 1.5);
       detach(g.head, new THREE.Vector3(side.x - d.fromDir.x * 1.5, 3.2, side.z - d.fromDir.z * 1.5));
-      g.group.add(part(new THREE.CylinderGeometry(0.09, 0.11, 0.05, 10), goreMat, 0, 1.25, 0.02));
+      neckStump(g.group);
       monster.skin.color.set(0x8a3a32);
     }
     if (GORE && d.stage >= 4 && d.t < 4.2) {         // fountain from the neck
@@ -1397,10 +1459,11 @@ function updateDeath(dt) {
     }
     if (GORE && d.stage === 4 && d.t > 3.1) {        // 6. then an arm
       d.stage = 5; play(splatBuf, 2.5, 1);
-      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5));
+      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.26, 1.13, 0.06); g.group.add(st); }
     }
     if (d.t >= 3.8 && d.stage < 6) {                 // 7. dropped in a growing pool
       d.stage = 6;
+      spillGuts(level, d.at.clone().addScaledVector(d.fromDir, -0.4), d.fromDir);
       if (GORE) { d.pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[1]); d.pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); d.pool.position.set(d.at.x, 0.016, d.at.z); d.pool.scale.setScalar(0.01); level.add(d.pool); }
     }
     if (d.stage >= 6) {
@@ -1418,10 +1481,10 @@ function updateDeath(dt) {
     }
   }
   for (const gib of d.gibs) {                       // flying parts
-    if (gib.obj.position.y <= 0.08 && gib.vel.lengthSq() < 0.05) continue;
+    if (gib.obj.position.y <= 0.08 && gib.vel.lengthSq() < 0.05) { settleHead(gib.obj); continue; }
     gib.vel.y -= 9.8 * dt; gib.obj.position.addScaledVector(gib.vel, dt);
     gib.obj.rotation.x += gib.spin.x * dt; gib.obj.rotation.y += gib.spin.y * dt; gib.obj.rotation.z += gib.spin.z * dt;
-    if (gib.obj.position.y < 0.08) { gib.obj.position.y = 0.08; gib.vel.multiplyScalar(0.35); gib.vel.y = Math.abs(gib.vel.y) * 0.3; gib.spin.multiplyScalar(0.5); }
+    if (gib.obj.position.y < 0.08) { gib.obj.position.y = 0.08; gib.vel.multiplyScalar(0.35); gib.vel.y = Math.abs(gib.vel.y) * 0.3; gib.spin.multiplyScalar(0.5); if (gib.vel.lengthSq() < 0.05) settleHead(gib.obj); }
     if (GORE && Math.random() < 0.5) bleed(gib.obj.position, new THREE.Vector3(0, -1, 0), 1, 0.5, 0.5);
   }
 }
@@ -2165,7 +2228,7 @@ function updateVote(dt) {
 
 // ---------- the hunt ----------
 function makeHuntBot(tile) {
-  const gph = makeGopher(); level.add(gph.group);
+  const gph = makeGopher(Math.random() < 0.5 ? 1 : 0); level.add(gph.group);
   gph.group.position.copy(tileCenter(...tile)); gph.group.rotation.y = Math.random() * 6;
   const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a10, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
   mark.scale.set(1.5, 2.3, 1); mark.renderOrder = 998; level.add(mark);
@@ -2195,6 +2258,7 @@ function startHunt(mapId) {
 }
 function leaveHunt() {
   removeVoteBoard();
+  for (const sd of ['left', 'right']) { const g = hunt.held[sd]; if (g) { g.obj.parent?.remove(g.obj); hunt.held[sd] = null; } }
   for (const b of hunt.bots) { level.remove(b.g); level.remove(b.mark); }
   hunt.bots.length = 0; hunt.gibs.length = 0; hunt.killing = null; hunt.phase = 'idle';
   setClaws(false); deskClaw.visible = false;
@@ -2267,7 +2331,48 @@ function huntHowl() {
   for (const b of hunt.bots) if (b.alive && Math.hypot(b.g.position.x - headPos.x, b.g.position.z - headPos.z) < 12) b.scared = 2.5;
   showMessage('HOWL!', 1, '#ff5040');
 }
+// rip parts off dead gophers: squeeze grip on a head, arm or leg (computer: E or click near a body)
+const RIP_KEYS = ['head', 'armL', 'armR', 'legL', 'legR'];
+hunt.held = { left: null, right: null }; hunt.pawPrev = { left: new THREE.Vector3(), right: new THREE.Vector3() }; hunt.pawVel = { left: new THREE.Vector3(), right: new THREE.Vector3() };
+function corpseParts() {
+  const out = [];
+  for (const b of hunt.bots) if (!b.alive && hunt.killing?.b !== b) for (const k of RIP_KEYS) { const o = b.gph[k]; if (o.parent === b.g) out.push({ b, k, o, p: o.getWorldPosition(new THREE.Vector3()) }); }
+  return out;
+}
+function ripPart(c, holderSide, fling) {
+  const { b, o } = c;
+  play(splatBuf, 2.6, 0.8 + Math.random() * 0.3); play(crumbleBuf, 0.9, 1.6);
+  bleed(c.p, new THREE.Vector3(0, 1, 0), 45, 3.2, 1.6);
+  // the body keeps a torn socket
+  if (GORE) { if (c.k === 'head') neckStump(b.g); else { const st = makeStump(0.06, -1); st.position.copy(o.position); b.g.add(st); } }
+  if (GORE) { const st = makeStump(c.k === 'head' ? 0.08 : 0.06, c.k === 'head' ? -1 : 1); if (c.k === 'head') st.position.y = -0.15; o.add(st); }
+  const gib = { obj: o, vel: new THREE.Vector3(), spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4), held: null };
+  hunt.gibs.push(gib);
+  if (holderSide) { paws[holderSide].attach(o); gib.held = holderSide; hunt.held[holderSide] = gib; controllers[holderSide]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 150); }
+  else { level.attach(o); gib.vel.copy(fling); }
+}
+function huntRip(side) {
+  if ((state !== 'hunt' && state !== 'huntover') || hunt.held[side] || !paws[side].visible) return;
+  const pp = paws[side].position; let best = null, bd = 0.4;
+  for (const c of corpseParts()) { const d = c.p.distanceTo(pp); if (d < bd) { bd = d; best = c; } }
+  // or pick a loose part off the floor
+  if (!best) for (const g of hunt.gibs) if (!g.held) { const d = g.obj.getWorldPosition(new THREE.Vector3()).distanceTo(pp); if (d < 0.3) { paws[side].attach(g.obj); g.held = side; hunt.held[side] = g; g.obj.userData.settled = false; return; } }
+  if (best) ripPart(best, side);
+}
+function huntRipRelease(side) {
+  const g = hunt.held[side]; if (!g) return;
+  hunt.held[side] = null; level.attach(g.obj); g.held = null;
+  g.vel.copy(hunt.pawVel[side]).multiplyScalar(1.3); g.obj.userData.settled = false;
+}
+function deskRip() {
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
+  let best = null, bd = 2;
+  for (const c of corpseParts()) { const d = c.p.distanceTo(headPos); if (d < bd) { bd = d; best = c; } }
+  if (best) { ripPart(best, null, new THREE.Vector3(tmpV.x * 3, 2.5, tmpV.z * 3)); return true; }
+  return false;
+}
 function huntGrab() {
+  if (state === 'huntover') { hunt.swipeT = 0.25; deskRip(); return; }
   if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.killing) return;
   hunt.swipeT = 0.25; play(stepBuf, 0.8, 0.5);
   camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
@@ -2277,7 +2382,7 @@ function huntGrab() {
     const dx = b.g.position.x - headPos.x, dz = b.g.position.z - headPos.z, d = Math.hypot(dx, dz);
     if (d < bd && (dx * tmpV.x + dz * tmpV.z) / Math.max(d, 0.01) > 0.5 && lineOfSight(headPos, b.g.position)) { bd = d; best = b; }
   }
-  if (best) huntKill(best);
+  if (best) huntKill(best); else deskRip();
 }
 function huntKill(b) {
   b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
@@ -2290,7 +2395,7 @@ function huntDetach(obj, vel) {
   obj.getWorldPosition(wp); obj.getWorldQuaternion(wq);
   level.add(obj); obj.position.copy(wp); obj.quaternion.copy(wq);
   hunt.gibs.push({ obj, vel, spin: new THREE.Vector3(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5) });
-  obj.add(part(new THREE.SphereGeometry(0.07, 8, 6), goreMat, 0, 0, 0, 1, 0.4, 1));
+  if (GORE) { const st = makeStump(obj.userData.isHead ? 0.08 : 0.06, obj.userData.isHead ? -1 : 1); if (obj.userData.isHead) st.position.y = -0.15; obj.add(st); }
 }
 function updateHuntKill(dt) {
   const k = hunt.killing; if (!k) return;
@@ -2310,10 +2415,10 @@ function updateHuntKill(dt) {
       k.stage = 2; play(splatBuf, 3, 0.7); play(squealBuf, 1.4, 1.3);
       const side = new THREE.Vector3(-tmpV.z, 0, tmpV.x).multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6);
       huntDetach(g.head, new THREE.Vector3(side.x, 3, side.z));
-      grp.add(part(new THREE.CylinderGeometry(0.09, 0.11, 0.05, 10), goreMat, 0, 1.25, 0.02));
+      neckStump(grp);
     }
     if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 1.27, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
-    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); }
+    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.26, 1.13, 0.06); grp.add(st); }
   } else {
     if (k.stage < 4) { k.stage = 4; k.vel.set(tmpV.x * 1.2, 0.5, tmpV.z * 1.2); }
     k.vel.y -= 9.8 * dt; grp.position.addScaledVector(k.vel, dt);
@@ -2322,6 +2427,7 @@ function updateHuntKill(dt) {
       grp.position.y = 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
       g.legL.rotation.x = g.legR.rotation.x = 0;
       if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); pool.scale.setScalar(1.8); level.add(pool); }
+      spillGuts(level, grp.position.clone().add(new THREE.Vector3(tmpV.x * 0.5, 0, tmpV.z * 0.5)), tmpV);
       k.b.mark.visible = false; hunt.killing = null;
       const left = hunt.bots.filter(b => b.alive).length;
       if (left === 0) endHunt(true);
@@ -2331,11 +2437,12 @@ function updateHuntKill(dt) {
 }
 function updateHuntGibs(dt) {
   for (const gib of hunt.gibs) {
-    if (gib.obj.position.y <= 0.08 && gib.vel.lengthSq() < 0.05) continue;
+    if (gib.held) { if (GORE && Math.random() < 0.3) bleed(gib.obj.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, -1, 0), 1, 0.6, 0.4); continue; }
+    if (gib.obj.position.y <= 0.08 && gib.vel.lengthSq() < 0.05) { settleHead(gib.obj); continue; }
     gib.vel.y -= 9.8 * dt; gib.obj.position.addScaledVector(gib.vel, dt);
     gib.obj.rotation.x += gib.spin.x * dt; gib.obj.rotation.y += gib.spin.y * dt; gib.obj.rotation.z += gib.spin.z * dt;
     const [tx, tz] = tileOf(gib.obj.position); if (isWall(tx, tz)) { gib.vel.x *= -0.4; gib.vel.z *= -0.4; gib.obj.position.addScaledVector(gib.vel, dt * 2); }
-    if (gib.obj.position.y < 0.08) { gib.obj.position.y = 0.08; gib.vel.multiplyScalar(0.35); gib.vel.y = Math.abs(gib.vel.y) * 0.3; gib.spin.multiplyScalar(0.5); }
+    if (gib.obj.position.y < 0.08) { gib.obj.position.y = 0.08; gib.vel.multiplyScalar(0.35); gib.vel.y = Math.abs(gib.vel.y) * 0.3; gib.spin.multiplyScalar(0.5); if (gib.vel.lengthSq() < 0.05) settleHead(gib.obj); }
     if (GORE && Math.random() < 0.5) bleed(gib.obj.position, new THREE.Vector3(0, -1, 0), 1, 0.5, 0.5);
   }
 }
@@ -2383,6 +2490,7 @@ function updateHunt(dt) {
   }
   camera.getWorldPosition(headPos);
   const me = new THREE.Vector3(headPos.x, 0, headPos.z);
+  for (const sd of ['left', 'right']) { hunt.pawVel[sd].subVectors(paws[sd].position, hunt.pawPrev[sd]).divideScalar(Math.max(dt, 1e-3)); hunt.pawPrev[sd].copy(paws[sd].position); }
   if (hunt.phase === 'hunt') {
     hunt.timer -= dt;
     // A or X on either controller howls
@@ -3529,10 +3637,12 @@ const XP_DEALS = [[100, 10], [1000, 100], [3000, 300]];          // [coins, xp]
 const PLAYER_COLORS = [['Yellow', '#f2b81c'], ['Red', '#d83a2a'], ['Orange', '#f07a1a'], ['Green', '#3ab04a'], ['Blue', '#2a6ad8'], ['Purple', '#8a4ad8'], ['Pink', '#f07ab8'], ['Teal', '#2ab0a8'], ['White', '#eeeeee'], ['Black', '#2a2a2a']];
 const profile = (() => {
   let p = {}; try { p = JSON.parse(localStorage.getItem('lostfloors.profile') || '{}'); } catch {}
-  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length) };
+  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length), fur: p.fur ?? 0 };
 })();
 const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSON.stringify(profile)); } catch {} };
 saveProfile();
+const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); };
+applyMyFur();
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
   if (profile.level >= MAX_LEVEL) { showMessage('You are already max level!', 2, '#ffd25a'); return; }
@@ -4412,7 +4522,8 @@ function netMessage(m) {
   if (m.t === 'host') { net.host = m.id; return; }
   if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0;
     p.level = Math.max(1, Math.min(MAX_LEVEL, Number(m.lv) | 0 || 1));
-    const ci = Math.abs(Number(m.c) | 0) % PLAYER_COLORS.length; if (ci !== p.colorIdx) { p.colorIdx = ci; if (p.hatMat) p.hatMat.color.set(PLAYER_COLORS[ci][1]); } } return; }
+    const ci = Math.abs(Number(m.c) | 0) % PLAYER_COLORS.length; if (ci !== p.colorIdx) { p.colorIdx = ci; if (p.hatMat) p.hatMat.color.set(PLAYER_COLORS[ci][1]); }
+    const fu = Math.abs(Number(m.fu) | 0) % FURS.length; if (fu !== p.fur) { p.fur = fu; refur(p.g, fu); refur(p.pawL, fu); refur(p.pawR, fu); } } return; }
   if (m.t === 'state' && m.k === 'tag' && state === 'tag') { net.lastState = m; tagApplyState(m); return; }
 }
 // ----- other players' gophers -----
@@ -4422,7 +4533,7 @@ function addPeer(id, name) {
   const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.95; g.add(label);
   const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
-  net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
+  net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, fur: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
 }
 function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
 function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
@@ -4466,7 +4577,7 @@ function netUpdate(dt, t) {
     camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
     const r2 = (v) => Math.round(v * 100) / 100;
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
-    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color };
+    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur };
     if (paws.left.visible) m.l = paws.left.position.toArray().map(r2);
     if (paws.right.visible) m.r = paws.right.position.toArray().map(r2);
     netSend(m);
@@ -4732,12 +4843,18 @@ function drawLeaderboard() {
   // your stats at the bottom
   const fy = h - 84; g.fillStyle = '#1c242c'; g.fillRect(6, fy, w - 12, 78);
   g.textAlign = 'left'; g.fillStyle = '#ffd25a'; g.font = 'bold 20px sans-serif'; g.fillText(`${profile.coins} coins`, 16, fy + 26);
-  g.fillStyle = '#eee'; g.fillText(`${profile.golf} golf balls`, 220, fy + 26);
+  g.fillStyle = '#eee'; g.fillText(`${profile.golf} golf balls`, 150, fy + 26);
+  g.fillStyle = profile.fur ? '#7a7c82' : '#7a4e26'; g.beginPath(); g.roundRect(300, fy + 6, 104, 28, 7); g.fill();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 15px sans-serif'; g.fillText(`FUR: ${FURS[profile.fur].name.toUpperCase()}`, 352, fy + 25); g.textAlign = 'left';
   const need = xpNeed(profile.level); g.fillStyle = '#333'; g.fillRect(16, fy + 40, w - 32, 14); g.fillStyle = '#4ab0ff'; g.fillRect(16, fy + 40, (w - 32) * Math.min(1, profile.xp / need), 14);
   g.fillStyle = '#cde'; g.font = '16px sans-serif'; g.fillText(profile.level >= MAX_LEVEL ? `Level ${profile.level} (MAX)` : `Level ${profile.level}: ${profile.xp} / ${need} XP`, 16, fy + 72);
   lb.mesh.material.map.needsUpdate = true;
 }
 function lbPressAt(px, py) {               // canvas pixel that was touched or clicked
+  if (px >= 300 && py >= LB_CH - 84 + 4 && py <= LB_CH - 84 + 36) {          // the FUR button
+    profile.fur = (profile.fur + 1) % FURS.length; saveProfile(); applyMyFur(); play(clickBuf, 0.8, 1.3);
+    showMessage(`Your fur: ${FURS[profile.fur].name}`, 1.5, '#ddd'); drawLeaderboard(); return;
+  }
   const i = Math.floor((py - LB_TOP) / LB_ROW), r = lb.rows[i];
   if (!r || px < 310) return;
   if (r.you) { profile.color = (profile.color + 1) % PLAYER_COLORS.length; saveProfile(); play(clickBuf, 0.8, 1.3); showMessage(`Your color: ${PLAYER_COLORS[profile.color][0]}`, 1.5, PLAYER_COLORS[profile.color][1]); }
@@ -4918,7 +5035,7 @@ function refreshTagPads() {
 
 // ----- tag bots -----
 function makeTagBot() {
-  const gph = makeGopher(); park.add(gph.group);
+  const gph = makeGopher(Math.random() < 0.5 ? 1 : 0); park.add(gph.group);
   return { gph, g: gph.group, it: false, y: 0, vy: 0, climb: null, wander: new THREE.Vector3(), wanderT: 0, speedK: 0.92 + Math.random() * 0.16 };
 }
 function infectBot(b, by) {
@@ -5253,7 +5370,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
