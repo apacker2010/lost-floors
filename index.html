@@ -1160,8 +1160,8 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); });
-  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); });
+  grip.addEventListener('squeezeend', () => { if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); });
   grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
@@ -1244,6 +1244,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
   if (state === 'sandbox') sbKey(e.code);
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
+  if (state === 'mine') mineKey(e.code);
   if (state === 'gun') gunKey(e.code);
   if (state === 'tag') tagKey(e.code);
   if (state === 'hunt') huntKey(e.code);
@@ -1259,6 +1260,7 @@ addEventListener('mousedown', () => {
   if (state === 'mine') deskSwing();
   if (state === 'hunt') huntGrab();
   if (state === 'vote') voteClick();
+  if (state === 'lobby') lbClick();
 });
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== renderer.domElement) return;
@@ -2446,7 +2448,8 @@ function updateLobby(dt) {
   lobbyFlames.forEach((f, i) => { f.scale.set(1 + Math.sin(tt * 13 + i) * 0.15, 0.75 + Math.random() * 0.45, 1); });
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   updateComputer(dt);
-  desktopHud.textContent = 'Lobby: walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
+  updateLeaderboard(dt);
+  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -3519,10 +3522,39 @@ function spray(at, dir, count, color, speed = 3) {
   }
   chips.instanceColor.needsUpdate = true;
 }
+// ---------- Your profile: coins, XP, level, golf balls (saved on this device) ----------
+// Level 1 needs 50 XP; every level after needs 25 more than the one before (half of the first level's 50).
+const XP_START = 50, XP_STEP = 25, MAX_LEVEL = 1000, GOLF_PER_LEVEL = 20;
+const XP_DEALS = [[100, 10], [1000, 100], [3000, 300]];          // [coins, xp]
+const PLAYER_COLORS = [['Yellow', '#f2b81c'], ['Red', '#d83a2a'], ['Orange', '#f07a1a'], ['Green', '#3ab04a'], ['Blue', '#2a6ad8'], ['Purple', '#8a4ad8'], ['Pink', '#f07ab8'], ['Teal', '#2ab0a8'], ['White', '#eeeeee'], ['Black', '#2a2a2a']];
+const profile = (() => {
+  let p = {}; try { p = JSON.parse(localStorage.getItem('lostfloors.profile') || '{}'); } catch {}
+  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length) };
+})();
+const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSON.stringify(profile)); } catch {} };
+saveProfile();
+const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
+function addXP(n) {
+  if (profile.level >= MAX_LEVEL) { showMessage('You are already max level!', 2, '#ffd25a'); return; }
+  profile.xp += n; let ups = 0;
+  while (profile.level < MAX_LEVEL && profile.xp >= xpNeed(profile.level)) { profile.xp -= xpNeed(profile.level); profile.level++; profile.golf += GOLF_PER_LEVEL; ups++; }
+  if (profile.level >= MAX_LEVEL) profile.xp = 0;
+  saveProfile();
+  if (ups) { play(chimeBuf, 1, 0.6); setTimeout(() => play(chimeBuf, 1, 0.9), 150); showMessage(`LEVEL UP! Level ${profile.level}\n+${ups * GOLF_PER_LEVEL} golf balls`, 3, '#7aff9a'); }
+  else showMessage(`+${n} XP  (${profile.xp}/${xpNeed(profile.level)})`, 2, '#9cf');
+}
+function buyXP(i) {
+  const [cost, xp] = XP_DEALS[i];
+  if (profile.coins < cost) { showMessage(`Not enough coins\n(you have ${profile.coins}, need ${cost})`, 2, '#ff8060'); play(clickBuf, 0.8, 0.5); return; }
+  profile.coins -= cost; saveProfile(); addXP(xp);
+}
 const loot = [];
-let mineInv = {}, mineCash = 0;
-try { const s = JSON.parse(localStorage.getItem('lostfloors.mining') || '{}'); mineInv = s.inv || {}; mineCash = s.cash || 0; } catch {}
-const saveMine = () => { try { localStorage.setItem('lostfloors.mining', JSON.stringify({ inv: mineInv, cash: mineCash })); } catch {} };
+// mineInv = the ore in your backpack (not sold yet). Old saves counted ore straight into cash: that cash becomes coins.
+let mineInv = {};
+try { const s = JSON.parse(localStorage.getItem('lostfloors.mining') || '{}');
+  if (s.bag) mineInv = s.bag; else if (s.cash) { profile.coins += s.cash; saveProfile(); } } catch {}
+const saveMine = () => { try { localStorage.setItem('lostfloors.mining', JSON.stringify({ bag: mineInv })); } catch {} };
+saveMine();
 const clinkBuf = noiseBuffer(0.35, (t, w) => (Math.sin(t * 2 * Math.PI * 2300) * 0.5 + Math.sin(t * 2 * Math.PI * 3400) * 0.3 + w * 0.4) * Math.exp(-t * 22));
 const crumbleBuf = noiseBuffer(0.6, (t, w, brown) => (brown * 7 + w * 0.25) * Math.exp(-t * 6));
 const dripBuf = noiseBuffer(0.3, (t) => Math.sin(2 * Math.PI * t * (1400 - t * 2500)) * Math.exp(-t * 18) * 0.5);
@@ -3531,12 +3563,12 @@ function hitOre(o, at) {
   o.hp--; pickCd = 0.22;
   play(clinkBuf, 0.9, 0.8 + Math.random() * 0.4); spray(at, o.n, 8, o.type.color, 2.5); spray(at, o.n, 4, 0x6a645c, 2);
   if (o.hp > 0) return;
-  // break it: the pieces pop out and fly to you
+  // break it: the gems pop out and fall to the floor, ready to pick up
   o.alive = false; play(crumbleBuf, 1.4, 1.1);
   const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   for (const [im, k] of o.pieces) { im.getMatrixAt(k, m4); m4.decompose(p, q, s); im.setMatrixAt(k, m4.makeScale(0, 0, 0)); im.instanceMatrix.needsUpdate = true;
     const mesh = new THREE.Mesh(o.type.geo, o.type.mat); mesh.position.copy(p); mesh.quaternion.copy(q); mesh.scale.copy(s).multiplyScalar(0.8); mineGroup.add(mesh);
-    loot.push({ mesh, type: o.type, v: o.n.clone().multiplyScalar(2.5).add(new THREE.Vector3(Math.random() - 0.5, Math.random(), Math.random() - 0.5)), t: 0 }); }
+    loot.push({ mesh, type: o.type, v: o.n.clone().multiplyScalar(2.2).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 1.5, Math.random() - 0.5)), t: 0, rest: false, held: null, home: false }); }
   const host = oreMeshes[0]; host.getMatrixAt(o.hostIdx, m4); host.setMatrixAt(o.hostIdx, m4.makeScale(0, 0, 0)); host.instanceMatrix.needsUpdate = true;
   digAt(o.pos.clone().addScaledVector(o.n, -0.25), 0.5);
 }
@@ -3569,15 +3601,177 @@ function deskSwing() {
   }, 130);
 }
 
+// ----- the backpack: lives on your back; reach over your shoulder and grab it -----
+function makeBackpack() {
+  const g = new THREE.Group();
+  const weave = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#7a5530'; c.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 3) { c.fillStyle = `rgba(0,0,0,${0.08 + Math.random() * 0.06})`; c.fillRect(0, y, w, 1); }
+    for (let x = 0; x < w; x += 3) { c.fillStyle = `rgba(255,255,255,${0.03 + Math.random() * 0.04})`; c.fillRect(x, 0, 1, h); } });
+  const cloth = new THREE.MeshStandardMaterial({ map: weave, roughness: 0.95 });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.6 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc8a040, roughness: 0.3, metalness: 0.9 });
+  g.add(part(new RoundedBoxGeometry(0.3, 0.36, 0.17, 3, 0.05), cloth, 0, 0, 0));
+  g.add(part(new RoundedBoxGeometry(0.31, 0.13, 0.19, 2, 0.04), cloth, 0, 0.14, 0.005));        // top flap
+  g.add(part(new RoundedBoxGeometry(0.21, 0.13, 0.06, 2, 0.025), cloth, 0, -0.07, 0.1));         // front pocket
+  for (const sx of [-1, 1]) {
+    g.add(part(new THREE.BoxGeometry(0.03, 0.2, 0.012), leather, sx * 0.07, 0.07, 0.096));     // flap straps
+    g.add(part(new THREE.BoxGeometry(0.035, 0.025, 0.014), brass, sx * 0.07, 0.0, 0.1));
+    g.add(part(new THREE.BoxGeometry(0.045, 0.34, 0.015), leather, sx * 0.08, 0, -0.092));     // shoulder straps
+  }
+  const handle = part(new THREE.TorusGeometry(0.04, 0.008, 6, 14, Math.PI), leather, 0, 0.2, 0); g.add(handle);
+  const lc = document.createElement('canvas'); lc.width = 128; lc.height = 64; const lt = new THREE.CanvasTexture(lc); lt.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.085), new THREE.MeshBasicMaterial({ map: lt, transparent: true })); label.position.set(0, -0.07, 0.132); g.add(label);
+  g.userData.label = { c: lc, tex: lt };
+  return g;
+}
+const backpack = makeBackpack(); backpack.visible = false; mineGroup.add(backpack);
+const bagState = { held: null, gem: { left: null, right: null }, btnPrev: false, homeT: 0 };
+const bagCount = () => ORES.reduce((s, o) => s + (mineInv[o.id] || 0), 0);
+const bagValue = () => ORES.reduce((s, o) => s + (mineInv[o.id] || 0) * o.value, 0);
+function drawBagLabel() {
+  const { c, tex } = backpack.userData.label, g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(20,12,4,0.85)'; g.beginPath(); g.roundRect(4, 4, 120, 56, 10); g.fill();
+  g.fillStyle = '#ffd25a'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center'; g.fillText(`${bagCount()} ore`, 64, 43);
+  tex.needsUpdate = true;
+}
+drawBagLabel();
+function putInBag(type) {
+  mineInv[type.id] = (mineInv[type.id] || 0) + 1; saveMine(); drawBagLabel();
+  play(chimeBuf, 0.35, 1 + Math.min(1.2, type.value / 40));
+  showMessage(`+1 ${type.name} in your bag  (${bagCount()} ore)`, 1.4, '#' + new THREE.Color(type.color).offsetHSL(0, 0, type.id === 'coal' ? 0.5 : 0.1).getHexString());
+}
+const bagWorld = () => backpack.getWorldPosition(new THREE.Vector3());
+function mineGrab(side) {
+  const paw = paws[side]; if (!paw.visible) return;
+  if (!bagState.held && paw.position.distanceTo(bagWorld()) < 0.32) {
+    bagState.held = side; paw.add(backpack); backpack.position.set(0, -0.24, 0.02); backpack.rotation.set(0, 0, 0);
+    play(stepBuf, 0.6, 1.4); controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40); return;
+  }
+  if (bagState.gem[side]) return;
+  let best = null, bd = 0.2;
+  for (const L of loot) { if (L.held) continue; const d = L.mesh.position.distanceTo(paw.position); if (d < bd) { bd = d; best = L; } }
+  if (best) { best.held = side; paw.add(best.mesh); best.mesh.position.set(0, -0.03, -0.04); bagState.gem[side] = best; play(clinkBuf, 0.3, 1.6); }
+}
+function mineRelease(side) {
+  if (bagState.held === side) { bagState.held = null; mineGroup.add(backpack); play(stepBuf, 0.5, 1.2); }
+  const L = bagState.gem[side]; if (!L) return;
+  bagState.gem[side] = null; L.held = null;
+  const wp = L.mesh.getWorldPosition(new THREE.Vector3()); mineGroup.add(L.mesh); L.mesh.position.copy(wp);
+  if (wp.distanceTo(bagWorld()) < 0.32) { mineGroup.remove(L.mesh); loot.splice(loot.indexOf(L), 1); putInBag(L.type); }
+  else { L.v.set(0, 0, 0); L.rest = false; }
+}
+function mineHome() {
+  camera.getWorldPosition(headPos);
+  rig.position.x += mineSpawn.x - headPos.x; rig.position.z += mineSpawn.z - headPos.z; rig.position.y = mineSpawn.y; body.vel.set(0, 0, 0);
+  play(chimeBuf, 0.8, 0.7); blackVeil.material.opacity = 1; bagState.homeT = 0.5;
+  showMessage('Back at the start', 1.5, '#ffd27a');
+}
+function deskScoop() {                       // on a computer: G pulls in every gem near you
+  camera.getWorldPosition(headPos); let n = 0;
+  for (const L of loot) if (!L.held && L.mesh.position.distanceTo(headPos) < 3) { L.home = true; n++; }
+  if (!n) showMessage('No gems close enough. Get within 3 m.', 1.5, '#e8a060');
+}
+
+// ----- the trading post by the lift: sell ore for coins, buy XP with coins -----
+const shop = { group: null, screen: null, pad: null, wasTouching: { left: false, right: false }, cd: 0, drawT: 0, hot: -1, hotT: 0 };
+const SHOP_BTNS = () => [['SELL ORE', `${bagValue()} coins`, '#2f8a3e'], ...XP_DEALS.map(([c, x]) => [`+${x} XP`, `${c} coins`, profile.coins >= c ? '#3a5a9a' : '#3a3e46'])];
+const SP_W = 0.6, SP_D = 0.3;
+function buildShop() {
+  // find open floor near the start that isn't the lift
+  let spot = null;
+  for (const r of [2.2, 2.8, 1.8, 3.4]) for (let k = 0; k < 16 && !spot; k++) {
+    const a = k / 16 * Math.PI * 2, x = mineSpawn.x + Math.cos(a) * r, z = mineSpawn.z + Math.sin(a) * r;
+    if (Math.hypot(x - mineLift.x, z - mineLift.z) < 2) continue;
+    const y = caveGround(x, z, mineSpawn.y + 1);
+    if (y < -1e8 || Math.abs(y - mineSpawn.y) > 0.5) continue;
+    if ([[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].every(([dx, dz]) => caveD(x + dx, y + 1.2, z + dz) < -0.35 && caveD(x + dx, y + 0.5, z + dz) < -0.2)) spot = new THREE.Vector3(x, y, z);
+  }
+  if (!spot) spot = new THREE.Vector3(mineSpawn.x - 1.6, mineSpawn.y, mineSpawn.z);
+  const g = new THREE.Group(); g.position.copy(spot); g.rotation.y = Math.atan2(mineSpawn.x - spot.x, mineSpawn.z - spot.z); mineGroup.add(g);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6a4a2a, roughness: 0.85 }); photo(wood, 'wood_planks', [1, 1], [1, 0.9, 0.8]);
+  g.add(part(new THREE.BoxGeometry(1.1, 0.85, 0.5), wood, 0, 0.425, 0));
+  g.add(part(new THREE.BoxGeometry(1.2, 0.05, 0.6), wood, 0, 0.875, 0));
+  for (const sx of [-1, 1]) g.add(part(new THREE.BoxGeometry(0.08, 1.4, 0.08), wood, sx * 0.55, 1.6, -0.22));
+  const sign = textPlane('TRADING POST', 1.2, 0.24, '#ffd27a', '#2a1a0c', 64); sign.position.set(0, 2.2, -0.2); g.add(sign);
+  const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256; const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace;
+  shop.screen = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.5), new THREE.MeshBasicMaterial({ map: st })); shop.screen.position.set(0, 1.6, -0.19); shop.screen.userData.canvas = sc; g.add(shop.screen);
+  const pc2 = document.createElement('canvas'); pc2.width = 512; pc2.height = 256; const pt = new THREE.CanvasTexture(pc2); pt.colorSpace = THREE.SRGBColorSpace;
+  shop.pad = new THREE.Mesh(new THREE.PlaneGeometry(SP_W, SP_D), new THREE.MeshBasicMaterial({ map: pt })); shop.pad.position.set(0, 0.93, 0.05); shop.pad.rotation.x = -Math.PI / 2 + 0.45; shop.pad.userData.canvas = pc2; g.add(shop.pad);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), lanternGlowMat); lamp.position.set(0, 2.45, -0.2); g.add(lamp);
+  mineLanterns.push(spot.clone().add(new THREE.Vector3(0, 1.9, 0)));
+  shop.group = g; drawShop();
+}
+function drawShop() {
+  if (!shop.screen) return;
+  { const c = shop.screen.userData.canvas, g = c.getContext('2d'), w = c.width, h = c.height;
+    g.fillStyle = '#10161e'; g.fillRect(0, 0, w, h); g.textAlign = 'left';
+    g.fillStyle = '#ffd25a'; g.font = 'bold 38px sans-serif'; g.fillText(`${profile.coins} coins`, 20, 48);
+    g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(`Level ${profile.level}`, 20, 100);
+    const need = xpNeed(profile.level); g.fillStyle = '#333'; g.fillRect(20, 118, w - 40, 22); g.fillStyle = '#4ab0ff'; g.fillRect(20, 118, (w - 40) * Math.min(1, profile.xp / need), 22);
+    g.fillStyle = '#cde'; g.font = '22px sans-serif'; g.fillText(profile.level >= MAX_LEVEL ? 'MAX LEVEL' : `${profile.xp} / ${need} XP`, 24, 168);
+    g.fillStyle = '#eee'; g.fillText(`Golf balls: ${profile.golf}`, 24, 202);
+    g.fillStyle = '#e8c890'; g.fillText(`In your bag: ${bagCount()} ore, worth ${bagValue()} coins`, 24, 238);
+    shop.screen.material.map.needsUpdate = true; }
+  { const c = shop.pad.userData.canvas, g = c.getContext('2d'), cw = c.width / 4, h = c.height;
+    g.fillStyle = '#15171a'; g.fillRect(0, 0, c.width, h);
+    SHOP_BTNS().forEach(([a, b, col], i) => {
+      g.fillStyle = shop.hot === i ? '#ffe08a' : col; g.beginPath(); g.roundRect(i * cw + 8, 8, cw - 16, h - 16, 16); g.fill();
+      g.fillStyle = shop.hot === i ? '#000' : '#fff'; g.textAlign = 'center'; g.font = 'bold 25px sans-serif'; g.fillText(a, i * cw + cw / 2, h / 2 - 6);
+      g.font = '22px sans-serif'; g.fillText(b, i * cw + cw / 2, h / 2 + 30);
+    });
+    shop.pad.material.map.needsUpdate = true; }
+}
+function shopPress(i) {
+  shop.hot = i; shop.hotT = 0.2; play(chimeBuf, 0.25, 2.2);
+  if (i === 0) {
+    const v = bagValue(), n = bagCount();
+    if (!n) showMessage('Your bag is empty.\nMine some ore first!', 2, '#e8a060');
+    else { profile.coins += v; mineInv = {}; saveMine(); saveProfile(); drawBagLabel(); play(chimeBuf, 1, 1.2); showMessage(`Sold ${n} ore for ${v} coins!`, 2.5, '#ffd25a'); }
+  } else buyXP(i - 1);
+  drawShop();
+}
+function mineKey(code) {
+  if (code === 'KeyH') mineHome();
+  if (code === 'KeyG') deskScoop();
+  const m = /^Digit([1-4])$/.exec(code);
+  if (m && shop.group) { camera.getWorldPosition(headPos); if (headPos.distanceTo(shop.group.position) < 3.5) shopPress(Number(m[1]) - 1); else showMessage('Walk up to the Trading Post first', 1.5, '#e8a060'); }
+}
+const _sp = new THREE.Vector3();
+function updateShopAndBag(dt) {
+  if (!shop.group) buildShop();
+  const inVR = renderer.xr.isPresenting;
+  shop.cd -= dt;
+  if (shop.hotT > 0) { shop.hotT -= dt; if (shop.hotT <= 0) { shop.hot = -1; drawShop(); } }
+  shop.drawT -= dt; if (shop.drawT <= 0) { shop.drawT = 0.6; drawShop(); }
+  for (const sd of ['left', 'right']) {
+    const paw = paws[sd]; if (!paw.visible) { shop.wasTouching[sd] = false; continue; }
+    _sp.copy(paw.position); shop.pad.worldToLocal(_sp);
+    const touching = Math.abs(_sp.z) < 0.04 && Math.abs(_sp.x) < SP_W / 2 && Math.abs(_sp.y) < SP_D / 2;
+    if (touching && !shop.wasTouching[sd] && shop.cd <= 0) { shopPress(Math.min(3, Math.floor((_sp.x + SP_W / 2) / (SP_W / 4)))); shop.cd = 0.35; }
+    shop.wasTouching[sd] = touching;
+  }
+  // the bag rides on your back unless you're holding it
+  backpack.visible = inVR;
+  if (!bagState.held) {
+    camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
+    backpack.position.set(headPos.x - tmpV.x * 0.3, headPos.y - 0.4, headPos.z - tmpV.z * 0.3);
+    backpack.rotation.set(0, Math.atan2(-tmpV.x, -tmpV.z), 0);
+  }
+  // B or Y: back to the start
+  const pressed = ['left', 'right'].some(sd => controllers[sd]?.userData.source?.gamepad?.buttons[5]?.pressed);
+  if (pressed && !bagState.btnPrev) mineHome(); bagState.btnPrev = pressed;
+  if (bagState.homeT > 0) { bagState.homeT -= dt; blackVeil.material.opacity = Math.max(0, bagState.homeT * 2); }
+}
+
 function drawMineWrist() {
   const { g, c, tex } = wrist;
   g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#ffd25a'; g.font = 'bold 26px sans-serif'; g.fillText(`$${mineCash}`, 10, 28);
+  g.fillStyle = '#ffd25a'; g.font = 'bold 22px sans-serif'; g.fillText(`${profile.coins} coins · Lv ${profile.level} · B/Y = start`, 10, 26);
   g.font = 'bold 17px sans-serif';
   ORES.forEach((o, i) => { g.fillStyle = '#' + new THREE.Color(o.color).offsetHSL(0, 0, o.id === 'coal' ? 0.4 : 0.1).getHexString(); g.fillText(`${o.name} ${mineInv[o.id] || 0}`, 10 + (i % 2) * 124, 52 + Math.floor(i / 2) * 20); });
   tex.needsUpdate = true;
 }
-function mineHudText() { return `Mining · $${mineCash} · ` + ORES.map(o => `${o.name} ${mineInv[o.id] || 0}`).join(' · ') + ' · E/click swing pick · Space jump · F lamp'; }
+function mineHudText() { return `Mining · ${profile.coins} coins · Lv ${profile.level} · Bag: ${bagCount()} ore (${bagValue()} coins) · E/click swing · G grab gems · H back to start · 1-4 at Trading Post · Space jump · F lamp`; }
 
 function startMine() {
   if (!mineReady) {
@@ -3596,9 +3790,10 @@ function startMine() {
   camera.getWorldPosition(headPos);
   rig.position.x += mineSpawn.x - headPos.x; rig.position.z += mineSpawn.z - headPos.z; rig.position.y = mineSpawn.y;
   if (!renderer.xr.isPresenting) { yaw = Math.PI / 2; pitch = 0; }
-  showMessage(renderer.xr.isPresenting ? 'Swing your pickaxe at ore (or any rock) to mine it.\nLift behind you goes back up.' : 'E or click to swing the pick · Space to jump\nThe lift goes back to the lobby', 6, '#ffd27a');
+  showMessage(renderer.xr.isPresenting ? 'Mine ore, then grab the gems and put them\nin your backpack (reach over your shoulder).\nB or Y = back to the start' : 'E/click to mine · G grabs gems near you\nSell at the Trading Post · H = back to start', 6, '#ffd27a');
 }
 function leaveMine() {
+  mineRelease('left'); mineRelease('right');
   mineGroup.visible = false; vrPick.visible = deskPick.visible = false;
   scene.fog.color.set(0x1a160a); scene.background.set(0x14120a);
   flashHolder.add(flashPaw); flashBody.visible = flashPaw.visible = true; flashlight.intensity = 0; flashlight.angle = 0.42; flashlight.distance = 20;
@@ -3647,15 +3842,34 @@ function updateMine(dt) {
   for (let i = 0; i < CHIPS; i++) { const d = chipData[i]; if (d.life > 0) { d.life -= dt; d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt); if (caveD(d.p.x, d.p.y, d.p.z) > 0) d.v.set(0, 0, 0); }
     m4.makeTranslation(d.p.x, d.life > 0 ? d.p.y : -50, d.p.z); chips.setMatrixAt(i, m4); }
   chips.instanceMatrix.needsUpdate = true;
-  // loot flies out, then homes in on you
+  // gems fly out, fall and lie on the floor until you pick them up
+  updateShopAndBag(dt);
+  const bagP = bagWorld();
   for (let i = loot.length - 1; i >= 0; i--) {
     const L = loot[i]; L.t += dt;
-    if (L.t < 0.35) { L.v.y -= 6 * dt; L.mesh.position.addScaledVector(L.v, dt); }
-    else { const to = headPos.clone().setY(headPos.y - 0.45).sub(L.mesh.position); const d = to.length(); L.mesh.position.addScaledVector(to.normalize(), Math.min(d, (4 + L.t * 8) * dt)); if (d < 0.25) {
-      mineGroup.remove(L.mesh); loot.splice(i, 1); mineInv[L.type.id] = (mineInv[L.type.id] || 0) + 1; mineCash += L.type.value; saveMine();
-      play(chimeBuf, 0.35, 1 + Math.min(1.2, L.type.value / 40)); showMessage(`+1 ${L.type.name}  ($${L.type.value})`, 1.4, '#' + new THREE.Color(L.type.color).offsetHSL(0, 0, L.type.id === 'coal' ? 0.5 : 0.1).getHexString()); } }
-    L.mesh.rotation.y += dt * 6;
+    if (L.held) {                                   // held in a paw: drop it into the open bag by touching it
+      if (bagState.held && L.mesh.getWorldPosition(_sp).distanceTo(bagP) < 0.25) { bagState.gem[L.held] = null; L.mesh.parent.remove(L.mesh); loot.splice(i, 1); putInBag(L.type); }
+      continue;
+    }
+    const p = L.mesh.position;
+    if (L.home) {                                   // computer: G pulls it into your bag
+      const to = headPos.clone().setY(headPos.y - 0.45).sub(p), d = to.length();
+      p.addScaledVector(to.normalize(), Math.min(d, (5 + L.t * 4) * dt));
+      if (d < 0.3) { mineGroup.remove(L.mesh); loot.splice(i, 1); putInBag(L.type); continue; }
+    } else if (!L.rest) {
+      L.v.y -= 9.8 * dt; const prev = p.clone(); p.addScaledVector(L.v, dt);
+      if (caveD(p.x, p.y - 0.04, p.z) > 0) {        // hit the rock: bounce a little, then settle
+        p.copy(prev); caveNormal(p.x, p.y, p.z, cN);
+        L.v.addScaledVector(cN, -1.6 * L.v.dot(cN)).multiplyScalar(0.35);
+        if (L.v.length() < 0.6 && cN.y > 0.3) { L.rest = true; L.v.set(0, 0, 0); play(clinkBuf, 0.12, 1.8); }
+      }
+      if (p.y < MY0 - 3) { p.copy(mineSpawn).y += 0.5; L.v.set(0, 0, 0); }
+    }
+    if (!L.home) L.mesh.rotation.y += dt * 1.5;
+    // a held-open bag scoops up gems it touches
+    if (bagState.held && p.distanceTo(bagP) < 0.28) { mineGroup.remove(L.mesh); loot.splice(i, 1); putInBag(L.type); }
   }
+  while (loot.length > 160) { const L = loot.shift(); if (L.held) { loot.push(L); break; } mineGroup.remove(L.mesh); putInBag(L.type); }
   // water drips somewhere in the dark
   dripT -= dt; if (dripT <= 0) { dripT = 2 + Math.random() * 6; play(dripBuf, 0.15 + Math.random() * 0.25, 0.8 + Math.random() * 0.5); }
   // the lift
@@ -4186,7 +4400,9 @@ function netMessage(m) {
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
   if (m.t === 'host') { net.host = m.id; return; }
-  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0; } return; }
+  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0;
+    p.level = Math.max(1, Math.min(MAX_LEVEL, Number(m.lv) | 0 || 1));
+    const ci = Math.abs(Number(m.c) | 0) % PLAYER_COLORS.length; if (ci !== p.colorIdx) { p.colorIdx = ci; if (p.hatMat) p.hatMat.color.set(PLAYER_COLORS[ci][1]); } } return; }
   if (m.t === 'state' && m.k === 'tag' && state === 'tag') { net.lastState = m; tagApplyState(m); return; }
 }
 // ----- other players' gophers -----
@@ -4195,7 +4411,8 @@ function addPeer(id, name) {
   const gph = makeGopher(), g = gph.group; scene.add(g);
   const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.95; g.add(label);
   const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
-  net.peers.set(id, { id, name, gph, g, label, pawL, pawR, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
+  let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
+  net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
 }
 function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
 function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
@@ -4239,7 +4456,7 @@ function netUpdate(dt, t) {
     camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
     const r2 = (v) => Math.round(v * 100) / 100;
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
-    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y) };
+    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color };
     if (paws.left.visible) m.l = paws.left.position.toArray().map(r2);
     if (paws.right.visible) m.r = paws.right.position.toArray().map(r2);
     netSend(m);
@@ -4467,6 +4684,73 @@ function updateComputer(dt) {
       pcPress(PC_KEYS[row][col]); pc.pressCd = 0.25;
     }
     pc.wasTouching[sd] = touching;
+  }
+}
+
+// ---------- Lobby leaderboard: who's here, their color, name and level, with a mute button ----------
+const LBX = (LX0 + LX1) / 2 + 4.2, LBZ = 6.2;                 // right of the spawn point, facing it
+const LB_W = 1.3, LB_H = 1.6, LB_CW = 416, LB_CH = 512, LB_ROW = 36, LB_TOP = 64, LB_ROWS = 10;
+const lb = { mesh: null, rows: [], drawT: 0, cd: 0, wasTouching: { left: false, right: false } };
+function buildLeaderboard() {
+  const g = new THREE.Group(); g.position.set(LBX, 0, LBZ); g.rotation.y = -Math.PI / 2; lobby.add(g);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.6 });
+  g.add(part(new THREE.BoxGeometry(LB_W + 0.1, LB_H + 0.1, 0.06), wood, 0, 1.25, -0.04));
+  for (const sx of [-1, 1]) g.add(part(new THREE.BoxGeometry(0.08, 2.1, 0.08), wood, sx * (LB_W / 2 + 0.02), 1.05, -0.08));
+  const c = document.createElement('canvas'); c.width = LB_CW; c.height = LB_CH; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  lb.mesh = new THREE.Mesh(new THREE.PlaneGeometry(LB_W, LB_H), new THREE.MeshBasicMaterial({ map: t })); lb.mesh.position.set(0, 1.25, 0); lb.mesh.userData.canvas = c; g.add(lb.mesh);
+  lobbyBoxes.push([LBX - 0.15, LBX + 0.15, LBZ - LB_W / 2 - 0.08, LBZ + LB_W / 2 + 0.08, 2.1]);
+}
+function drawLeaderboard() {
+  const c = lb.mesh.userData.canvas, g = c.getContext('2d'), w = LB_CW, h = LB_CH;
+  g.fillStyle = '#101418'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#e8d77a'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center'; g.fillText('PLAYERS IN THE LOBBY', w / 2, 42);
+  const rows = [{ you: true, name: myName, color: profile.color, level: profile.level }];
+  if (netActive()) for (const p of net.peers.values()) rows.push({ peer: p, name: p.name, color: p.colorIdx ?? 0, level: p.level ?? 1 });
+  rows.sort((a, b) => b.level - a.level);
+  lb.rows = rows.slice(0, LB_ROWS);
+  lb.rows.forEach((r, i) => {
+    const y = LB_TOP + i * LB_ROW;
+    g.fillStyle = r.you ? 'rgba(232,215,122,0.15)' : i % 2 ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.08)'; g.fillRect(6, y, w - 12, LB_ROW - 3);
+    g.fillStyle = PLAYER_COLORS[r.color % PLAYER_COLORS.length][1]; g.beginPath(); g.roundRect(12, y + 5, 24, 24, 5); g.fill();
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = `${r.you ? 'bold ' : ''}21px sans-serif`; g.fillText(r.name + (r.you ? ' (you)' : ''), 44, y + 25);
+    g.fillStyle = '#9cf'; g.font = 'bold 20px sans-serif'; g.fillText(`Lv ${r.level}`, 248, y + 25);
+    const muted = r.peer && voice.muted.has(r.name);
+    g.fillStyle = r.you ? '#5a4a2a' : muted ? '#a83a3a' : '#3a5a3a'; g.beginPath(); g.roundRect(318, y + 3, 86, LB_ROW - 9, 7); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 16px sans-serif'; g.fillText(r.you ? 'COLOR' : muted ? 'UNMUTE' : 'MUTE', 361, y + 23);
+  });
+  if (rows.length > LB_ROWS) { g.fillStyle = '#aaa'; g.font = '18px sans-serif'; g.textAlign = 'center'; g.fillText(`+${rows.length - LB_ROWS} more`, w / 2, LB_TOP + LB_ROWS * LB_ROW + 18); }
+  // your stats at the bottom
+  const fy = h - 84; g.fillStyle = '#1c242c'; g.fillRect(6, fy, w - 12, 78);
+  g.textAlign = 'left'; g.fillStyle = '#ffd25a'; g.font = 'bold 20px sans-serif'; g.fillText(`${profile.coins} coins`, 16, fy + 26);
+  g.fillStyle = '#eee'; g.fillText(`${profile.golf} golf balls`, 220, fy + 26);
+  const need = xpNeed(profile.level); g.fillStyle = '#333'; g.fillRect(16, fy + 40, w - 32, 14); g.fillStyle = '#4ab0ff'; g.fillRect(16, fy + 40, (w - 32) * Math.min(1, profile.xp / need), 14);
+  g.fillStyle = '#cde'; g.font = '16px sans-serif'; g.fillText(profile.level >= MAX_LEVEL ? `Level ${profile.level} (MAX)` : `Level ${profile.level}: ${profile.xp} / ${need} XP`, 16, fy + 72);
+  lb.mesh.material.map.needsUpdate = true;
+}
+function lbPressAt(px, py) {               // canvas pixel that was touched or clicked
+  const i = Math.floor((py - LB_TOP) / LB_ROW), r = lb.rows[i];
+  if (!r || px < 310) return;
+  if (r.you) { profile.color = (profile.color + 1) % PLAYER_COLORS.length; saveProfile(); play(clickBuf, 0.8, 1.3); showMessage(`Your color: ${PLAYER_COLORS[profile.color][0]}`, 1.5, PLAYER_COLORS[profile.color][1]); }
+  else if (r.peer) togglePeerMute(r.peer);
+  drawLeaderboard();
+}
+function lbClick() {
+  if (!lb.mesh) return;
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 6;
+  const hit = ray.intersectObject(lb.mesh)[0];
+  if (hit) lbPressAt(hit.uv.x * LB_CW, (1 - hit.uv.y) * LB_CH);
+}
+const _lbp = new THREE.Vector3();
+function updateLeaderboard(dt) {
+  if (!lb.mesh) buildLeaderboard();
+  lb.drawT -= dt; if (lb.drawT <= 0) { lb.drawT = 0.5; drawLeaderboard(); }
+  lb.cd -= dt;
+  for (const sd of ['left', 'right']) {
+    const paw = paws[sd]; if (!paw.visible) { lb.wasTouching[sd] = false; continue; }
+    _lbp.copy(paw.position); lb.mesh.worldToLocal(_lbp);
+    const touching = Math.abs(_lbp.z) < 0.04 && Math.abs(_lbp.x) < LB_W / 2 && Math.abs(_lbp.y) < LB_H / 2;
+    if (touching && !lb.wasTouching[sd] && lb.cd <= 0) { lbPressAt((_lbp.x / LB_W + 0.5) * LB_CW, (0.5 - _lbp.y / LB_H) * LB_CH); lb.cd = 0.4; }
+    lb.wasTouching[sd] = touching;
   }
 }
 
@@ -4959,7 +5243,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
