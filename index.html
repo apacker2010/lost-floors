@@ -45,6 +45,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -247,6 +248,86 @@ const lampMats = [0, 1, 2, 3].map(() => new THREE.MeshBasicMaterial({ color: 0xf
 const PH = (id, kind) => `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/${id}/${id}_${kind}_1k.jpg`;
 const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin('anonymous');
 const photoCache = {};
+// ---------- Real 3D models ----------
+// Free (CC0) scanned/modelled props from Poly Haven, loaded straight from their download server. Every spot
+// first gets a simple built-in stand-in; when the real model arrives it takes the stand-in's place, and the
+// collision box is resized to the real model. If loading fails the stand-in simply stays.
+const modelManager = new THREE.LoadingManager();
+modelManager.setURLModifier(u => u.replace(/\/Models\/gltf\/1k\/([^/]+)\/textures\//, '/Models/jpg/1k/$1/'));   // their textures live in a separate folder
+const gltfLoader = new GLTFLoader(modelManager); gltfLoader.setCrossOrigin('anonymous');
+const modelCache = {};
+const PHM = (id) => `https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/${id}/${id}_1k.gltf`;
+function loadModel(id) {
+  return modelCache[id] ||= new Promise(res => gltfLoader.load(PHM(id), g => {
+    g.scene.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (o.material[k]) o.material[k].anisotropy = 4; } });
+    res(g.scene);
+  }, undefined, () => res(null)));
+}
+// opts: fitW (size along the longer of x/z), fitH (height), scale, rx/rz/ry2 (turn the model first),
+//       hide (stand-ins to hide), box (collision entry [x0,x1,z0,z1,top] to resize), pad (shrink that box), onLoad(model, worldBox)
+const instReg = {};   // id -> { total, ready: [] } for models drawn as one instanced batch
+function real(id, parent, x, y, z, ry = 0, opts = {}) {
+  const holder = new THREE.Group(); holder.position.set(x, y, z); holder.rotation.y = ry; parent.add(holder);
+  (opts.hide || []).forEach(o => { if (o) o.userData.standin = true; });
+  if (opts.inst) (instReg[id] ||= { total: 0, ready: [] }).total++;
+  loadModel(id).then(src => {
+    if (!src) return;
+    const m = opts.inst ? new THREE.Group() : src.clone(true);
+    if (opts.inst) { const bb = new THREE.Box3().setFromObject(src); m.add(new THREE.Mesh(new THREE.BoxGeometry(...bb.getSize(new THREE.Vector3()).toArray()).translate(...bb.getCenter(new THREE.Vector3()).toArray()))); m.children[0].visible = false; }
+    m.rotation.set(opts.rx || 0, opts.ry2 || 0, opts.rz || 0); m.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+    const k = opts.fitH ? opts.fitH / sz.y : opts.fitW ? opts.fitW / Math.max(sz.x, sz.z) : (opts.scale || 1);
+    m.scale.setScalar(k);
+    m.position.set(-c.x * k, opts.keepY ? 0 : -b.min.y * k, -c.z * k);
+    holder.add(m);
+    (opts.hide || []).forEach(o => { if (o) o.visible = false; });
+    holder.updateMatrixWorld(true);
+    const wb = new THREE.Box3().setFromObject(holder), p = opts.pad || 0.03;
+    if (opts.box) { opts.box[0] = wb.min.x + p; opts.box[1] = wb.max.x - p; opts.box[2] = wb.min.z + p; opts.box[3] = wb.max.z - p; opts.box[4] = wb.max.y; }
+    if (opts.onLoad) opts.onLoad(m, wb);
+    if (opts.inst) {   // many copies of one model: one draw call per part instead of one per copy
+      const reg = instReg[id]; reg.ready.push(m.matrixWorld.clone());
+      if (reg.ready.length === reg.total) {
+        src.updateMatrixWorld(true);
+        src.traverse(c => { if (!c.isMesh) return;
+          const im = new THREE.InstancedMesh(c.geometry, c.material, reg.total);
+          reg.ready.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(c.matrixWorld)));
+          im.computeBoundingSphere(); im.receiveShadow = true; parent.add(im); });
+      }
+    }
+  });
+  return holder;
+}
+// Flatten a statue-like object (nothing moves) into one mesh per material
+function mergeDeep(root) {
+  root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(), byMat = new Map();
+  root.traverse(o => { if (!o.isMesh || !o.visible) return;
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(inv.clone().multiply(o.matrixWorld));
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    if (!byMat.has(o.material)) byMat.set(o.material, []); byMat.get(o.material).push(g); });
+  root.clear();
+  for (const [mat, geos] of byMat) { const merged = mergeGeometries(geos); if (merged) root.add(new THREE.Mesh(merged, mat)); }
+}
+// Merge the room's plain, never-changing pieces into one mesh per material (far fewer draw calls on Quest)
+function mergeStatic(group) {
+  const byMat = new Map();
+  for (const o of [...group.children]) {
+    if (!o.isMesh || o.isInstancedMesh || o.userData.standin || !o.visible || !o.material.isMeshStandardMaterial) continue;
+    o.updateMatrix(); const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrix);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv || !g.attributes.normal) continue;
+    if (!byMat.has(o.material)) byMat.set(o.material, { geos: [], meshes: [] });
+    byMat.get(o.material).geos.push(g); byMat.get(o.material).meshes.push(o);
+  }
+  for (const [mat, { geos, meshes }] of byMat) {
+    if (meshes.length < 2) continue;
+    const merged = mergeGeometries(geos); if (!merged) continue;
+    meshes.forEach(o => group.remove(o));
+    const mm = new THREE.Mesh(merged, mat); mm.receiveShadow = true; group.add(mm);
+  }
+}
+
 function photo(mat, id, repeat, tint, offset = [0, 0]) {
   const get = (kind, cb) => {
     const key = id + kind;
@@ -1442,12 +1523,14 @@ function buildLobby() {
     }
     const pillow = rb(0.42, 0.42, 0.13, 0.06, pillowMat, -0.85, 0.82, -0.08, 0); pillow.rotation.set(-0.35, 0.3, 0.12);
     const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.45 : 0.55, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.55 : 1.45;
-    lobbyBoxes.push([x - hw, x + hw, z - hd, z + hd, 1.0]);
+    const bx = [x - hw, x + hw, z - hd, z + hd, 1.0]; lobbyBoxes.push(bx);
+    real('sofa_03', lobby, x, 0, z, rot, { inst: true, fitW: 2.7, hide: [g], box: bx, pad: 0.08 });
   };
   couch(fx, fz - 8, 0);                  // facing the fire
   couch(fx - 3.6, fz - 5, Math.PI / 2);
   couch(fx + 3.6, fz - 5, -Math.PI / 2);
-  box(1.8, 0.42, 1, darkWood, fx, 0.21, fz - 5);
+  const coffeeT = box(1.8, 0.42, 1, darkWood, fx, 0.21, fz - 5), coffeeBox = lobbyBoxes[lobbyBoxes.length - 1], onTable = new THREE.Group(); lobby.add(onTable);
+  real('CoffeeTable_01', lobby, fx, 0, fz - 5, 0, { fitW: 1.7, hide: [coffeeT], box: coffeeBox, onLoad: (m, wb) => { onTable.position.y = wb.max.y - 0.42; } });
   // bookshelves on the side walls
   const spines = canvasTex(256, 256, (g, w, h) => {
     g.fillStyle = '#1a100a'; g.fillRect(0, 0, w, h);
@@ -1457,11 +1540,12 @@ function buildLobby() {
   const shelfM = new THREE.MeshStandardMaterial({ map: spines, roughness: 0.8 });
   for (const z of [LZ1 - 3.5, LZ1 - 8.5]) for (const [x, ry] of [[LX0 + 0.35, Math.PI / 2], [LX1 - 0.35, -Math.PI / 2]]) {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.4), shelfM); s.position.set(x + (ry > 0 ? 0.25 : -0.25), 1.25, z); s.rotation.y = ry; lobby.add(s);
-    box(0.45, 2.5, 2.3, darkWood, x + (ry > 0 ? -0.02 : 0.02), 1.25, z);
+    const sb = box(0.45, 2.5, 2.3, darkWood, x + (ry > 0 ? -0.02 : 0.02), 1.25, z);
+    real('wooden_bookshelf_worn', lobby, x + (ry > 0 ? 0.05 : -0.05), 0, z, ry, { inst: true, fitH: 2.3, hide: [sb], box: lobbyBoxes[lobbyBoxes.length - 1], onLoad: () => { s.position.x = x + (ry > 0 ? -0.1 : 0.1); s.scale.set(0.68, 0.9, 1); s.position.y = 1.15; } });   // books stay, at the back of the real shelf
   }
   // your gopher on a pedestal in the middle of the hall
   box(1.2, 0.7, 1.2, stone, cx, 0.35, 11);
-  const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group);
+  const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group); mergeDeep(statue.group);
   const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(cx, 0.4, 10.38); plaque.rotation.y = Math.PI; lobby.add(plaque);
   // a big screen on the right wall
   box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 7, false);
@@ -1480,20 +1564,21 @@ function buildLobby() {
   { const p = leafBase.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, y * y * 0.9); } leafBase.computeVertexNormals(); }
   const terracotta = std(0x9a5a3a, 0.85), soilM = std(0x2a1c12, 1), stemM = std(0x4a3a22, 0.9);
   const plant = (x, z, s = 1, tall = false) => {
-    const potH = 0.55 * s, potR = 0.3 * s;
-    lobby.add(part(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 20), terracotta, x, potH / 2, z));
-    const rim = part(new THREE.TorusGeometry(potR, 0.035 * s, 8, 20), terracotta, x, potH, z); rim.rotation.x = Math.PI / 2; lobby.add(rim);
-    const soil = part(new THREE.CircleGeometry(potR * 0.95, 20), soilM, x, potH - 0.04, z); soil.rotation.x = -Math.PI / 2; lobby.add(soil);
+    const potH = 0.55 * s, potR = 0.3 * s, pg = lobby;   // pieces go straight into the room so they merge with the other plants
+    const potM = part(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 20), terracotta, x, potH / 2, z); pg.add(potM);
+    const rim = part(new THREE.TorusGeometry(potR, 0.035 * s, 8, 20), terracotta, x, potH, z); rim.rotation.x = Math.PI / 2; pg.add(rim);
+    const soil = part(new THREE.CircleGeometry(potR * 0.85, 20), soilM, x, 0.47 * s, z); soil.rotation.x = -Math.PI / 2; pg.add(soil);
     const top = potH + (tall ? 1.0 * s : 0.02);
-    if (tall) lobby.add(part(new THREE.CylinderGeometry(0.025 * s, 0.035 * s, top - potH + 0.2, 6), stemM, x, (top + potH) / 2, z));
+    if (tall) pg.add(part(new THREE.CylinderGeometry(0.025 * s, 0.035 * s, top - potH + 0.2, 6), stemM, x, (top + potH) / 2, z));
     const geos = [], n = tall ? 30 : 30;
     for (let i = 0; i < n; i++) {
       const g2 = leafBase.clone(), sc = s * (0.8 + Math.random() * 0.7) * (tall ? 1.35 : 1.25);
       g2.scale(sc, sc, sc); g2.rotateX(0.3 + Math.random() * 0.9); g2.rotateY(i * 2.4 + Math.random() * 0.5);
       g2.translate(x + (Math.random() - 0.5) * 0.12 * s, top + (tall ? (Math.random() - 0.5) * 0.9 * s : Math.random() * 0.15 * s), z + (Math.random() - 0.5) * 0.12 * s); geos.push(g2);
     }
-    lobby.add(new THREE.Mesh(mergeGeometries(geos), leafMat));
-    lobbyBoxes.push([x - potR, x + potR, z - potR, z + potR, potH]);
+    pg.add(new THREE.Mesh(mergeGeometries(geos), leafMat));
+    const bx = [x - potR, x + potR, z - potR, z + potR, potH]; lobbyBoxes.push(bx);
+    real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { inst: true, fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; } });   // a real clay pot under the leaves
   };
   // corners, between the doors, beside the fireplace, along the walls
   plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
@@ -1524,7 +1609,8 @@ function buildLobby() {
     if (lying) { inner.rotation.set(0, 0, Math.PI / 2); inner.position.set(BH / 2, BR, 0); outer.rotation.y = ry; }
     lobby.add(outer);
     const ex = lying ? BH / 2 : BR, ez = BR;   // lying barrels are only placed along x (ry 0)
-    lobbyBoxes.push([x - ex, x + ex, z - ez, z + ez, lying ? 2 * BR : BH]);
+    const bx = [x - ex, x + ex, z - ez, z + ez, lying ? 2 * BR : BH]; lobbyBoxes.push(bx);
+    real('wine_barrel_01', lobby, x, 0, z, lying ? 0 : Math.random() * 6, lying ? { inst: true, rz: Math.PI / 2, ry2: 0, hide: [outer], box: bx } : { inst: true, hide: [outer], box: bx });
   };
   // crates
   const crateTex = canvasTex(256, 256, (g, w, h) => {
@@ -1534,12 +1620,13 @@ function buildLobby() {
     g.fillStyle = '#1a1a1a'; for (const [cx2, cy] of [[13, 13], [w - 13, 13], [13, h - 13], [w - 13, h - 13]]) { g.beginPath(); g.arc(cx2, cy, 3, 0, 7); g.fill(); }
   });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTex, roughness: 0.85 });
-  const crate = (x, z, s = 0.7, y = 0, ry = 0) => { const c = part(new THREE.BoxGeometry(s, s, s), crateMat, x, y + s / 2, z); c.rotation.y = ry; lobby.add(c); lobbyBoxes.push([x - s / 2, x + s / 2, z - s / 2, z + s / 2, y + s]); };
+  const crate = (x, z, s = 0.7, y = 0, ry = 0) => { const c = part(new THREE.BoxGeometry(s, s, s), crateMat, x, y + s / 2, z); c.rotation.y = ry; lobby.add(c); const bx = [x - s / 2, x + s / 2, z - s / 2, z + s / 2, y + s]; lobbyBoxes.push(bx);
+    real('wooden_crate_02', lobby, x, y, z, ry + Math.PI / 2, { inst: true, fitW: s * 1.5, hide: [c], box: y > 0 ? null : bx, onLoad: (m, wb) => { if (y > 0) bx[4] = wb.max.y; } }); };
   // left wall: barrel corner with a crate stack
   barrel(LX0 + 0.8, 5.5); barrel(LX0 + 0.8, 6.2); barrel(LX0 + 1.45, 5.85); barrel(LX0 + 2.2, 7.3, true);
   crate(LX0 + 0.85, 7.6, 0.75); crate(LX0 + 0.85, 7.6, 0.55, 0.75, 0.3);
   // right front corner
-  barrel(LX1 - 0.85, 2.6); barrel(LX1 - 0.85, 3.3); crate(LX1 - 1.7, 2.9, 0.65, 0, 0.2);
+  barrel(LX1 - 0.85, 3.0); crate(LX1 - 1.7, 2.9, 0.65, 0, 0.2);
   // beside the fireplace
   barrel(fx - 4.4, fz - 0.6); barrel(fx - 5.05, fz - 0.6); barrel(fx - 4.72, fz - 1.2); crate(fx - 5.9, fz - 0.6, 0.7, 0, 0.1); crate(fx - 5.9, fz - 0.6, 0.5, 0.7, 0.5);
   // stacked firewood next to the fire
@@ -1558,13 +1645,14 @@ function buildLobby() {
   floorLamp(fx - 4.2, fz - 7.1); floorLamp(fx + 4.2, fz - 7.1); floorLamp(LX1 - 1.1, 9.8);
 
   // more barrels in the front-left corner
-  barrel(LX0 + 0.85, 2.55); barrel(LX0 + 0.85, 3.2); crate(LX0 + 1.6, 2.8, 0.6, 0, 0.35);
+  barrel(LX0 + 0.85, 2.9); crate(LX0 + 1.6, 2.8, 0.6, 0, 0.35);
   // wooden benches along the walls, and a long runner rug from the doors to the middle
   const bench = (x, z, alongZ) => {
     const geos = [new THREE.BoxGeometry(1.8, 0.07, 0.42).translate(0, 0.45, 0), new THREE.BoxGeometry(1.8, 0.3, 0.05).translate(0, 0.72, -0.2)];
     for (const lx of [-0.75, 0.75]) geos.push(new THREE.BoxGeometry(0.07, 0.42, 0.38).translate(lx, 0.21, 0), new THREE.BoxGeometry(0.07, 0.5, 0.05).translate(lx, 0.62, -0.2));
     const b = new THREE.Mesh(mergeGeometries(geos), beamM); b.position.set(x, 0, z); b.rotation.y = alongZ; lobby.add(b);
-    const hz = Math.abs(Math.sin(alongZ)) > 0.5; lobbyBoxes.push(hz ? [x - 0.25, x + 0.25, z - 0.9, z + 0.9, 0.5] : [x - 0.9, x + 0.9, z - 0.25, z + 0.25, 0.5]);
+    const hz = Math.abs(Math.sin(alongZ)) > 0.5, bx = hz ? [x - 0.25, x + 0.25, z - 0.9, z + 0.9, 0.5] : [x - 0.9, x + 0.9, z - 0.25, z + 0.25, 0.5]; lobbyBoxes.push(bx);
+    real('painted_wooden_bench', lobby, x, 0, z, alongZ, { inst: true, scale: 1.25, hide: [b], box: bx, onLoad: () => { bx[4] = 0.5; } });
   };
   bench(LX0 + 0.6, 11.5, Math.PI / 2); bench(LX1 - 0.6, 17.9, -Math.PI / 2);
   { const runTex = canvasTex(128, 512, (g, w, h) => { g.fillStyle = '#3a1a14'; g.fillRect(0, 0, w, h); g.strokeStyle = '#c8a050'; g.lineWidth = 4; g.strokeRect(8, 8, w - 16, h - 16);
@@ -1574,8 +1662,9 @@ function buildLobby() {
   { const tx = LX1 - 5, tz = 11.5;
     const rug2 = new THREE.Mesh(new THREE.CircleGeometry(2.2, 40), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 })); rug2.rotation.x = -Math.PI / 2; rug2.position.set(tx, 0.012, tz); lobby.add(rug2);
     const felt = std(0x1e5a32, 0.95);
-    lobby.add(part(new THREE.CylinderGeometry(0.75, 0.75, 0.06, 36), darkWood, tx, 0.76, tz), part(new THREE.CylinderGeometry(0.68, 0.68, 0.01, 36), felt, tx, 0.795, tz));
-    lobby.add(part(new THREE.CylinderGeometry(0.06, 0.09, 0.72, 10), darkWood, tx, 0.37, tz), part(new THREE.CylinderGeometry(0.35, 0.4, 0.04, 20), darkWood, tx, 0.02, tz));
+    const tparts = [part(new THREE.CylinderGeometry(0.75, 0.75, 0.06, 36), darkWood, tx, 0.76, tz), part(new THREE.CylinderGeometry(0.06, 0.09, 0.72, 10), darkWood, tx, 0.37, tz), part(new THREE.CylinderGeometry(0.35, 0.4, 0.04, 20), darkWood, tx, 0.02, tz)];
+    lobby.add(...tparts, part(new THREE.CylinderGeometry(0.68, 0.68, 0.01, 36), felt, tx, 0.795, tz));
+    real('round_wooden_table_01', lobby, tx, 0, tz, 0, { fitW: 1.5, hide: tparts, onLoad: (m, wb) => { m.position.y += 0.792 - wb.max.y; } });
     lobbyBoxes.push([tx - 0.75, tx + 0.75, tz - 0.75, tz + 0.75, 0.8]);
     for (let k = 0; k < 4; k++) {   // chairs
       const a = k * Math.PI / 2 + Math.PI / 4, geos = [];
@@ -1589,8 +1678,8 @@ function buildLobby() {
     lobby.add(part(new THREE.BoxGeometry(0.07, 0.03, 0.1), std(0x8a1a1a, 0.6), tx + 0.1, 0.815, tz - 0.05));
   }
   // mugs and a book on the coffee table
-  { const mugM = std(0xe8e2d6, 0.3); for (const [dx, dz] of [[-0.5, 0.2], [0.35, -0.15]]) lobby.add(part(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 14), mugM, fx + dx, 0.47, fz - 5 + dz));
-    const book = part(new THREE.BoxGeometry(0.22, 0.04, 0.3), std(0x2a3a6a, 0.7), fx + 0.05, 0.44, fz - 5 + 0.1); book.rotation.y = 0.4; lobby.add(book); }
+  { const mugM = std(0xe8e2d6, 0.3); for (const [dx, dz] of [[-0.5, 0.2], [0.35, -0.15]]) onTable.add(part(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 14), mugM, fx + dx, 0.47, fz - 5 + dz));
+    const book = part(new THREE.BoxGeometry(0.22, 0.04, 0.3), std(0x2a3a6a, 0.7), fx + 0.05, 0.44, fz - 5 + 0.1); book.rotation.y = 0.4; onTable.add(book); }
   // two framed paintings on the back wall
   const painting = (x, seed) => {
     const tex = canvasTex(256, 192, (g, w, h) => {
@@ -1599,9 +1688,12 @@ function buildLobby() {
       ['#5a6a4a', '#3e5236', '#2a3a26'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.moveTo(0, h); for (let xx = 0; xx <= w; xx += 8) g.lineTo(xx, h * (0.5 + i * 0.13) + Math.sin(xx * 0.03 + i * 2 + seed) * 12); g.lineTo(w, h); g.fill(); });
     });
     const pic = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 })); pic.position.set(x, 3.6, LZ1 - 0.06); pic.rotation.y = Math.PI; lobby.add(pic);
-    for (const [w, h, dx, dy] of [[1.8, 0.1, 0, 0.65], [1.8, 0.1, 0, -0.65], [0.1, 1.4, 0.85, 0], [0.1, 1.4, -0.85, 0]]) lobby.add(part(new THREE.BoxGeometry(w, h, 0.06), brassM, x + dx, 3.6 + dy, LZ1 - 0.04));
+    const fr = []; for (const [w, h, dx, dy] of [[1.8, 0.1, 0, 0.65], [1.8, 0.1, 0, -0.65], [0.1, 1.4, 0.85, 0], [0.1, 1.4, -0.85, 0]]) { const f = part(new THREE.BoxGeometry(w, h, 0.06), brassM, x + dx, 3.6 + dy, LZ1 - 0.04); fr.push(f); lobby.add(f); }
+    real('fancy_picture_frame_01', lobby, x, 2.9, LZ1 - 0.02, Math.PI, { fitW: 1.9, hide: [pic, ...fr] });
   };
   painting(fx - 8, 0); painting(fx + 9, 1);
+  { const cb = [fx - 11.35, fx - 10.65, LZ1 - 0.5, LZ1, 2.2]; lobbyBoxes.push(cb); real('vintage_grandfather_clock_01', lobby, fx - 11, 0, LZ1 - 0.25, Math.PI, { box: cb }); }
+  for (const sx of [-1, 1]) { const tb = [0, 0, 0, 0, 0]; lobbyBoxes.push(tb); const st = real('side_table_01', lobby, fx + sx * 1.85, 0, fz - 8, 0, { box: tb, onLoad: (m, wb) => real('vintage_oil_lamp', lobby, fx + sx * 1.85, wb.max.y, fz - 8, 0, {}) }); }
   // Mode doors along the front wall
   const modes = [
     { mode: 'Be the Monster', open: false, color: 0x7a1010 },
@@ -1637,12 +1729,15 @@ function buildLobby() {
   [[cx - 10, 9], [cx, 9], [cx + 10, 9]].forEach(([x, z]) => {
     lobbyLights.push(new THREE.Vector3(x, LH - 1.6, z));
     lobby.add(part(new THREE.CylinderGeometry(0.015, 0.015, 1.1, 6), brass, x, LH - 0.55, z));
-    const ring = part(new THREE.TorusGeometry(0.6, 0.04, 8, 24), brass, x, LH - 1.15, z); ring.rotation.x = Math.PI / 2; lobby.add(ring);
-    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; lobby.add(part(new THREE.SphereGeometry(0.06, 8, 6), bulb, x + Math.cos(a) * 0.6, LH - 1.05, z + Math.sin(a) * 0.6)); }
+    const cg = new THREE.Group(); lobby.add(cg);
+    const ring = part(new THREE.TorusGeometry(0.6, 0.04, 8, 24), brass, x, LH - 1.15, z); ring.rotation.x = Math.PI / 2; cg.add(ring);
+    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; cg.add(part(new THREE.SphereGeometry(0.06, 8, 6), bulb, x + Math.cos(a) * 0.6, LH - 1.05, z + Math.sin(a) * 0.6)); }
+    real('Chandelier_02', lobby, x, LH - 2.55, z, 0, { fitH: 1.5, hide: [cg] });
   });
   lobbyLights.push(new THREE.Vector3(fx, 0.9, fz - 1.8));
 }
 buildLobby();
+mergeStatic(lobby);
 
 rooms.lobby = { x0: LX0, x1: LX1, z0: LZ0, z1: LZ1, h: LH, boxes: lobbyBoxes };
 function collideRoom(room, pos) {
@@ -3598,9 +3693,11 @@ function buildComputer() {
   const g = new THREE.Group(); g.position.set(PCX, 0, PCZ); g.rotation.y = Math.PI / 2; lobby.add(g);   // its front faces +x, toward the middle of the room
   const wood = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.55 }); photo(wood, 'wood_planks', [1, 0.5], [0.6, 0.45, 0.35]);
   const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.2 });
-  g.add(part(new THREE.BoxGeometry(1.5, 0.06, 0.75), wood, 0, 0.78, 0));
-  for (const [dx, dz] of [[-0.68, -0.3], [0.68, -0.3], [-0.68, 0.3], [0.68, 0.3]]) g.add(part(new THREE.BoxGeometry(0.06, 0.78, 0.06), wood, dx, 0.39, dz));
-  g.add(part(new THREE.BoxGeometry(1.4, 0.4, 0.04), wood, 0, 0.55, -0.34));
+  const desk = new THREE.Group(); g.add(desk);
+  desk.add(part(new THREE.BoxGeometry(1.5, 0.06, 0.75), wood, 0, 0.78, 0));
+  for (const [dx, dz] of [[-0.68, -0.3], [0.68, -0.3], [-0.68, 0.3], [0.68, 0.3]]) desk.add(part(new THREE.BoxGeometry(0.06, 0.78, 0.06), wood, dx, 0.39, dz));
+  desk.add(part(new THREE.BoxGeometry(1.4, 0.4, 0.04), wood, 0, 0.55, -0.34));
+  real('metal_office_desk', g, 0, 0, 0, 0, { fitW: 1.7, hide: [desk], onLoad: (m, wb) => { m.scale.y *= 0.81 / (wb.max.y - wb.min.y); } });
   // monitor
   g.add(part(new THREE.BoxGeometry(0.98, 0.64, 0.06), plastic, 0, 1.36, -0.22), part(new THREE.BoxGeometry(0.06, 0.3, 0.06), plastic, 0, 0.96, -0.25), part(new THREE.BoxGeometry(0.34, 0.03, 0.22), plastic, 0, 0.82, -0.25));
   const sc = document.createElement('canvas'); sc.width = 512; sc.height = 320;
@@ -3613,7 +3710,7 @@ function buildComputer() {
   pc.keypad = new THREE.Mesh(new THREE.PlaneGeometry(KP_W, KP_D), new THREE.MeshBasicMaterial({ map: ktex }));
   pc.keypad.position.set(0, 0.928, 0.133); pc.keypad.rotation.x = -Math.PI / 2 + 0.5; g.add(pc.keypad); pc.keypad.userData.canvas = kc;
   const base = part(new THREE.BoxGeometry(KP_W + 0.04, 0.03, KP_D + 0.04), plastic, 0, 0.905, 0.12); base.rotation.x = 0.5; g.add(base);
-  lobbyBoxes.push([PCX - 0.38, PCX + 0.38, PCZ - 0.75, PCZ + 0.75, 0.81]);
+  lobbyBoxes.push([PCX - 0.42, PCX + 0.42, PCZ - 0.85, PCZ + 0.85, 0.81]);
   drawKeypad(); drawScreen();
 }
 function drawKeypad(hot = '') {
@@ -4136,7 +4233,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
