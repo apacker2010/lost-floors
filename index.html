@@ -545,7 +545,7 @@ function spillGuts(parent, at, dir = new THREE.Vector3(1, 0, 0)) {
   return g;
 }
 // the body side of a torn neck: spine poking up out of the meat
-function neckStump(group) { const s = makeStump(0.1, 1); s.position.set(0, 0.93, 0.02); group.add(s); return s; }
+function neckStump(group) { const s = makeStump(0.1, 1); s.position.set(0, 0.66, 0.02); group.add(s); return s; }
 // once a torn-off head stops rolling it ends up lying face-up on the floor
 function settleHead(obj) { if (obj.userData.isHead && !obj.userData.settled) { obj.userData.settled = true; obj.rotation.set(-Math.PI / 2 + (Math.random() - 0.5) * 0.4, 0, Math.random() * 6.28); } }
 function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; }
@@ -602,11 +602,11 @@ const clawMat = new THREE.MeshStandardMaterial({ color: 0xd9ccb0, roughness: 0.3
 function makeGopher(fur = 0) {
   const g = new THREE.Group();
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
-  const profile = [[0.001, 0.0], [0.17, 0.02], [0.25, 0.08], [0.28, 0.2], [0.29, 0.38], [0.3, 0.57], [0.32, 0.71], [0.33, 0.8], [0.33, 0.86], [0.27, 0.93], [0.16, 0.98], [0.001, 1.0]]   // upright, broad-shouldered, no legs: the body goes to the floor
+  const profile = [[0.001, 0.0], [0.17, 0.02], [0.25, 0.07], [0.28, 0.16], [0.29, 0.29], [0.3, 0.42], [0.32, 0.52], [0.33, 0.58], [0.32, 0.63], [0.26, 0.68], [0.15, 0.71], [0.001, 0.72]]   // short body   // upright, broad-shouldered, no legs: the body goes to the floor
     .map(([r, y]) => new THREE.Vector2(r, y));
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 28), furMat)); body.scale.z = 0.85;
-  const tummy = part(S(0.24), bellyMat, 0, 0.48, 0.2, 1.0, 1.45, 0.55);   // tan belly
-  const head = new THREE.Group(); head.position.set(0, 1.1, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
+  const tummy = part(S(0.23), bellyMat, 0, 0.34, 0.2, 1.0, 1.05, 0.55);   // tan belly
+  const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(part(S(0.19), furMat, 0, 0, 0, 1, 0.9, 1.1)));                              // skull
   head.add(furry(part(S(0.1), furMat, 0, -0.045, 0.16, 1, 0.85, 1)));                          // snout
   for (const sx of [-1, 1]) head.add(furry(part(S(0.085), bellyMat, sx * 0.12, -0.07, 0.07, 0.9, 0.85, 1.1))); // stuffed cheek pouches
@@ -628,13 +628,13 @@ function makeGopher(fur = 0) {
   const lens = part(new THREE.CircleGeometry(0.026, 16), lampM, 0, 0.16, 0.212); head.add(lens);
   // arms: thick forearms, pink palms, long pale digging claws
   const makeArm = (sx) => {                       // long arms, longer than the body: the hands reach the floor
-    const pivot = new THREE.Group(); pivot.position.set(sx * 0.33, 0.84, 0.02);
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.31, 0.6, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     pivot.add(part(S(0.085), furMat, 0, 0, 0, 1, 0.9, 1));                                    // round shoulder
-    const up = new THREE.CapsuleGeometry(0.068, 0.72, 4, 12); up.translate(0, -0.4, 0);
+    const up = new THREE.CapsuleGeometry(0.068, 0.82, 4, 12); up.translate(0, -0.46, 0);
     pivot.add(new THREE.Mesh(up, furMat));   // no fur shells on the small limbs: cheaper on Quest
-    pivot.add(part(S(0.065), skinPink, 0, -0.82, 0.03, 1.1, 0.65, 1.25));
+    pivot.add(part(S(0.065), skinPink, 0, -0.93, 0.03, 1.1, 0.65, 1.25));
     for (let k = 0; k < 5; k++) {
-      const cl = part(new THREE.ConeGeometry(0.009, 0.07, 6), clawMat, (k - 2) * 0.02, -0.87, 0.06);
+      const cl = part(new THREE.ConeGeometry(0.009, 0.07, 6), clawMat, (k - 2) * 0.02, -0.98, 0.06);
       cl.rotation.x = Math.PI * 0.8; pivot.add(cl);
     }
     return pivot;
@@ -1456,12 +1456,12 @@ function updateDeath(dt) {
       monster.skin.color.set(0x8a3a32);
     }
     if (GORE && d.stage >= 4 && d.t < 4.2) {         // fountain from the neck
-      const neck = new THREE.Vector3(0, 0.94, 0); g.group.localToWorld(neck);
+      const neck = new THREE.Vector3(0, 0.67, 0); g.group.localToWorld(neck);
       bleed(neck, new THREE.Vector3(0, 1, 0), 4, 3.2, 0.9);
     }
     if (GORE && d.stage === 4 && d.t > 3.1) {        // 6. then an arm
       d.stage = 5; play(splatBuf, 2.5, 1);
-      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.33, 0.84, 0.02); g.group.add(st); }
+      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.31, 0.6, 0.02); g.group.add(st); }
     }
     if (d.t >= 3.8 && d.stage < 6) {                 // 7. dropped in a growing pool
       d.stage = 6;
@@ -2406,12 +2406,12 @@ function updateHuntKill(dt) {
   camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
   if (k.t < 1.7) {                                          // lifted up to your face and shaken
     const lift = Math.min(1, k.t / 0.25);
-    const hold = new THREE.Vector3(headPos.x + tmpV.x * 0.85, headPos.y - 0.98, headPos.z + tmpV.z * 0.85);
+    const hold = new THREE.Vector3(headPos.x + tmpV.x * 0.85, headPos.y - 0.75, headPos.z + tmpV.z * 0.85);
     grp.position.lerpVectors(k.from, hold, lift);
     grp.rotation.set(0, Math.atan2(-tmpV.x, -tmpV.z), Math.sin(t * 28) * 0.35 * lift);
     g.legL.rotation.x = Math.sin(t * 22) * 0.9; g.legR.rotation.x = -Math.sin(t * 22) * 0.9;
     g.armL.rotation.x = -1 + Math.sin(t * 18) * 0.6; g.armR.rotation.x = -1 - Math.sin(t * 18) * 0.6;
-    const chest = grp.localToWorld(new THREE.Vector3(0, 0.7, 0.2));
+    const chest = grp.localToWorld(new THREE.Vector3(0, 0.45, 0.2));
     if (k.stage === 0 && k.t > 0.3) { k.stage = 1; play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
     if (GORE && k.stage === 1 && k.t > 0.95) {
       k.stage = 2; play(splatBuf, 3, 0.7); play(squealBuf, 1.4, 1.3);
@@ -2419,8 +2419,8 @@ function updateHuntKill(dt) {
       huntDetach(g.head, new THREE.Vector3(side.x, 3, side.z));
       neckStump(grp);
     }
-    if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 0.94, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
-    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.33, 0.84, 0.02); grp.add(st); }
+    if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
+    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.31, 0.6, 0.02); grp.add(st); }
   } else {
     if (k.stage < 4) { k.stage = 4; k.vel.set(tmpV.x * 1.2, 0.5, tmpV.z * 1.2); }
     k.vel.y -= 9.8 * dt; grp.position.addScaledVector(k.vel, dt);
@@ -2520,7 +2520,7 @@ function updateHunt(dt) {
   hunt.howlT = Math.max(0, hunt.howlT - dt); hunt.howlCd = Math.max(0, hunt.howlCd - dt);
   for (const b of hunt.bots) {
     b.mark.material.opacity = b.alive ? Math.min(1, hunt.howlT) * (0.75 + 0.25 * Math.sin(t * 8)) : 0;
-    b.mark.position.set(b.g.position.x, b.g.position.y + 0.7, b.g.position.z);
+    b.mark.position.set(b.g.position.x, b.g.position.y + 0.5, b.g.position.z);
     // only draw gophers you could actually see (saves a lot of work on Quest)
     const d = Math.hypot(b.g.position.x - me.x, b.g.position.z - me.z);
     b.g.visible = hunt.killing?.b === b || (d < 20 && (d < 3 || lineOfSight(me, b.g.position)));
@@ -4532,7 +4532,7 @@ function netMessage(m) {
 function addPeer(id, name) {
   if (net.peers.has(id)) return;
   const gph = makeGopher(), g = gph.group; scene.add(g);
-  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.62; g.add(label);
+  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.35; g.add(label);
   const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
   net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, fur: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
