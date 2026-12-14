@@ -1465,7 +1465,7 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 4, LAUNCH = 0.85, GROUND_FRICTION = 12, GRAVITY = 26, AIR_DRAG = 1.6, MAX_JUMP_UP = 3.4;   // heavy, not floaty
+const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 6, GRAVITY = 17, AIR_DRAG = 0.7, MAX_JUMP_UP = 6;   // springy: push off the floor to run and jump (about 1 m high), still not floaty
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
 
