@@ -18,12 +18,13 @@ let nextId = 1, nextRoom = 1;
 const server = http.createServer((req, res) => {
   // a tiny status page, also handy to wake the server up
   res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-  const counts = {}; for (const r of rooms.values()) counts[r.mode] = (counts[r.mode] || 0) + r.players.size;
+  const counts = {}; for (const r of rooms.values()) counts[r.mode] = (counts[r.mode] || 0) + r.players.size;   // codes are never listed here
   res.end(JSON.stringify({ ok: true, game: 'lost-floors', players: [...rooms.values()].reduce((a, r) => a + r.players.size, 0), modes: counts }));
 });
 const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg)); };
+const cleanCode = (s) => /^\d{4,6}$/.test(String(s || '')) ? String(s) : '';   // private rooms: 4-6 digit codes
 const cleanName = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 14) || 'Gopher';
 
 function leaveRoom(c) {
@@ -33,12 +34,13 @@ function leaveRoom(c) {
   if (!r.players.size) { rooms.delete(r.id); return; }
   if (r.host === c.id) { r.host = r.players.keys().next().value; for (const p of r.players.values()) send(p.ws, { t: 'host', id: r.host }); }
 }
-function joinMode(c, mode) {
+function joinMode(c, mode, code = '') {
   leaveRoom(c);
-  let r = [...rooms.values()].find(r => r.mode === mode && r.players.size < (ROOM_SIZE[mode] || DEFAULT_ROOM));
-  if (!r) { r = { id: 'r' + nextRoom++, mode, players: new Map(), host: c.id }; rooms.set(r.id, r); }
-  r.players.set(c.id, c); c.room = r; c.mode = mode;
-  send(c.ws, { t: 'welcome', id: c.id, room: r.id, mode, host: r.host, peers: [...r.players.values()].filter(p => p !== c).map(p => ({ id: p.id, name: p.name, look: p.look })) });
+  // public players only meet public rooms; a private code only meets the same code
+  let r = [...rooms.values()].find(r => r.mode === mode && r.code === code && r.players.size < (ROOM_SIZE[mode] || DEFAULT_ROOM));
+  if (!r) { r = { id: 'r' + nextRoom++, mode, code, players: new Map(), host: c.id }; rooms.set(r.id, r); }
+  r.players.set(c.id, c); c.room = r; c.mode = mode; c.code = code;
+  send(c.ws, { t: 'welcome', id: c.id, room: r.id, mode, code, host: r.host, peers: [...r.players.values()].filter(p => p !== c).map(p => ({ id: p.id, name: p.name, look: p.look })) });
   for (const p of r.players.values()) if (p !== c) send(p.ws, { t: 'join', id: c.id, name: c.name, look: c.look });
 }
 
@@ -58,8 +60,8 @@ wss.on('connection', (ws) => {
       return;
     }
     let m; try { m = JSON.parse(data); } catch { return; }
-    if (m.t === 'hello') { c.name = cleanName(m.name); c.look = Number(m.look) | 0; if (MODES.has(m.mode)) joinMode(c, m.mode); return; }
-    if (m.t === 'mode') { if (MODES.has(m.mode)) joinMode(c, m.mode); return; }
+    if (m.t === 'hello') { c.name = cleanName(m.name); c.look = Number(m.look) | 0; if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
+    if (m.t === 'mode') { if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
     if (!c.room) return;
     // movement, game events and host state are passed on to everyone else in the room
     if (m.t === 'pose' && Array.isArray(m.h)) c.pos = [Number(m.h[0]) || 0, Number(m.h[1]) || 0, Number(m.h[2]) || 0];

@@ -930,6 +930,7 @@ addEventListener('keydown', (e) => {
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'gun') gunKey(e.code);
   if (state === 'tag') tagKey(e.code);
+  if (state === 'lobby') pcKey(e.code);
   if (e.code === 'KeyM' && ONLINE) setVoice(!voice.on);
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
@@ -1695,7 +1696,8 @@ function updateLobby(dt) {
   const tt = timer.getElapsed();
   lobbyFlames.forEach((f, i) => { f.scale.set(1 + Math.sin(tt * 13 + i) * 0.15, 0.75 + Math.random() * 0.45, 1); });
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
-  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play';
+  updateComputer(dt);
+  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -3390,7 +3392,7 @@ const RELEASED = false;
 const urlParams = new URLSearchParams(location.search);
 const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
-const net = { ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
+const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
 function netModeOf(s) { return ({ lobby: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
@@ -3400,14 +3402,14 @@ function netConnect() {
   if (net.ws) return;
   let ws; try { ws = new WebSocket(NET_URL); } catch { return; }
   net.ws = ws;
-  ws.onopen = () => { net.connected = true; net.retryWait = 2; net.mode = netModeOf(state); netSend({ t: 'hello', name: myName, mode: net.mode || 'lobby' }); };
+  ws.onopen = () => { net.connected = true; net.retryWait = 2; net.mode = netModeOf(state); netSend({ t: 'hello', name: myName, mode: net.mode || 'lobby', code: net.code }); };
   ws.onclose = () => { net.ws = null; net.connected = false; clearPeers(); net.retryT = net.retryWait; net.retryWait = Math.min(30, net.retryWait * 2); };
   ws.onerror = () => {};
   ws.binaryType = 'arraybuffer';
   ws.onmessage = (e) => { if (typeof e.data !== 'string') { voiceChunk(e.data); return; } let m; try { m = JSON.parse(e.data); } catch { return; } netMessage(m); };
 }
 function netMessage(m) {
-  if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
+  if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; net.roomCode = m.code || ''; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
   if (m.t === 'host') { net.host = m.id; return; }
@@ -3456,7 +3458,7 @@ function netUpdate(dt, t) {
   if (!net.ws) { net.retryT -= dt; if (net.retryT <= 0) netConnect(); return; }
   if (!net.connected) return;
   const mode = netModeOf(state);
-  if (mode && mode !== net.mode) { net.mode = mode; clearPeers(); netSend({ t: 'mode', mode }); }
+  if (mode && mode !== net.mode) { net.mode = mode; clearPeers(); netSend({ t: 'mode', mode, code: net.code }); }
   // send where you are ~12 times a second
   net.sendT -= dt;
   if (net.sendT <= 0) {
@@ -3584,6 +3586,115 @@ function drawVoiceSwitch() {
   if (voiceSwitch) { voiceSwitch.material.map.dispose(); voiceSwitch.material.map = fresh.material.map; voiceSwitch.material.needsUpdate = true; } else voiceSwitch = fresh;
   voiceSwitch.userData.on = voice.on;
 }
+// ---------- The lobby computer: private codes ----------
+// Type a 4-6 digit code on the keypad (touch the keys with a paw, or walk up and use the number keys),
+// press JOIN, and you only meet people who typed the same code. The code follows you into every mode,
+// so friends can go from the lobby into Tag or Gun Game together. PUBLIC goes back to the open rooms.
+const PCX = (LX0 + LX1) / 2 - 4.2, PCZ = 6.2;          // left of the spawn point, facing it
+const pc = { typed: '', group: null, screen: null, keypad: null, pressCd: 0, wasTouching: { left: false, right: false }, drawT: 0, lastKey: '' };
+const PC_KEYS = [['1', '2', '3', 'DEL'], ['4', '5', '6', 'CLR'], ['7', '8', '9', 'NEW'], ['PUBLIC', '0', 'JOIN', 'JOIN']];
+const KP_W = 0.56, KP_D = 0.4;
+function buildComputer() {
+  const g = new THREE.Group(); g.position.set(PCX, 0, PCZ); g.rotation.y = Math.PI / 2; lobby.add(g);   // its front faces +x, toward the middle of the room
+  const wood = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.55 }); photo(wood, 'wood_planks', [1, 0.5], [0.6, 0.45, 0.35]);
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.2 });
+  g.add(part(new THREE.BoxGeometry(1.5, 0.06, 0.75), wood, 0, 0.78, 0));
+  for (const [dx, dz] of [[-0.68, -0.3], [0.68, -0.3], [-0.68, 0.3], [0.68, 0.3]]) g.add(part(new THREE.BoxGeometry(0.06, 0.78, 0.06), wood, dx, 0.39, dz));
+  g.add(part(new THREE.BoxGeometry(1.4, 0.4, 0.04), wood, 0, 0.55, -0.34));
+  // monitor
+  g.add(part(new THREE.BoxGeometry(0.98, 0.64, 0.06), plastic, 0, 1.36, -0.22), part(new THREE.BoxGeometry(0.06, 0.3, 0.06), plastic, 0, 0.96, -0.25), part(new THREE.BoxGeometry(0.34, 0.03, 0.22), plastic, 0, 0.82, -0.25));
+  const sc = document.createElement('canvas'); sc.width = 512; sc.height = 320;
+  const stex = new THREE.CanvasTexture(sc); stex.colorSpace = THREE.SRGBColorSpace;
+  pc.screen = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.56), new THREE.MeshBasicMaterial({ map: stex })); pc.screen.position.set(0, 1.36, -0.188); g.add(pc.screen); pc.screen.userData.canvas = sc;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x4a9aff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); glow.scale.set(1.8, 1.3, 1); glow.position.set(0, 1.36, -0.1); g.add(glow);
+  // keypad, tilted toward you
+  const kc = document.createElement('canvas'); kc.width = 448; kc.height = 320;
+  const ktex = new THREE.CanvasTexture(kc); ktex.colorSpace = THREE.SRGBColorSpace;
+  pc.keypad = new THREE.Mesh(new THREE.PlaneGeometry(KP_W, KP_D), new THREE.MeshBasicMaterial({ map: ktex }));
+  pc.keypad.position.set(0, 0.928, 0.133); pc.keypad.rotation.x = -Math.PI / 2 + 0.5; g.add(pc.keypad); pc.keypad.userData.canvas = kc;
+  const base = part(new THREE.BoxGeometry(KP_W + 0.04, 0.03, KP_D + 0.04), plastic, 0, 0.905, 0.12); base.rotation.x = 0.5; g.add(base);
+  lobbyBoxes.push([PCX - 0.38, PCX + 0.38, PCZ - 0.75, PCZ + 0.75, 0.81]);
+  drawKeypad(); drawScreen();
+}
+function drawKeypad(hot = '') {
+  const c = pc.keypad.userData.canvas, g = c.getContext('2d'), cw = c.width / 4, ch = c.height / 4;
+  g.fillStyle = '#15171a'; g.fillRect(0, 0, c.width, c.height);
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) {
+    const key = PC_KEYS[r][k]; if (r === 3 && k === 3) continue;
+    const w = key === 'JOIN' ? cw * 2 : cw;
+    g.fillStyle = key === hot ? '#ffe08a' : key === 'JOIN' ? '#2f8a3e' : key === 'PUBLIC' ? '#3a5a9a' : /\d/.test(key) ? '#3a3e46' : '#6a4a2a';
+    g.beginPath(); g.roundRect(k * cw + 6, r * ch + 6, w - 12, ch - 12, 12); g.fill();
+    g.fillStyle = key === hot ? '#000' : '#fff'; g.font = `bold ${/\d/.test(key) ? 44 : 28}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(key, k * cw + w / 2, r * ch + ch / 2 + 2);
+  }
+  pc.keypad.material.map.needsUpdate = true;
+}
+function pcStatus() {
+  if (!ONLINE) return ['Online play is off until the game is released.', '#e8a060'];
+  if (!net.connected) return ['Connecting to the server...', '#e8a060'];
+  if (net.roomCode) return [`In private room ${net.roomCode} with ${net.peers.size} other${net.peers.size === 1 ? '' : 's'}`, '#7aff9a'];
+  return ['In public rooms. Type a code and press JOIN.', '#9cf'];
+}
+function drawScreen() {
+  const c = pc.screen.userData.canvas, g = c.getContext('2d'), w = c.width, h = c.height;
+  const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, '#0c1a30'); bg.addColorStop(1, '#06101e'); g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.textAlign = 'center'; g.fillStyle = '#e8d77a'; g.font = 'bold 40px sans-serif'; g.fillText('PRIVATE CODE', w / 2, 56);
+  g.font = 'bold 64px monospace'; g.fillStyle = '#fff';
+  const shown = (pc.typed + '______').slice(0, 6).split('').join(' ');
+  g.fillText(shown, w / 2, 150);
+  const [msg, col] = pcStatus(); g.font = '22px sans-serif'; g.fillStyle = col;
+  const words = msg.split(' '); let line = '', y = 215;
+  for (const wd of words) { if (g.measureText(line + wd).width > w - 40) { g.fillText(line, w / 2, y); line = ''; y += 28; } line += wd + ' '; }
+  g.fillText(line, w / 2, y);
+  g.fillStyle = '#7a8aa0'; g.font = '18px sans-serif'; g.fillText('Friends who type the same code play together in every mode', w / 2, h - 18);
+  pc.screen.material.map.needsUpdate = true;
+}
+function pcSetCode(code) {
+  net.code = code;
+  if (net.connected) { clearPeers(); netSend({ t: 'mode', mode: net.mode || 'lobby', code }); }
+}
+function pcPress(key) {
+  play(chimeBuf, 0.25, 2.2);
+  if (/^\d$/.test(key)) { if (pc.typed.length < 6) pc.typed += key; }
+  else if (key === 'DEL') pc.typed = pc.typed.slice(0, -1);
+  else if (key === 'CLR') pc.typed = '';
+  else if (key === 'NEW') pc.typed = String(100000 + Math.floor(Math.random() * 900000));
+  else if (key === 'JOIN') {
+    if (pc.typed.length < 4) showMessage('Codes need at least 4 numbers', 2, '#e8a060');
+    else if (!ONLINE) showMessage('Online play is off until the game is released', 2.5, '#e8a060');
+    else { pcSetCode(pc.typed); showMessage(`Joining private room ${pc.typed}`, 2, '#7aff9a'); }
+  } else if (key === 'PUBLIC') { pc.typed = ''; if (ONLINE) { pcSetCode(''); showMessage('Back to public rooms', 2, '#9cf'); } }
+  drawKeypad(key); pc.lastKey = key; pc.hotT = 0.2; drawScreen();
+}
+function pcKey(code) {
+  if (!pc.screen) return;
+  camera.getWorldPosition(headPos);
+  if (Math.hypot(headPos.x - PCX, headPos.z - PCZ) > 2.5) return;
+  if (/^Digit\d$/.test(code)) pcPress(code.slice(5));
+  else if (code === 'Backspace') pcPress('DEL');
+  else if (code === 'Enter') pcPress('JOIN');
+  else if (code === 'KeyP') pcPress('PUBLIC');
+  else if (code === 'KeyN') pcPress('NEW');
+}
+const _kp = new THREE.Vector3();
+function updateComputer(dt) {
+  if (!pc.screen) buildComputer();
+  pc.pressCd -= dt;
+  if (pc.hotT > 0) { pc.hotT -= dt; if (pc.hotT <= 0) drawKeypad(); }
+  pc.drawT -= dt; if (pc.drawT <= 0) { pc.drawT = 0.5; drawScreen(); }
+  // paw presses: the paw has to come within 4 cm of the keypad face, then move away before the next press
+  for (const sd of ['left', 'right']) {
+    const paw = paws[sd]; if (!paw.visible) { pc.wasTouching[sd] = false; continue; }
+    _kp.copy(paw.position); pc.keypad.worldToLocal(_kp);
+    const touching = Math.abs(_kp.z) < 0.04 && Math.abs(_kp.x) < KP_W / 2 && Math.abs(_kp.y) < KP_D / 2;
+    if (touching && !pc.wasTouching[sd] && pc.pressCd <= 0) {
+      const col = Math.min(3, Math.floor((_kp.x + KP_W / 2) / (KP_W / 4))), row = Math.min(3, Math.floor((KP_D / 2 - _kp.y) / (KP_D / 4)));
+      pcPress(PC_KEYS[row][col]); pc.pressCd = 0.25;
+    }
+    pc.wasTouching[sd] = touching;
+  }
+}
+
 function updateVoice(dt) {
   if (!ONLINE) return;
   if (!voiceSwitch) { drawVoiceSwitch(); voiceSwitch.position.set((LX0 + LX1) / 2 + 6, 1.6, LZ1 - 0.06); voiceSwitch.rotation.y = Math.PI; lobby.add(voiceSwitch); }
@@ -4025,7 +4136,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>

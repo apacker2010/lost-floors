@@ -29,3 +29,6 @@ Computer: WASD + Shift run, Space jump, walk into someone to tag them, Z/X/C/V p
 Online is switched off. For testing only, add `?online=1` to the link. Rooms hold 20 players (8 in Gun Game). You see other players as gophers; in Tag the first player in a room runs the round and bots fill the empty spots.
 Voice chat: you hear players standing near you (within about 22 m), from the direction they're standing. Voice goes through the server, so nobody's internet address is shared. Touch a player's name tag to mute them; the lobby's back wall has a VOICE CHAT on/off switch (M on a computer).
 The server is in `server/` (Node + WebSocket). `render.yaml` sets it up on Render's free plan. To release online play for everyone, set `RELEASED = true` in index.html.
+
+### Private codes
+The computer in the lobby has a keypad. Type a 4-6 number code (or press NEW for a random one) and press JOIN. Only players who typed the same code end up in your rooms, and the code follows you into every mode. PUBLIC goes back to the open rooms. On a computer: walk up to it and use the number keys, Enter, N and P.
