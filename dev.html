@@ -252,7 +252,9 @@ const photoCache = {};
 // Free (CC0) scanned/modelled props from Poly Haven, loaded straight from their download server. Every spot
 // first gets a simple built-in stand-in; when the real model arrives it takes the stand-in's place, and the
 // collision box is resized to the real model. If loading fails the stand-in simply stays.
-const gltfLoader = new GLTFLoader(); gltfLoader.setCrossOrigin('anonymous');
+const modelManager = new THREE.LoadingManager();
+modelManager.setURLModifier(u => u.replace(/\/Models\/gltf\/1k\/([^/]+)\/textures\//, '/Models/jpg/1k/$1/'));   // their textures live in a separate folder
+const gltfLoader = new GLTFLoader(modelManager); gltfLoader.setCrossOrigin('anonymous');
 const modelCache = {};
 const PHM = (id) => `https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/${id}/${id}_1k.gltf`;
 function loadModel(id) {
