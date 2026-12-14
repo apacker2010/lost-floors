@@ -1415,9 +1415,9 @@ function buildLobby() {
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(9, 6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(fx, 0.01, fz - 5); lobby.add(rug);
   const leather = std(0x4a2414, 0.5), cushion = std(0x5a2c18, 0.55), leatherCap = std(0x3e1e10, 0.5), pillowMat = std(0x8a6a40, 0.9);
-  photo(leather, 'leather_white', [2, 1], [0.42, 0.2, 0.11]);
-  photo(cushion, 'leather_white', [1, 1], [0.5, 0.25, 0.13]);
-  photo(leatherCap, 'leather_white', [0.4, 0.4], [0.36, 0.17, 0.09]);
+  photo(leather, 'leather_white', [2, 1], [0.2, 0.08, 0.04]);
+  photo(cushion, 'leather_white', [1, 1], [0.25, 0.1, 0.05]);
+  photo(leatherCap, 'leather_white', [0.4, 0.4], [0.17, 0.07, 0.035]);
   photo(pillowMat, 'fabric_leather_02', [1, 1], [0.9, 0.75, 0.55]);
   const couch = (x, z, rot) => {
     // a rounded leather sofa: padded frame, rolled arms, sagging seat cushions, tilted back cushions, turned legs, a throw pillow
