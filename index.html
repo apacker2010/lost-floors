@@ -925,6 +925,7 @@ addEventListener('keydown', (e) => {
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'gun') gunKey(e.code);
   if (state === 'tag') tagKey(e.code);
+  if (e.code === 'KeyM' && ONLINE) setVoice(!voice.on);
   if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
@@ -3203,7 +3204,8 @@ function netConnect() {
   ws.onopen = () => { net.connected = true; net.retryWait = 2; net.mode = netModeOf(state); netSend({ t: 'hello', name: myName, mode: net.mode || 'lobby' }); };
   ws.onclose = () => { net.ws = null; net.connected = false; clearPeers(); net.retryT = net.retryWait; net.retryWait = Math.min(30, net.retryWait * 2); };
   ws.onerror = () => {};
-  ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } netMessage(m); };
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = (e) => { if (typeof e.data !== 'string') { voiceChunk(e.data); return; } let m; try { m = JSON.parse(e.data); } catch { return; } netMessage(m); };
 }
 function netMessage(m) {
   if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
@@ -3221,7 +3223,7 @@ function addPeer(id, name) {
   const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   net.peers.set(id, { id, name, gph, g, label, pawL, pawR, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
 }
-function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); net.peers.delete(id); }
+function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
 function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
 const peerFeet = (p) => new THREE.Vector3(p.cur.h.x, p.cur.feet, p.cur.h.z);
 function updatePeers(dt, t) {
@@ -3269,6 +3271,140 @@ function netUpdate(dt, t) {
     netSend(m);
   }
   updatePeers(dt, t);
+  updateVoice(dt);
+}
+
+// ---------- Voice chat (online only) ----------
+// Your mic is sent in small chunks only while you're talking, through the game server (never straight to
+// other players, so nobody sees anyone's internet address). You hear players near you from where they stand.
+// Touch someone's name tag to mute them; M (or the lobby switch) turns all voice off.
+const voice = { on: localStorage.getItem('lostfloors.voice') !== 'off', ready: false, starting: false, node: null, stream: null, talkT: 0, frames: [], muted: new Set(), err: '' };
+const VOICE_RATE = 16000, FRAME = 320;
+const workletSrc = `
+class Cap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(${FRAME}); this.n = 0; this.acc = 0; this.cnt = 0; this.step = sampleRate / ${VOICE_RATE}; this.pos = 0; }
+  process(inputs) {
+    const ch = inputs[0][0]; if (!ch) return true;
+    for (let i = 0; i < ch.length; i++) {              // average down to 16 kHz
+      this.acc += ch[i]; this.cnt++; this.pos += 1;
+      if (this.pos >= this.step) { this.pos -= this.step; this.buf[this.n++] = this.acc / this.cnt; this.acc = 0; this.cnt = 0;
+        if (this.n === ${FRAME}) { this.port.postMessage(this.buf.slice(0)); this.n = 0; } }
+    }
+    return true;
+  }
+}
+class Play extends AudioWorkletProcessor {
+  constructor() { super(); this.q = []; this.cur = null; this.i = 0; this.frac = 0; this.started = false; this.step = ${VOICE_RATE} / sampleRate;
+    this.port.onmessage = (e) => { this.q.push(e.data); if (this.q.length > 12) this.q.splice(0, this.q.length - 6); }; }
+  process(_, outputs) {
+    const out = outputs[0][0];
+    if (!this.started) { if (this.q.length < 3) { out.fill(0); return true; } this.started = true; }   // ~60 ms cushion
+    for (let k = 0; k < out.length; k++) {
+      if (!this.cur || this.i >= this.cur.length - 1) { this.cur = this.q.shift() || null; this.i = 0; if (!this.cur) { out.fill(0, k); this.started = false; return true; } }
+      const a = this.cur[this.i], b = this.cur[this.i + 1]; out[k] = a + (b - a) * this.frac;
+      this.frac += this.step; while (this.frac >= 1) { this.frac -= 1; this.i++; }
+    }
+    return true;
+  }
+}
+registerProcessor('lf-cap', Cap); registerProcessor('lf-play', Play);`;
+let workletReady = null;
+function loadWorklets() { if (!workletReady) workletReady = actx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }))); return workletReady; }
+// mu-law: 8 bits per sample, plenty for voice
+const muEnc = (x) => { const s = x < 0 ? 0x80 : 0; let v = Math.min(32635, Math.abs(x) * 32767) + 132, e = 7; for (let m = 0x4000; (v & m) === 0 && e > 0; e--, m >>= 1); return ~(s | (e << 4) | ((v >> (e + 3)) & 0x0f)) & 0xff; };
+const muDec = (u) => { u = ~u & 0xff; const s = u & 0x80, e = (u >> 4) & 7, m = u & 0x0f; const v = (((m << 3) + 132) << e) - 132; return (s ? -v : v) / 32768; };
+async function startMic() {
+  if (voice.ready || voice.starting || !voice.on || !navigator.mediaDevices?.getUserMedia) return;
+  voice.starting = true;
+  try {
+    await loadWorklets();
+    voice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const src = actx.createMediaStreamSource(voice.stream);
+    voice.node = new AudioWorkletNode(actx, 'lf-cap');
+    voice.node.port.onmessage = (e) => micFrame(e.data);
+    src.connect(voice.node);                              // not connected to the speakers: you don't hear yourself
+    voice.ready = true; showMessage('Voice chat on (M turns it off)', 2, '#9cf');
+  } catch (err) { voice.err = String(err && err.name || err); voice.on = false; showMessage('No microphone: voice chat is off', 2.5, '#f99'); }
+  voice.starting = false;
+}
+function stopMic() { if (voice.stream) voice.stream.getTracks().forEach(t => t.stop()); voice.node?.disconnect(); voice.stream = null; voice.node = null; voice.ready = false; }
+function micFrame(f) {
+  if (!voice.on || !netActive()) return;
+  let e = 0; for (let i = 0; i < f.length; i++) e += f[i] * f[i];
+  const rms = Math.sqrt(e / f.length);
+  if (rms > 0.012) voice.talkT = 0.35; else voice.talkT -= FRAME / VOICE_RATE;
+  if (voice.talkT <= 0) { voice.frames.length = 0; return; }   // only send while talking
+  voice.frames.push(f);
+  if (voice.frames.length >= 2) {
+    const out = new Uint8Array(FRAME * 2); let k = 0;
+    for (const fr of voice.frames) for (let i = 0; i < fr.length; i++) out[k++] = muEnc(fr[i]);
+    voice.frames.length = 0; if (net.ws?.readyState === 1) net.ws.send(out);
+  }
+}
+async function peerVoice(p) {
+  if (p.voice) return p.voice;
+  await loadWorklets();
+  if (p.voice) return p.voice;
+  const node = new AudioWorkletNode(actx, 'lf-play');
+  const panner = actx.createPanner(); panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse'; panner.refDistance = 1.2; panner.maxDistance = 22; panner.rolloffFactor = 1.4;
+  const gain = actx.createGain(); gain.gain.value = 1.6;
+  node.connect(panner).connect(gain).connect(actx.destination);
+  p.voice = { node, panner, gain };
+  return p.voice;
+}
+function voiceChunk(buf) {
+  const u = new Uint8Array(buf), id = (u[0] << 8) | u[1], p = net.peers.get(id);
+  if (!p || !voice.on || voice.muted.has(p.name) || state === 'menu') return;
+  const pcm = new Float32Array(u.length - 2); for (let i = 2; i < u.length; i++) pcm[i - 2] = muDec(u[i]);
+  p.talkT = 0.3;
+  peerVoice(p).then(v => v.node.port.postMessage(pcm, [pcm.buffer]));
+}
+function setVoice(on) {
+  voice.on = on; try { localStorage.setItem('lostfloors.voice', on ? 'on' : 'off'); } catch {}
+  if (on) startMic(); else stopMic();
+  showMessage(on ? 'Voice chat ON' : 'Voice chat OFF\n(you can\'t hear or be heard)', 2, on ? '#9cf' : '#ffd040');
+  for (const p of net.peers.values()) if (p.voice) p.voice.gain.gain.value = on && !voice.muted.has(p.name) ? 1.6 : 0;
+}
+function togglePeerMute(p) {
+  if (voice.muted.has(p.name)) voice.muted.delete(p.name); else voice.muted.add(p.name);
+  const m = voice.muted.has(p.name);
+  if (p.voice) p.voice.gain.gain.value = m || !voice.on ? 0 : 1.6;
+  drawPeerLabel(p); play(clickBuf, 0.8, 1);
+  showMessage(m ? `Muted ${p.name}` : `Unmuted ${p.name}`, 1.5, '#9cf');
+}
+function drawPeerLabel(p) {
+  const talking = p.talkT > 0, muted = voice.muted.has(p.name);
+  const key = (talking ? 't' : '') + (muted ? 'm' : '');
+  if (p.labelKey === key) return; p.labelKey = key;
+  const fresh = textPlane((muted ? '🔇 ' : talking ? '🔊 ' : '') + p.name, 0.9, 0.18, muted ? '#f99' : talking ? '#8f8' : '#fff', 'rgba(0,0,0,0.55)', 56);
+  p.label.material.map.dispose(); p.label.material.map = fresh.material.map; p.label.material.needsUpdate = true;
+}
+let muteTouchCd = 0, voiceSwitch = null;
+function drawVoiceSwitch() {
+  const fresh = textPlane(voice.on ? 'VOICE CHAT: ON\ntouch to turn off' : 'VOICE CHAT: OFF\ntouch to turn on', 1.4, 0.5, '#fff', voice.on ? '#1a5a2a' : '#5a1a1a', 52);
+  if (voiceSwitch) { voiceSwitch.material.map.dispose(); voiceSwitch.material.map = fresh.material.map; voiceSwitch.material.needsUpdate = true; } else voiceSwitch = fresh;
+  voiceSwitch.userData.on = voice.on;
+}
+function updateVoice(dt) {
+  if (!ONLINE) return;
+  if (!voiceSwitch) { drawVoiceSwitch(); voiceSwitch.position.set((LX0 + LX1) / 2, 1.3, LZ1 - 0.06); voiceSwitch.rotation.y = Math.PI; lobby.add(voiceSwitch); }
+  if (voiceSwitch.userData.on !== voice.on) drawVoiceSwitch();
+  if (state === 'lobby' && muteTouchCd <= 0) for (const sd of ['left', 'right']) {
+    const pp = paws[sd].position;
+    if (paws[sd].visible && Math.abs(pp.x - voiceSwitch.position.x) < 0.7 && Math.abs(pp.y - 1.3) < 0.25 && LZ1 - pp.z < 0.25) { setVoice(!voice.on); muteTouchCd = 1; break; }
+  }
+  if (voice.on && !voice.ready && netActive()) startMic();
+  muteTouchCd -= dt;
+  for (const p of net.peers.values()) {
+    p.talkT = (p.talkT || 0) - dt;
+    if (p.voice) { const h = p.cur.h; p.voice.panner.positionX.value = h.x; p.voice.panner.positionY.value = h.y; p.voice.panner.positionZ.value = h.z; }
+    drawPeerLabel(p);
+    // touch a name tag with a paw to mute / unmute that player
+    if (muteTouchCd <= 0 && p.g.visible) {
+      const lp = p.label.getWorldPosition(new THREE.Vector3());
+      for (const sd of ['left', 'right']) if (paws[sd].visible && paws[sd].position.distanceTo(lp) < 0.2) { togglePeerMute(p); muteTouchCd = 1; break; }
+    }
+  }
 }
 
 // ---------- Tag (infection) ----------

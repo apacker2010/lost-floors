@@ -2,12 +2,15 @@
 // Players connect with a WebSocket, say which mode they're in, and get put in a room for that mode
 // (20 people per room, 8 in Gun Game). The server relays everyone's movement and game events to the rest of
 // their room. The first person in a room is its "host": their game runs the bots and the rounds.
-// There is no chat on purpose: strangers can only see each other's gophers and play.
+// Voice: players send short chunks of their voice (only while talking). The server passes each chunk to
+// players in the same room standing within VOICE_RANGE metres, so nobody's internet address is shared.
+// There is no typed chat.
 import { WebSocketServer } from 'ws';
 import http from 'node:http';
 
 const PORT = process.env.PORT || 8080;
 const ROOM_SIZE = { gun: 8 }, DEFAULT_ROOM = 20;      // Gun Game tops out at 4v4; everything else holds 20
+const VOICE_RANGE = 22;
 const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gun', 'tag']);
 const rooms = new Map();          // roomId -> { id, mode, players: Map(id -> client), host }
 let nextId = 1, nextRoom = 1;
@@ -42,13 +45,24 @@ function joinMode(c, mode) {
 wss.on('connection', (ws) => {
   const c = { id: nextId++, ws, name: 'Gopher', look: 0, room: null, mode: null, alive: true, msgs: 0 };
   ws.on('pong', () => { c.alive = true; });
-  ws.on('message', (data) => {
-    if (++c.msgs > 80) return;                       // simple flood limit (reset every second)
+  ws.on('message', (data, isBinary) => {
+    if (++c.msgs > 120) return;                       // simple flood limit (reset every second)
+    if (isBinary) {                                  // a voice chunk
+      if (!c.room || !c.pos || data.length > 1500) return;
+      const out = Buffer.concat([Buffer.from([c.id >> 8 & 255, c.id & 255]), data]);
+      for (const p of c.room.players.values()) {
+        if (p === c || !p.pos || p.ws.readyState !== 1) continue;
+        const dx = p.pos[0] - c.pos[0], dy = p.pos[1] - c.pos[1], dz = p.pos[2] - c.pos[2];
+        if (dx * dx + dy * dy + dz * dz < VOICE_RANGE * VOICE_RANGE) p.ws.send(out, { binary: true });
+      }
+      return;
+    }
     let m; try { m = JSON.parse(data); } catch { return; }
     if (m.t === 'hello') { c.name = cleanName(m.name); c.look = Number(m.look) | 0; if (MODES.has(m.mode)) joinMode(c, m.mode); return; }
     if (m.t === 'mode') { if (MODES.has(m.mode)) joinMode(c, m.mode); return; }
     if (!c.room) return;
     // movement, game events and host state are passed on to everyone else in the room
+    if (m.t === 'pose' && Array.isArray(m.h)) c.pos = [Number(m.h[0]) || 0, Number(m.h[1]) || 0, Number(m.h[2]) || 0];
     if (m.t === 'pose' || m.t === 'ev' || (m.t === 'state' && c.room.host === c.id)) {
       m.from = c.id; const s = JSON.stringify(m);
       for (const p of c.room.players.values()) if (p !== c) send(p.ws, s);
