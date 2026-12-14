@@ -3643,7 +3643,10 @@ function putInBag(type) {
 const bagWorld = () => backpack.getWorldPosition(new THREE.Vector3());
 function mineGrab(side) {
   const paw = paws[side]; if (!paw.visible) return;
-  if (!bagState.held && paw.position.distanceTo(bagWorld()) < 0.32) {
+  camera.getWorldPosition(headPos);
+  const fx = Math.sin(bagState.bodyYaw || 0), fz = Math.cos(bagState.bodyYaw || 0);
+  const behind = (paw.position.x - headPos.x) * fx + (paw.position.z - headPos.z) * fz < 0.02 && paw.position.distanceTo(headPos) < 0.75;   // any paw reaching over your shoulder
+  if (!bagState.held && (behind || paw.position.distanceTo(bagWorld()) < 0.4)) {
     bagState.held = side; paw.add(backpack); backpack.position.set(0, -0.24, 0.02); backpack.rotation.set(0, 0, 0);
     play(stepBuf, 0.6, 1.4); controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40); return;
   }
@@ -3752,10 +3755,17 @@ function updateShopAndBag(dt) {
   }
   // the bag rides on your back unless you're holding it
   backpack.visible = inVR;
+  // your body only turns when your head turns far, so looking over your shoulder shows the bag
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
+  const headYaw = Math.atan2(tmpV.x, tmpV.z);
+  if (bagState.bodyYaw === undefined) bagState.bodyYaw = headYaw;
+  let dy = Math.atan2(Math.sin(headYaw - bagState.bodyYaw), Math.cos(headYaw - bagState.bodyYaw));
+  if (Math.abs(dy) > 1.9) bagState.bodyYaw += dy - Math.sign(dy) * 1.9;            // look back more than ~110 degrees and the body follows
+  else if (Math.abs(dy) < 0.6) bagState.bodyYaw += dy * Math.min(1, dt * 1.5);      // facing forward: the body slowly lines up again
   if (!bagState.held) {
-    camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
-    backpack.position.set(headPos.x - tmpV.x * 0.3, headPos.y - 0.4, headPos.z - tmpV.z * 0.3);
-    backpack.rotation.set(0, Math.atan2(-tmpV.x, -tmpV.z), 0);
+    const fx = Math.sin(bagState.bodyYaw), fz = Math.cos(bagState.bodyYaw);
+    backpack.position.set(headPos.x - fx * 0.28, headPos.y - 0.38, headPos.z - fz * 0.28);
+    backpack.rotation.set(0, Math.atan2(-fx, -fz), 0);
   }
   // B or Y: back to the start
   const pressed = ['left', 'right'].some(sd => controllers[sd]?.userData.source?.gamepad?.buttons[5]?.pressed);
