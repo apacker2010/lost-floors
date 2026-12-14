@@ -235,7 +235,7 @@ const splatMats = splatTexes.map(decal), smearMat = decal(smearTex);
 
 const wallMats = wallTexes.map(t => new THREE.MeshStandardMaterial({ map: t, normalMap: wallNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.8 }));
 const wallMat = wallMats[0];
-const lobbyFloorMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+const lobbyFloorMat = new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 0.7 });
 const trimMat = new THREE.MeshStandardMaterial({ color: 0x9c8e6c, roughness: 0.55 });          // painted baseboard
 const plateMat = new THREE.MeshStandardMaterial({ color: 0xe8e0c8, roughness: 0.35 });
 const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: floorNormal, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 1 });
@@ -262,7 +262,7 @@ photo(wallMats[1], 'decrepit_wallpaper', [1, 1.25], [1.4, 1.15, 0.5], [0.5, 0.3]
 photo(wallMats[2], 'decrepit_wallpaper', [1, 1.25], [1.35, 1.1, 0.45], [0.25, 0.6]);
 photo(floorMat, 'dirty_carpet', [N * TILE / 2, N * TILE / 2], [1.9, 1.6, 0.8]);
 photo(ceilMat, 'ceiling_interior', [N * TILE / 2, N * TILE / 2], [1.2, 1.12, 0.9]);
-photo(lobbyFloorMat, 'old_wood_floor', [6, 4.5], [1.1, 1, 0.95]);
+photo(lobbyFloorMat, 'old_wood_floor', [12, 8], [1.1, 1, 0.95]);
 
 const lampFrameMat = new THREE.MeshStandardMaterial({ color: 0x9a9480, roughness: 0.5, metalness: 0.3 });
 
@@ -1318,7 +1318,7 @@ function updatePlayer(dt) {
 
 
 // ---------- Lobby (also the Hangout room) ----------
-const LX0 = -34, LX1 = -16, LZ0 = 0, LZ1 = 13, LH = 3.4;    // room bounds in metres, away from the maze
+const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
 function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
@@ -1333,7 +1333,7 @@ function groundAt(x, z, y) {
 const lobby = new THREE.Group(); scene.add(lobby);
 const lobbyBoxes = [];             // furniture you bump into: [minX, maxX, minZ, maxZ]
 const lobbyDoors = [];             // { mode, x, z, open }
-const lobbyLights = [];
+const lobbyLights = [], lobbyFlames = [];
 function textPlane(text, w, h, fg = '#fff', bg = 'rgba(0,0,0,0)', px = 64) {
   const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * h / w);
   const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
@@ -1352,65 +1352,107 @@ function box(w, h, d, mat, x, y, z, solid = true) {
   return m;
 }
 function buildLobby() {
+  // A big old lodge hall: plank floor, brick walls over wood panelling, timber beams, tall night windows,
+  // a stone fireplace, chandeliers, and a row of glowing doors to every mode.
   const W = LX1 - LX0, D = LZ1 - LZ0, cx = (LX0 + LX1) / 2, cz = (LZ0 + LZ1) / 2;
-  const woodTex = canvasTex(256, 256, (g, w, h) => {
-    for (let y = 0; y < h; y += 32) { g.fillStyle = `hsl(25, 35%, ${18 + Math.random() * 8}%)`; g.fillRect(0, y, w, 31); g.fillStyle = '#1a0f08'; g.fillRect(0, y + 31, w, 1); }
-    for (let i = 0; i < 300; i++) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(Math.random() * w, Math.random() * h, 30 + Math.random() * 60, 1); }
-  }, [W / 3, D / 3]);
-  const paperTex = canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = '#2b3a34'; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#34463e'; for (let x = 0; x < w; x += 32) for (let y = 0; y < h; y += 32) { g.beginPath(); g.arc(x + 16, y + 16, 6, 0, 7); g.fill(); }
-  }, [W / 2, 2]);
-  if (!lobbyFloorMat.map) lobbyFloorMat.map = woodTex;
+  const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), lobbyFloorMat);
-  floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); lobby.add(floor);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshLambertMaterial({ color: 0x4a4238 }));
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, LH, cz); lobby.add(ceil);
-  const wallM = new THREE.MeshLambertMaterial({ map: paperTex });
-  const trimM = new THREE.MeshLambertMaterial({ color: 0x3a2414 });
-  [[cx, LZ0, W, 0], [cx, LZ1, W, Math.PI], [LX0, cz, D, Math.PI / 2], [LX1, cz, D, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH), wallM); m.position.set(x, LH / 2, z); m.rotation.y = ry; lobby.add(m);
-    const trim = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.9), trimM); trim.position.set(x, 0.45, z); trim.rotation.y = ry;
-    trim.translateZ(0.01); lobby.add(trim);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); floor.receiveShadow = true; lobby.add(floor);
+  // walls: brick above, wood panelling below with a chunky rail
+  const brick = std(0x8a5a48, 0.9); photo(brick, 'red_brick_03', [W / 3, (LH - 1.3) / 3], [1.05, 0.95, 0.9]);
+  const brickSide = std(0x8a5a48, 0.9); photo(brickSide, 'red_brick_03', [D / 3, (LH - 1.3) / 3], [1.05, 0.95, 0.9]);
+  const panel = std(0x5a3a22, 0.6); photo(panel, 'wood_planks', [W / 2, 0.6], [0.75, 0.6, 0.5]);
+  const panelSide = std(0x5a3a22, 0.6); photo(panelSide, 'wood_planks', [D / 2, 0.6], [0.75, 0.6, 0.5]);
+  const darkWood = std(0x3a2414, 0.55);
+  [[cx, LZ0, W, 0, brick, panel], [cx, LZ1, W, Math.PI, brick, panel], [LX0, cz, D, Math.PI / 2, brickSide, panelSide], [LX1, cz, D, -Math.PI / 2, brickSide, panelSide]].forEach(([x, z, w, ry, up, low]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH - 1.3), up); m.position.set(x, 1.3 + (LH - 1.3) / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.3), low); p.position.set(x, 0.65, z); p.rotation.y = ry; p.translateZ(0.005); lobby.add(p);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, 0.08), darkWood); rail.position.set(x, 1.3, z); rail.rotation.y = ry; rail.translateZ(0.04); lobby.add(rail);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.05), darkWood); base.position.set(x, 0.08, z); base.rotation.y = ry; base.translateZ(0.03); lobby.add(base);
   });
-
-  // Rug, couches, table, TV, plants, lamps
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), new THREE.MeshLambertMaterial({ color: 0x5a1e1e }));
-  rug.rotation.x = -Math.PI / 2; rug.position.set(cx, 0.01, 8.6); lobby.add(rug);
-  const couchM = new THREE.MeshLambertMaterial({ color: 0x6b4b2e }), cushM = new THREE.MeshLambertMaterial({ color: 0x8a6440 });
+  // ceiling with heavy timber beams
+  const ceilM = std(0x4a3626, 0.9); photo(ceilM, 'wood_planks', [W / 2, D / 2], [0.6, 0.5, 0.42]);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilM); ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, LH, cz); lobby.add(ceil);
+  const beamM = std(0x3a2616, 0.7); photo(beamM, 'rough_wood', [6, 0.3], [0.8, 0.7, 0.6]);
+  for (let x = LX0 + 3; x < LX1; x += 4.5) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.45, D), beamM); b.position.set(x, LH - 0.22, cz); lobby.add(b); }
+  // stone pillars along the side walls
+  const stone = std(0x77706a, 0.95); photo(stone, 'rock_wall_10', [0.6, 2.5], [1, 1, 1]);
+  for (let z = LZ0 + 4; z < LZ1 - 1; z += 5) for (const x of [LX0 + 0.3, LX1 - 0.3]) box(0.6, LH, 0.6, stone, x, LH / 2, z);
+  // tall windows looking out at a night sky
+  const skyTex = canvasTex(256, 512, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#060a1a'); gr.addColorStop(0.75, '#1a2a4a'); gr.addColorStop(1, '#2a3040'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h * 0.7, 1.2, 1.2); }
+    g.fillStyle = '#0a0f14'; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 16) g.lineTo(x, h * 0.86 - Math.random() * h * 0.1); g.lineTo(w, h); g.fill();   // tree line
+  });
+  const glassM = new THREE.MeshBasicMaterial({ map: skyTex, fog: false });
+  for (let z = LZ0 + 6.5; z < LZ1 - 2; z += 5) for (const [x, ry] of [[LX0 + 0.02, Math.PI / 2], [LX1 - 0.02, -Math.PI / 2]]) {
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.4), glassM); win.position.set(x, 4.3, z); win.rotation.y = ry; lobby.add(win);
+    for (const [w, h, dy, dz] of [[2.2, 0.14, 1.77, 0], [2.2, 0.14, -1.77, 0], [0.14, 3.6, 0, 1.03], [0.14, 3.6, 0, -1.03], [0.08, 3.4, 0, 0], [2, 0.08, 0.4, 0]]) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.1), darkWood); f.position.set(x, 4.3 + dy, z); f.rotation.y = ry; f.translateX(dz); lobby.add(f);
+    }
+  }
+  // the fireplace on the back wall
+  const fx = cx, fz = LZ1;
+  box(4.4, 3.2, 1.1, stone, fx, 1.6, fz - 0.55);
+  box(4.8, 0.25, 1.3, darkWood, fx, 3.3, fz - 0.6, false);                   // mantel
+  box(1.1, LH - 3.4, 0.9, stone, fx, 3.4 + (LH - 3.4) / 2, fz - 0.45, false); // chimney
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.5), new THREE.MeshBasicMaterial({ color: 0x080404 })); hole.position.set(fx, 0.85, fz - 1.11); hole.rotation.y = Math.PI; lobby.add(hole);
+  for (const dx of [-0.4, 0.05, 0.45]) { const log = part(new THREE.CylinderGeometry(0.09, 0.1, 0.9, 8), std(0x2a1a10, 1), fx + dx, 0.18, fz - 1.25); log.rotation.z = Math.PI / 2; log.rotation.y = dx * 1.5; lobby.add(log); }
+  const flameM = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const flameC = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  lobbyFlames.length = 0;
+  for (let i = 0; i < 9; i++) { const h = 0.4 + Math.random() * 0.5, f = part(new THREE.ConeGeometry(0.08 + Math.random() * 0.08, h, 8, 1, true), i < 3 ? flameC : flameM, fx + (Math.random() - 0.5) * 1.1, 0.25 + h / 2, fz - 1.3); lobby.add(f); lobbyFlames.push(f); }
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7a2a, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+  glow.scale.set(3.5, 2.2, 1); glow.position.set(fx, 0.8, fz - 1.3); lobby.add(glow);
+  const hangSign = textPlane('HANGOUT', 3.2, 0.6, '#ffb070', 'rgba(0,0,0,0)', 110); hangSign.position.set(fx, 4.6, fz - 0.92); hangSign.rotation.y = Math.PI; lobby.add(hangSign);
+  // big rug and a sitting area around the fire
+  const rugTex = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#5a1a1a'; g.fillRect(0, 0, w, h); g.strokeStyle = '#c8a050'; g.lineWidth = 6; g.strokeRect(14, 14, w - 28, h - 28);
+    g.strokeStyle = '#2a0a0a'; g.lineWidth = 10; g.strokeRect(34, 34, w - 68, h - 68);
+    g.fillStyle = '#8a3a2a'; for (let i = 0; i < 6; i++) { g.beginPath(); g.ellipse(w / 2, h / 2, 90 - i * 14, 60 - i * 9, 0, 0, 7); g.fill(); g.fillStyle = i % 2 ? '#8a3a2a' : '#6a2020'; }
+  });
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(9, 6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 }));
+  rug.rotation.x = -Math.PI / 2; rug.position.set(fx, 0.01, fz - 5); lobby.add(rug);
+  const leather = std(0x5a2e1a, 0.45), cushion = std(0x6e3a22, 0.6);
   const couch = (x, z, rot) => {
     const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; lobby.add(g);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 0.9), couchM); seat.position.y = 0.22;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.6, 0.25), couchM); back.position.set(0, 0.7, -0.35);
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.65, 0.9), couchM); armL.position.set(-1.3, 0.32, 0);
-    const armR = armL.clone(); armR.position.x = 1.3;
-    const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.15, 0.7), cushM); c1.position.set(-0.6, 0.5, 0.05);
-    const c2 = c1.clone(); c2.position.x = 0.6;
-    g.add(seat, back, armL, armR, c1, c2);
-    const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.45 : 0.5, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.5 : 1.45;
+    g.add(part(new THREE.BoxGeometry(2.8, 0.45, 1), leather, 0, 0.24, 0), part(new THREE.BoxGeometry(2.8, 0.7, 0.28), leather, 0, 0.75, -0.38));
+    g.add(part(new THREE.BoxGeometry(0.28, 0.72, 1), leather, -1.4, 0.36, 0), part(new THREE.BoxGeometry(0.28, 0.72, 1), leather, 1.4, 0.36, 0));
+    for (const dx of [-0.65, 0.65]) g.add(part(new THREE.BoxGeometry(1.2, 0.16, 0.75), cushion, dx, 0.54, 0.06));
+    for (const [dx, dz] of [[-1.3, -0.4], [1.3, -0.4], [-1.3, 0.4], [1.3, 0.4]]) g.add(part(new THREE.CylinderGeometry(0.04, 0.03, 0.08, 6), darkWood, dx, 0.04, dz));
+    const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.55 : 0.55, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.55 : 1.55;
     lobbyBoxes.push([x - hw, x + hw, z - hd, z + hd, 1.0]);
   };
-  couch(cx, 11.6, Math.PI);         // back wall, facing the doors
-  couch(cx - 3.6, 8.6, Math.PI / 2);
-  couch(cx + 3.6, 8.6, -Math.PI / 2);
-  box(1.6, 0.4, 0.9, new THREE.MeshLambertMaterial({ color: 0x2a1a10 }), cx, 0.2, 8.6);
-  // TV wall on the right side wall
-  const tv = box(0.1, 1.5, 2.6, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.06, 1.7, 7, false);
-  const screen = textPlane('LOST FLOORS\nwalk into a door to play', 2.4, 1.3, '#e8d77a', '#0b0a04', 52);
-  screen.position.set(LX1 - 0.12, 1.7, 7); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
+  couch(fx, fz - 8, Math.PI);            // facing the fire
+  couch(fx - 3.6, fz - 5, Math.PI / 2);
+  couch(fx + 3.6, fz - 5, -Math.PI / 2);
+  box(1.8, 0.42, 1, darkWood, fx, 0.21, fz - 5);
+  // bookshelves on the side walls
+  const spines = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#1a100a'; g.fillRect(0, 0, w, h);
+    for (let row = 0; row < 4; row++) for (let x = 4; x < w - 8;) { const bw = 6 + Math.random() * 12, bh = 40 + Math.random() * 18; g.fillStyle = `hsl(${Math.random() * 360}, 35%, ${22 + Math.random() * 20}%)`; g.fillRect(x, row * 64 + 62 - bh, bw, bh); x += bw + 1; }
+    g.fillStyle = '#3a2414'; for (let row = 0; row <= 4; row++) g.fillRect(0, row * 64 - 3, w, 6);
+  });
+  const shelfM = new THREE.MeshStandardMaterial({ map: spines, roughness: 0.8 });
+  for (const z of [LZ1 - 3.5, LZ1 - 8.5]) for (const [x, ry] of [[LX0 + 0.35, Math.PI / 2], [LX1 - 0.35, -Math.PI / 2]]) {
+    const s = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.4), shelfM); s.position.set(x + (ry > 0 ? 0.25 : -0.25), 1.25, z); s.rotation.y = ry; lobby.add(s);
+    box(0.45, 2.5, 2.3, darkWood, x + (ry > 0 ? -0.02 : 0.02), 1.25, z);
+  }
+  // plants
+  const pot = std(0x6a3a22, 0.7), leaf = std(0x2f5a2a, 0.8);
   const plant = (x, z) => {
-    box(0.5, 0.5, 0.5, new THREE.MeshLambertMaterial({ color: 0x4a3020 }), x, 0.25, z);
-    const leaves = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), new THREE.MeshLambertMaterial({ color: 0x2f5a2a }));
-    leaves.position.set(x, 0.95, z); leaves.scale.y = 1.4; lobby.add(leaves);
+    box(0.6, 0.6, 0.6, pot, x, 0.3, z);
+    for (let i = 0; i < 7; i++) { const l = part(new THREE.SphereGeometry(0.28, 10, 8), leaf, x + (Math.random() - 0.5) * 0.4, 0.95 + Math.random() * 0.7, z + (Math.random() - 0.5) * 0.4, 1, 1.5, 1); lobby.add(l); }
   };
-  plant(LX0 + 0.6, LZ1 - 0.6); plant(LX1 - 0.6, LZ1 - 0.6);
-  // Your gopher on a pedestal, so you can see what you look like
-  box(0.9, 0.4, 0.9, new THREE.MeshLambertMaterial({ color: 0x555049 }), LX0 + 1.4, 0.2, 7);
-  const statue = makeGopher(); statue.group.position.set(LX0 + 1.4, 0.4, 7); statue.group.rotation.y = Math.PI / 2;
-  statue.armR.rotation.x = -2.6; lobby.add(statue.group);
-  const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(LX0 + 1.86, 0.25, 7); plaque.rotation.y = Math.PI / 2; lobby.add(plaque);
-  const hangSign = textPlane('HANGOUT', 3, 0.6, '#ff9a5a', 'rgba(0,0,0,0)', 110);
-  hangSign.position.set(cx, 2.9, LZ1 - 0.02); hangSign.rotation.y = Math.PI; lobby.add(hangSign);
+  plant(LX0 + 1.2, LZ1 - 1.2); plant(LX1 - 1.2, LZ1 - 1.2); plant(LX0 + 1.2, LZ0 + 1.4); plant(LX1 - 1.2, LZ0 + 1.4);
+  // your gopher on a pedestal in the middle of the hall
+  box(1.2, 0.7, 1.2, stone, cx, 0.35, 11);
+  const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group);
+  const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(cx, 0.4, 10.38); plaque.rotation.y = Math.PI; lobby.add(plaque);
+  // a big screen on the right wall
+  box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 7, false);
+  const screen = textPlane('LOST FLOORS\nwalk into a door to play', 3.9, 2, '#e8d77a', '#0b0a04', 52);
+  screen.position.set(LX1 - 0.77, 2.6, 7); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
 
   // Mode doors along the front wall
   const modes = [
@@ -1422,33 +1464,35 @@ function buildLobby() {
     { mode: 'Gun Game', open: true, color: 0x40c060, start: () => startGunGame() },
     { mode: 'Tag', open: true, color: 0x7aff7a, start: () => startTag() },
   ];
-  const frameM = new THREE.MeshLambertMaterial({ color: 0x1e140c });
+  const portalTex = canvasTex(128, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h * 0.55, 4, w / 2, h * 0.55, h * 0.6); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#bbbbbb'); gr.addColorStop(1, '#222222'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   modes.forEach((m, i) => {
-    const x = LX0 + 2.6 + i * ((W - 5.2) / (modes.length - 1)), z = LZ0;
-    box(0.15, 2.5, 0.3, frameM, x - 0.72, 1.25, z + 0.1, false);
-    box(0.15, 2.5, 0.3, frameM, x + 0.72, 1.25, z + 0.1, false);
-    box(1.6, 0.18, 0.3, frameM, x, 2.5, z + 0.1, false);
+    const x = LX0 + 3 + i * ((W - 6) / (modes.length - 1)), z = LZ0;
+    box(0.4, 3.4, 0.5, stone, x - 1.2, 1.7, z + 0.25, false);
+    box(0.4, 3.4, 0.5, stone, x + 1.2, 1.7, z + 0.25, false);
+    box(2.8, 0.45, 0.55, stone, x, 3.55, z + 0.27, false);
     if (m.open) {
-      // a doorway into the yellow halls
-      const hall = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.4), new THREE.MeshBasicMaterial(m.mode === 'Normal' ? { map: wallTex, color: 0xfff0a0 } : { color: 0xc8864a }));
-      hall.position.set(x, 1.2, z + 0.03); lobby.add(hall);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: m.color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
-      glow.scale.set(3, 3.5, 1); glow.position.set(x, 1.3, z + 0.3); lobby.add(glow);
+      const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), new THREE.MeshBasicMaterial({ map: portalTex, color: m.color, fog: false }));
+      portal.position.set(x, 1.6, z + 0.03); lobby.add(portal); m.portal = portal;
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: m.color, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.scale.set(4, 4.5, 1); glow.position.set(x, 1.6, z + 0.4); lobby.add(glow);
     } else {
-      box(1.3, 2.4, 0.06, new THREE.MeshLambertMaterial({ color: m.color }), x, 1.2, z + 0.06, false);
-      const soon = textPlane('COMING\nSOON', 0.9, 0.5, '#ddd', 'rgba(0,0,0,0.65)', 70); soon.position.set(x, 1.4, z + 0.1); lobby.add(soon);
+      box(2, 3.2, 0.08, std(m.color, 0.7), x, 1.6, z + 0.06, false);
+      const soon = textPlane('COMING\nSOON', 1.2, 0.6, '#ddd', 'rgba(0,0,0,0.65)', 70); soon.position.set(x, 1.7, z + 0.11); lobby.add(soon);
     }
-    const label = textPlane(m.mode.toUpperCase(), 1.8, 0.4, m.open ? '#b8ff6a' : '#e8e0c8', '#111', 64);
-    label.position.set(x, 2.85, z + 0.02); lobby.add(label);
+    const label = textPlane(m.mode.toUpperCase(), 2.6, 0.5, m.open ? '#fff' : '#bbb', '#' + new THREE.Color(m.color).multiplyScalar(0.35).getHexString(), 64);
+    label.position.set(x, 4.15, z + 0.04); lobby.add(label);
     lobbyDoors.push({ ...m, x, z });
   });
 
-  // Warm lamps (only lit while you're in the lobby)
-  [[cx - 4, 6], [cx + 4, 6], [cx, 10]].forEach(([x, z]) => {
-    lobbyLights.push(new THREE.Vector3(x, LH - 0.5, z));
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 0.35, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd8a0, side: THREE.DoubleSide }));
-    shade.position.set(x, LH - 0.35, z); lobby.add(shade);
+  // three chandeliers (the real lights) and the fire's glow
+  const brass = std(0xb08a40, 0.35, 0.9), bulb = new THREE.MeshBasicMaterial({ color: 0xfff0c8 });
+  [[cx - 10, 9], [cx, 9], [cx + 10, 9]].forEach(([x, z]) => {
+    lobbyLights.push(new THREE.Vector3(x, LH - 1.6, z));
+    lobby.add(part(new THREE.CylinderGeometry(0.015, 0.015, 1.1, 6), brass, x, LH - 0.55, z));
+    const ring = part(new THREE.TorusGeometry(0.6, 0.04, 8, 24), brass, x, LH - 1.15, z); ring.rotation.x = Math.PI / 2; lobby.add(ring);
+    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; lobby.add(part(new THREE.SphereGeometry(0.06, 8, 6), bulb, x + Math.cos(a) * 0.6, LH - 1.05, z + Math.sin(a) * 0.6)); }
   });
+  lobbyLights.push(new THREE.Vector3(fx, 0.9, fz - 1.8));
 }
 buildLobby();
 
@@ -1473,13 +1517,13 @@ function enterLobby(text) {
   if (state === 'tag') leaveTag();
   state = 'lobby'; resetBody(); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
-  poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = 30; l.distance = 0; l.color.set(0xffc890); } else l.intensity = 0; });
+  poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = i === 3 ? 14 : 70; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
   scene.fog.density = 0.015; ambient.intensity = 0.9; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
   // stand in front of the couches facing the doors
   camera.getWorldPosition(headPos);
-  rig.position.x += (LX0 + LX1) / 2 - headPos.x; rig.position.z += 6.2 - headPos.z;
+  rig.position.x += (LX0 + LX1) / 2 - headPos.x; rig.position.z += 7 - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3((LX0 + LX1) / 2, 0, 0));
   else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
   if (text) showMessage(text, 4, '#e8d77a');
@@ -1495,11 +1539,15 @@ function updateLobby(dt) {
   camera.getWorldPosition(headPos);
   lobbyNoteTimer -= dt;
   for (const d of lobbyDoors) {
-    if (Math.abs(headPos.x - d.x) < 0.75 && headPos.z - d.z < 0.95) {
+    if (Math.abs(headPos.x - d.x) < 1.0 && headPos.z - d.z < 0.95) {
       if (d.open) { play(chimeBuf, 0.8, 0.6); d.start(); return; }
       if (lobbyNoteTimer <= 0) { showMessage(`${d.mode} is coming soon`, 2, '#e8e0c8'); lobbyNoteTimer = 2.5; }
     }
   }
+  // the fire flickers
+  const tt = timer.getElapsed();
+  lobbyFlames.forEach((f, i) => { f.scale.set(1 + Math.sin(tt * 13 + i) * 0.15, 0.75 + Math.random() * 0.45, 1); });
+  poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play';
 }
 
@@ -3391,11 +3439,11 @@ function drawVoiceSwitch() {
 }
 function updateVoice(dt) {
   if (!ONLINE) return;
-  if (!voiceSwitch) { drawVoiceSwitch(); voiceSwitch.position.set((LX0 + LX1) / 2, 1.3, LZ1 - 0.06); voiceSwitch.rotation.y = Math.PI; lobby.add(voiceSwitch); }
+  if (!voiceSwitch) { drawVoiceSwitch(); voiceSwitch.position.set((LX0 + LX1) / 2 + 6, 1.6, LZ1 - 0.06); voiceSwitch.rotation.y = Math.PI; lobby.add(voiceSwitch); }
   if (voiceSwitch.userData.on !== voice.on) drawVoiceSwitch();
   if (state === 'lobby' && muteTouchCd <= 0) for (const sd of ['left', 'right']) {
     const pp = paws[sd].position;
-    if (paws[sd].visible && Math.abs(pp.x - voiceSwitch.position.x) < 0.7 && Math.abs(pp.y - 1.3) < 0.25 && LZ1 - pp.z < 0.25) { setVoice(!voice.on); muteTouchCd = 1; break; }
+    if (paws[sd].visible && Math.abs(pp.x - voiceSwitch.position.x) < 0.7 && Math.abs(pp.y - 1.6) < 0.25 && LZ1 - pp.z < 0.25) { setVoice(!voice.on); muteTouchCd = 1; break; }
   }
   if (voice.on && !voice.ready && netActive()) startMic();
   muteTouchCd -= dt;
