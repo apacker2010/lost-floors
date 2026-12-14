@@ -298,6 +298,17 @@ function real(id, parent, x, y, z, ry = 0, opts = {}) {
   });
   return holder;
 }
+// Flatten a statue-like object (nothing moves) into one mesh per material
+function mergeDeep(root) {
+  root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(), byMat = new Map();
+  root.traverse(o => { if (!o.isMesh || !o.visible) return;
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(inv.clone().multiply(o.matrixWorld));
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    if (!byMat.has(o.material)) byMat.set(o.material, []); byMat.get(o.material).push(g); });
+  root.clear();
+  for (const [mat, geos] of byMat) { const merged = mergeGeometries(geos); if (merged) root.add(new THREE.Mesh(merged, mat)); }
+}
 // Merge the room's plain, never-changing pieces into one mesh per material (far fewer draw calls on Quest)
 function mergeStatic(group) {
   const byMat = new Map();
@@ -1534,7 +1545,7 @@ function buildLobby() {
   }
   // your gopher on a pedestal in the middle of the hall
   box(1.2, 0.7, 1.2, stone, cx, 0.35, 11);
-  const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group);
+  const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group); mergeDeep(statue.group);
   const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(cx, 0.4, 10.38); plaque.rotation.y = Math.PI; lobby.add(plaque);
   // a big screen on the right wall
   box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 7, false);
@@ -1553,10 +1564,10 @@ function buildLobby() {
   { const p = leafBase.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, y * y * 0.9); } leafBase.computeVertexNormals(); }
   const terracotta = std(0x9a5a3a, 0.85), soilM = std(0x2a1c12, 1), stemM = std(0x4a3a22, 0.9);
   const plant = (x, z, s = 1, tall = false) => {
-    const potH = 0.55 * s, potR = 0.3 * s, pg = new THREE.Group(); lobby.add(pg);
+    const potH = 0.55 * s, potR = 0.3 * s, pg = lobby;   // pieces go straight into the room so they merge with the other plants
     const potM = part(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 20), terracotta, x, potH / 2, z); pg.add(potM);
     const rim = part(new THREE.TorusGeometry(potR, 0.035 * s, 8, 20), terracotta, x, potH, z); rim.rotation.x = Math.PI / 2; pg.add(rim);
-    const soil = part(new THREE.CircleGeometry(potR * 0.95, 20), soilM, x, potH - 0.04, z); soil.rotation.x = -Math.PI / 2; pg.add(soil);
+    const soil = part(new THREE.CircleGeometry(potR * 0.85, 20), soilM, x, 0.47 * s, z); soil.rotation.x = -Math.PI / 2; pg.add(soil);
     const top = potH + (tall ? 1.0 * s : 0.02);
     if (tall) pg.add(part(new THREE.CylinderGeometry(0.025 * s, 0.035 * s, top - potH + 0.2, 6), stemM, x, (top + potH) / 2, z));
     const geos = [], n = tall ? 30 : 30;
@@ -1567,7 +1578,7 @@ function buildLobby() {
     }
     pg.add(new THREE.Mesh(mergeGeometries(geos), leafMat));
     const bx = [x - potR, x + potR, z - potR, z + potR, potH]; lobbyBoxes.push(bx);
-    real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { inst: true, fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; soil.position.y = wb.max.y - 0.05 * s; } });   // a real clay pot under the leaves
+    real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { inst: true, fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; } });   // a real clay pot under the leaves
   };
   // corners, between the doors, beside the fireplace, along the walls
   plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
