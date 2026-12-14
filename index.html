@@ -97,7 +97,11 @@ const rig = new THREE.Group();
 scene.add(rig);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 80);
 camera.position.y = 1.6;
-rig.add(camera);
+// In VR you're gopher-sized: your view and hands sit GOPHER_DROP lower than in real life,
+// so your hands reach the ground for arm-swing movement without crouching.
+const GOPHER_DROP = 0.6;
+const vrBody = new THREE.Group(); rig.add(vrBody);
+vrBody.add(camera);
 
 const ambient = new THREE.HemisphereLight(0xfff3b0, 0x3a3415, 0.3);
 scene.add(ambient);
@@ -848,7 +852,7 @@ for (let i = 0; i < 2; i++) {
     if (grip.userData.source?.handedness === 'right' && state === 'play') toggleFlashlight();
     if (state === 'caught' || state === 'escaped') restartSoon(0);
   });
-  rig.add(grip);
+  vrBody.add(grip);
 }
 
 // ---------- In-VR HUD (wrist panel + center message) ----------
@@ -940,11 +944,11 @@ overlay.addEventListener('click', () => { renderer.domElement.requestPointerLock
 renderer.domElement.addEventListener('click', () => { if (state !== 'menu') renderer.domElement.requestPointerLock?.(); });
 
 renderer.xr.addEventListener('sessionstart', () => {
-  camera.rotation.set(0, 0, 0); camera.position.set(0, 0, 0); begin();
+  camera.rotation.set(0, 0, 0); camera.position.set(0, 0, 0); vrBody.position.y = -GOPHER_DROP; begin();
 });
 renderer.xr.addEventListener('sessionend', () => {
   paws.left.visible = paws.right.visible = false; resetBody();
-  camera.position.set(0, 1.6, 0); camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
+  vrBody.position.y = 0; camera.position.set(0, 1.6, 0); camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
 });
 
 function begin() {
@@ -1134,7 +1138,7 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 5, LAUNCH = 1.0, GROUND_FRICTION = 9, GRAVITY = 20, AIR_DRAG = 0.6, MAX_JUMP_UP = 4;
+const HAND_R = 0.06, MAX_SPEED = 4, LAUNCH = 0.85, GROUND_FRICTION = 12, GRAVITY = 26, AIR_DRAG = 1.6, MAX_JUMP_UP = 3.4;   // heavy, not floaty
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
 
@@ -2870,7 +2874,7 @@ function worldHit(o, d, range) {                 // nearest cover / wall / floor
   return t;
 }
 const hitSpheres = (who) => {                    // [center, radius, isHead]
-  if (who === 'player') { camera.getWorldPosition(headPos); return [[headPos.clone(), 0.17, true], [headPos.clone().setY(headPos.y - 0.5), 0.28, false], [headPos.clone().setY(headPos.y - 0.95), 0.27, false]]; }
+  if (who === 'player') { camera.getWorldPosition(headPos); return [[headPos.clone(), 0.17, true], [headPos.clone().setY(headPos.y - 0.4), 0.28, false], [headPos.clone().setY(Math.max(0.3, headPos.y - 0.75)), 0.27, false]]; }
   const p = who.g.position, f = new THREE.Vector3(0, 0, 0.04).applyQuaternion(who.g.quaternion);
   return [[p.clone().add(f).setY(p.y + 1.43), 0.19, true], [p.clone().setY(p.y + 1.0), 0.31, false], [p.clone().setY(p.y + 0.6), 0.33, false]];
 };
