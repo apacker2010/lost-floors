@@ -408,7 +408,9 @@ const tileCenter = (x, z) => new THREE.Vector3((x + 0.5) * TILE, 0, (z + 0.5) * 
 const tileOf = (p) => [Math.floor(p.x / TILE), Math.floor(p.z / TILE)];
 const isWall = (x, z) => x < 0 || z < 0 || x >= N || z >= N || grid[z][x] === 1;
 
-function generateMaze() {
+let mapTheme = 'backrooms', hallRooms = [], corridorSet = new Set();
+function generateMaze(loops = 0.16) {
+  hallRooms = []; corridorSet = new Set();
   grid = Array.from({ length: N }, () => Array(N).fill(1));
   const stack = [[1, 1]]; grid[1][1] = 0;
   while (stack.length) {
@@ -428,13 +430,33 @@ function generateMaze() {
     if (grid[z][x] !== 1) continue;
     const h = grid[z][x - 1] === 0 && grid[z][x + 1] === 0;
     const v = grid[z - 1][x] === 0 && grid[z + 1][x] === 0;
-    if ((h || v) && Math.random() < 0.16) grid[z][x] = 0;
+    if ((h || v) && Math.random() < loops) grid[z][x] = 0;
   }
+  if (loops < 0.1) { for (let z = 12; z <= 14; z++) for (let x = 12; x <= 14; x++) grid[z][x] = 0; return; }   // hedge maze: a clearing in the middle
   // A few big empty rooms
   for (let r = 0; r < 4; r++) {
     const w = 3 + Math.floor(Math.random() * 3), d = 3 + Math.floor(Math.random() * 3);
     const x0 = 1 + Math.floor(Math.random() * (N - w - 2)), z0 = 1 + Math.floor(Math.random() * (N - d - 2));
     for (let z = z0; z < z0 + d; z++) for (let x = x0; x < x0 + w; x++) grid[z][x] = 0;
+  }
+}
+
+// School / hospital: a grid of hallways with rooms between them, each room with one or two doors
+function generateHalls() {
+  grid = Array.from({ length: N }, () => Array(N).fill(1)); hallRooms = []; corridorSet = new Set();
+  const lines = [1, 9, 17, 25];
+  for (const c of lines) for (let i = 1; i < N - 1; i++) { grid[c][i] = 0; grid[i][c] = 0; corridorSet.add(i + ',' + c); corridorSet.add(c + ',' + i); }
+  for (let bz = 0; bz < 3; bz++) for (let bx = 0; bx < 3; bx++) {
+    const x0 = lines[bx], z0 = lines[bz];                 // the block runs x0+1 .. x0+7 (walls at x0+1 and x0+7)
+    const rooms = [[x0 + 2, x0 + 3], [x0 + 5, x0 + 6]];  // two rooms side by side, a wall column at x0+4
+    rooms.forEach(([ra, rb], k) => {
+      const tiles = [];
+      for (let z = z0 + 2; z <= z0 + 6; z++) for (let x = ra; x <= rb; x++) { grid[z][x] = 0; tiles.push([x, z]); }
+      const mid = z0 + 3 + Math.floor(Math.random() * 3);
+      if (k === 0) grid[mid][x0 + 1] = 0; else grid[mid][x0 + 7] = 0;               // side door
+      if (Math.random() < 0.6) grid[Math.random() < 0.5 ? z0 + 1 : z0 + 7][ra + Math.floor(Math.random() * 2)] = 0;   // second door
+      hallRooms.push(tiles);
+    });
   }
 }
 
@@ -651,22 +673,165 @@ function addRemains(x, z) {
   for (let i = 0; i < 5; i++) level.add(part(new THREE.SphereGeometry(0.05, 6, 5), i % 2 ? furMat : goreMat, c.x + (Math.random() - 0.5), 0.03, c.z + (Math.random() - 0.5), 1.4, 0.4, 1));
 }
 
-function buildLevel() {
+// ---------- Map themes (Be the Monster votes between these) ----------
+const MAPS = [
+  { id: 'backrooms', name: 'THE BACKROOMS', sub: 'Endless yellow halls', color: '#d8c460', light: 0xfff0c4 },
+  { id: 'school', name: 'SCHOOL', sub: 'Hallways, lockers, classrooms', color: '#6a9ae8', light: 0xf2f6ff },
+  { id: 'hedge', name: 'HEDGE MAZE', sub: 'A maze at night', color: '#5ac05a', light: 0xffb870 },
+  { id: 'hospital', name: 'HOSPITAL', sub: 'Empty wards', color: '#8adacb', light: 0xe6fff4 },
+];
+const themeCache = {};
+function blockWallTex(top, bottom, stripe, poster, rail) {     // painted cinder blocks, one wall face (2.4 x 3 m)
+  return canvasTex(256, 320, (g, w, h) => {
+    const split = h * 0.62;
+    g.fillStyle = top; g.fillRect(0, 0, w, split); g.fillStyle = bottom; g.fillRect(0, split, w, h - split);
+    if (stripe) { g.fillStyle = stripe; g.fillRect(0, split - 10, w, 10); }
+    for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    g.strokeStyle = 'rgba(0,0,0,0.16)'; g.lineWidth = 2;                       // mortar lines: 40 x 20 cm blocks
+    for (let r = 0; r < 15; r++) { const y = r * h / 15; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+      for (let c = 0; c < 6; c++) { const x = c * w / 6 + (r % 2) * w / 12; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + h / 15); g.stroke(); } }
+    if (rail) { g.fillStyle = rail; g.fillRect(0, h * 0.7, w, 8); g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, h * 0.7 + 8, w, 3); }
+    if (poster) { const px = 40 + Math.random() * 120, py = 60; g.fillStyle = poster; g.fillRect(px, py, 70, 90); g.fillStyle = 'rgba(255,255,255,0.7)'; for (let k = 0; k < 5; k++) g.fillRect(px + 8, py + 12 + k * 14, 40 + Math.random() * 14, 5); }
+  });
+}
+function themeKit(id) {
+  if (id === 'backrooms') return { walls: wallMats, floor: floorMat, ceil: ceilMat, trim: true, lamps: 'ceiling' };
+  if (themeCache[id]) return themeCache[id];
+  const std2 = (map, rough = 0.85, extra = {}) => new THREE.MeshStandardMaterial({ map, roughness: rough, ...extra });
+  let kit;
+  if (id === 'school') {
+    const floor = std2(canvasTex(256, 256, (g, w, h) => {      // 30 cm vinyl tiles, flecked
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { g.fillStyle = (x + y) % 2 ? '#c9c2ae' : (Math.random() < 0.2 ? '#6a7f9a' : '#d8d2c0'); g.fillRect(x * 64, y * 64, 64, 64); }
+      for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '60,60,70' : '255,255,255'},${Math.random() * 0.25})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+      g.strokeStyle = 'rgba(0,0,0,0.12)'; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, h); g.moveTo(0, i * 64); g.lineTo(w, i * 64); g.stroke(); }
+    }, [N * TILE / 1.2, N * TILE / 1.2]), 0.35);
+    kit = { walls: [blockWallTex('#e4dcc4', '#2f5a9a', '#c8a020'), blockWallTex('#e4dcc4', '#2f5a9a', '#c8a020', '#b03030'), blockWallTex('#ded6bc', '#2f5a9a', '#c8a020', '#2a8a4a')].map(t => std2(t, 0.7)), floor, ceil: ceilMat, trim: true, lamps: 'ceiling' };
+  } else if (id === 'hospital') {
+    const floor = std2(canvasTex(256, 256, (g, w, h) => {      // big pale tiles with a mint border every few
+      g.fillStyle = '#e6eae4'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '90,110,100' : '255,255,255'},${Math.random() * 0.2})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+      g.strokeStyle = 'rgba(40,60,50,0.18)'; g.lineWidth = 2; for (let i = 0; i <= 2; i++) { g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, h); g.moveTo(0, i * 128); g.lineTo(w, i * 128); g.stroke(); }
+      g.fillStyle = 'rgba(120,80,40,0.12)'; g.beginPath(); g.arc(80 + Math.random() * 100, 80 + Math.random() * 100, 30, 0, 7); g.fill();
+    }, [N * TILE / 1.2, N * TILE / 1.2]), 0.3);
+    kit = { walls: [blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#c4dcd2', '#e6e8e2', null, '#3a6a9a', '#9a9a94')].map(t => std2(t, 0.6)), floor, ceil: ceilMat, trim: true, lamps: 'ceiling' };
+  } else {                                                    // hedge maze under the night sky
+    const leaves = (dark) => canvasTex(256, 320, (g, w, h) => {
+      g.fillStyle = dark ? '#14300f' : '#1a3a14'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 2600; i++) { const l = 20 + Math.random() * 30; g.fillStyle = `hsl(${95 + Math.random() * 30},${40 + Math.random() * 25}%,${l * (dark ? 0.8 : 1)}%)`;
+        g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 3 + Math.random() * 4, 1.5 + Math.random() * 2, Math.random() * 3, 0, 7); g.fill(); }
+    });
+    const hn = normalFrom(256, (g, w, h) => { for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 2 + Math.random() * 4, 0, 7); g.fill(); } }, null, 4);
+    const floor = std2(canvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#4a4034'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 3000; i++) { const v = 50 + Math.random() * 60; g.fillStyle = `rgb(${v},${v * 0.92},${v * 0.8})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 2.5, 0, 7); g.fill(); }
+    }, [N * TILE / 2, N * TILE / 2]), 1);
+    kit = { walls: [leaves(false), leaves(true), leaves(false)].map(t => std2(t, 1, { normalMap: hn })), floor, ceil: null, trim: false, lamps: 'lantern' };
+  }
+  return themeCache[id] = kit;
+}
+
+// hanging lanterns on the hedge tops (the pool lights sit in them)
+function addLanterns(lampAt) {
+  const pts = [];
+  for (const [x, z] of lampAt) {
+    if ((x * 5 + z * 3) % 2) continue;                   // half as many as ceiling lamps
+    const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) => isWall(x + dx, z + dz)); if (!nb) continue;
+    pts.push(new THREE.Vector3((x + 0.5 + nb[0] * 0.42) * TILE, 2.35, (z + 0.5 + nb[1] * 0.42) * TILE));
+  }
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 }), pts.length);
+  const cages = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 6, 1, true), new THREE.MeshStandardMaterial({ color: 0x1a1612, metalness: 0.7, roughness: 0.5, wireframe: true }), pts.length);
+  const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xffa040, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), pts.length);
+  const m = new THREE.Matrix4();
+  pts.forEach((p, i) => { bulbs.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); cages.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); glows.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); lampSpots.push(p.clone()); });
+  [bulbs, cages, glows].forEach(o => { o.computeBoundingSphere(); level.add(o); });
+}
+// lockers and desks (school), beds (hospital): instanced, one draw call per kind
+function addThemeProps(theme, faces) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3(), col = new THREE.Color();
+  const isHall = (x, z) => corridorSet.has(x + ',' + z);
+  const along = faces.filter(([x, z, dx, dz]) => !isWall(x + dx, z + dz));
+  if (theme === 'school') {
+    const lockTex = canvasTex(256, 192, (g, w, h) => {
+      g.fillStyle = '#d0d0d0'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 6; i++) { const x = i * w / 6; g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x, 0, 2, h);
+        for (let k = 0; k < 4; k++) g.fillRect(x + 10, 14 + k * 6, w / 6 - 20, 2);    // vents
+        g.fillStyle = 'rgba(40,40,40,0.8)'; g.fillRect(x + w / 6 - 12, h * 0.48, 4, 18); }
+      g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, h - 8, w, 8);
+    });
+    const hallFaces = along.filter(([x, z, dx, dz]) => isHall(x + dx, z + dz) && Math.random() < 0.7);
+    const lockers = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.96, 1.85, 0.26), new THREE.MeshStandardMaterial({ map: lockTex, roughness: 0.4, metalness: 0.5 }), Math.max(1, hallFaces.length));
+    lockers.count = hallFaces.length;
+    const shades = [0x3a5aa8, 0xa83a3a, 0x3a8a5a, 0xc8a030];
+    const shade = shades[Math.floor(Math.random() * shades.length)];
+    hallFaces.forEach(([x, z, dx, dz], i) => {
+      q.setFromAxisAngle(up, Math.atan2(dx, dz));
+      pos.set((x + 0.5 + dx * 0.5) * TILE + dx * 0.13, 0.925, (z + 0.5 + dz * 0.5) * TILE + dz * 0.13);
+      lockers.setMatrixAt(i, m.compose(pos, q, one)); lockers.setColorAt(i, col.set(shade).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06));
+    });
+    // desks with chairs attached, in rows
+    const top = new THREE.BoxGeometry(0.6, 0.03, 0.45); top.translate(0, 0.72, 0);
+    const legs = [[-0.27, -0.19], [0.27, -0.19], [-0.27, 0.19], [0.27, 0.19]].map(([lx, lz]) => { const l = new THREE.BoxGeometry(0.025, 0.72, 0.025); l.translate(lx, 0.36, lz); return l; });
+    const seat = new THREE.BoxGeometry(0.42, 0.03, 0.38); seat.translate(0, 0.44, 0.42);
+    const back = new THREE.BoxGeometry(0.42, 0.34, 0.03); back.translate(0, 0.65, 0.62);
+    const deskGeo = mergeGeometries([top, ...legs, seat, back]);
+    const spots = [];
+    for (const tiles of hallRooms) for (const [x, z] of tiles) for (const ox of [-0.55, 0.55]) if (Math.random() < 0.85) spots.push([(x + 0.5) * TILE + ox, (z + 0.5) * TILE]);
+    const desks = new THREE.InstancedMesh(deskGeo, new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.6 }), spots.length);
+    spots.forEach(([x, z], i) => { q.setFromAxisAngle(up, (Math.random() - 0.5) * 0.25); desks.setMatrixAt(i, m.compose(pos.set(x, 0, z), q, one)); });
+    // a chalkboard in each room
+    const boards = [];
+    for (const tiles of hallRooms) { const inRoom = new Set(tiles.map(([x, z]) => x + ',' + z));
+      const f = along.find(([x, z, dx, dz]) => inRoom.has((x + dx) + ',' + (z + dz)) && dz !== 0); if (f) boards.push(f); }
+    const board = new THREE.InstancedMesh(new THREE.BoxGeometry(2.0, 1.1, 0.04), new THREE.MeshStandardMaterial({ map: canvasTex(256, 140, (g, w, h) => {
+      g.fillStyle = '#2a4032'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2;
+      for (let k = 0; k < 6; k++) { g.beginPath(); let x = 20 + Math.random() * 40, y = 25 + k * 18; g.moveTo(x, y); for (let j = 0; j < 12; j++) { x += 6 + Math.random() * 10; g.lineTo(x, y + (Math.random() - 0.5) * 5); } g.stroke(); }
+      g.fillStyle = '#8a6a44'; g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6); g.fillRect(0, 0, 6, h); g.fillRect(w - 6, 0, 6, h);
+    }), roughness: 0.9 }), Math.max(1, boards.length)); board.count = boards.length;
+    boards.forEach(([x, z, dx, dz], i) => { q.setFromAxisAngle(up, Math.atan2(dx, dz)); board.setMatrixAt(i, m.compose(pos.set((x + 0.5 + dx * 0.5) * TILE + dx * 0.03, 1.5, (z + 0.5 + dz * 0.5) * TILE + dz * 0.03), q, one)); });
+    [lockers, desks, board].forEach(o => { o.computeBoundingSphere(); o.castShadow = o.receiveShadow = true; level.add(o); });
+  }
+  if (theme === 'hospital') {
+    // beds against the room walls, and curtains on rails between some of them
+    const frame = new THREE.BoxGeometry(0.95, 0.08, 2.0); frame.translate(0, 0.5, 0);
+    const legs = [[-0.42, -0.9], [0.42, -0.9], [-0.42, 0.9], [0.42, 0.9]].map(([lx, lz]) => { const l = new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6); l.translate(lx, 0.25, lz); return l; });
+    const head = new THREE.BoxGeometry(0.95, 0.55, 0.04); head.translate(0, 0.78, -1.0);
+    const bedGeo = mergeGeometries([frame, ...legs, head]);
+    const mat = new THREE.BoxGeometry(0.88, 0.14, 1.9); mat.translate(0, 0.61, 0.02);
+    const pil = new THREE.BoxGeometry(0.6, 0.1, 0.32); pil.translate(0, 0.73, -0.78);
+    const sheetGeo = mergeGeometries([mat, pil]);
+    const spots = [];
+    for (const tiles of hallRooms) for (const [x, z] of tiles) {
+      const side = isWall(x - 1, z) ? -1 : isWall(x + 1, z) ? 1 : 0;
+      if (side && Math.random() < 0.75) spots.push([(x + 0.5) * TILE + side * 0.62, (z + 0.5) * TILE, side]);
+    }
+    const beds = new THREE.InstancedMesh(bedGeo, new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.6, roughness: 0.35 }), spots.length);
+    const sheets = new THREE.InstancedMesh(sheetGeo, new THREE.MeshStandardMaterial({ color: 0xe8ece6, roughness: 0.9 }), spots.length);
+    spots.forEach(([x, z, side], i) => { m.compose(pos.set(x, 0, z), q.setFromAxisAngle(up, side < 0 ? Math.PI / 2 : -Math.PI / 2), one);
+      beds.setMatrixAt(i, m); sheets.setMatrixAt(i, m); if (GORE && Math.random() < 0.25) sheets.setColorAt(i, col.set(0x8a3a34)); else sheets.setColorAt(i, col.set(0xe8ece6)); });
+    [beds, sheets].forEach(o => { o.computeBoundingSphere(); o.castShadow = o.receiveShadow = true; level.add(o); });
+  }
+}
+
+function buildLevel(theme = 'backrooms') {
   scene.remove(level); level.traverse(o => { if (o.geometry) o.geometry.dispose(); });
   level = new THREE.Group(); scene.add(level);
-  generateMaze();
+  mapTheme = theme;
+  const kit = themeKit(theme);
+  if (theme === 'school' || theme === 'hospital') generateHalls(); else generateMaze(theme === 'hedge' ? 0.04 : 0.16);
 
   const size = N * TILE;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), floorMat); floor.receiveShadow = true;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), kit.floor); floor.receiveShadow = true;
   floor.rotation.x = -Math.PI / 2; floor.position.set(size / 2, 0, size / 2); level.add(floor);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(size, size), ceilMat);
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(size / 2, WALL_H, size / 2); level.add(ceil);
+  if (kit.ceil) {
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(size, size), kit.ceil);
+    ceil.rotation.x = Math.PI / 2; ceil.position.set(size / 2, WALL_H, size / 2); level.add(ceil);
+  }
 
   // Walls: three instanced meshes, one per wallpaper variation, picked at random per wall block
   const pick = [], counts = [0, 0, 0];
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (grid[z][x]) { const v = Math.random() < 0.55 ? 0 : Math.random() < 0.5 ? 1 : 2; pick.push([x, z, v]); counts[v]++; }
   const wallGeo = new THREE.BoxGeometry(TILE, WALL_H, TILE);
-  const wallSets = wallMats.map((mat, v) => { const im = new THREE.InstancedMesh(wallGeo, mat, Math.max(1, counts[v])); im.count = counts[v]; im.castShadow = im.receiveShadow = true; level.add(im); return im; });
+  const wallSets = kit.walls.map((mat, v) => { const im = new THREE.InstancedMesh(wallGeo, mat, Math.max(1, counts[v])); im.count = counts[v]; im.castShadow = im.receiveShadow = true; level.add(im); return im; });
   const m = new THREE.Matrix4(), filled = [0, 0, 0];
   for (const [x, z, v] of pick) { m.makeTranslation((x + 0.5) * TILE, WALL_H / 2, (z + 0.5) * TILE); wallSets[v].setMatrixAt(filled[v]++, m); }
 
@@ -687,7 +852,8 @@ function buildLevel() {
     pos.set((x + 0.5 + dx * 0.5) * TILE + dx * 0.004 + dz * rnd(-0.8, 0.8), 0.32, (z + 0.5 + dz * 0.5) * TILE + dz * 0.004 + dx * rnd(-0.8, 0.8));
     plates.setMatrixAt(n, m.compose(pos, q, one));
   });
-  level.add(trim, plates);
+  if (kit.trim) level.add(trim, plates);
+  if (theme !== 'backrooms') addThemeProps(theme, faces);
 
   // Ceiling lamps: a metal frame, a glowing diffuser and a soft halo, on a checker of floor tiles
   const lampGeo = new THREE.PlaneGeometry(1.2, 0.6), frameGeo = new THREE.BoxGeometry(1.32, 0.05, 0.72);
@@ -695,10 +861,12 @@ function buildLevel() {
   lampSpots.length = 0;
   const lampAt = [];
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x] && (x + z) % 3 === 0) lampAt.push([x, z]);
+  const lm = new THREE.Matrix4(), flat = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  if (kit.lamps === 'lantern') addLanterns(lampAt);
+  else {
   // instanced: one draw call for all frames, one per flicker group of panels, one for the glow on the ceiling
   const frames = new THREE.InstancedMesh(frameGeo, lampFrameMat, lampAt.length), halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6, 1.8), haloMat, lampAt.length);
   const panelSets = lampMats.map(mat => new THREE.InstancedMesh(lampGeo, mat, lampAt.length)); panelSets.forEach(p => p.count = 0);
-  const lm = new THREE.Matrix4(), flat = new THREE.Matrix4().makeRotationX(Math.PI / 2);
   lampAt.forEach(([x, z], i) => {
     const px = (x + 0.5) * TILE, pz = (z + 0.5) * TILE;
     frames.setMatrixAt(i, lm.makeTranslation(px, WALL_H - 0.02, pz));
@@ -708,6 +876,8 @@ function buildLevel() {
   });
   level.add(frames, halos, ...panelSets);
   [frames, halos, ...panelSets].forEach(m => m.computeBoundingSphere());
+  }
+  if (theme === 'backrooms') {
   // water stains on the carpet, and a few ceiling tiles that fell down (a dark hole above each one)
   const floorT = floorTiles(), stainMat = new THREE.MeshStandardMaterial({ map: stainTex, transparent: true, depthWrite: false, roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 });
   const stains = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), stainMat, 40), holeM = new THREE.MeshBasicMaterial({ color: 0x0a0806 });
@@ -720,6 +890,7 @@ function buildLevel() {
     holes.setMatrixAt(i, lm.compose(rp.set(hx, WALL_H - 0.004, hz), rq.setFromEuler(down.set(Math.PI / 2, 0, 0)), rs.set(1, 1, 1)));
     fallen.setMatrixAt(i, lm.compose(rp.set(hx + (Math.random() - 0.5) * 0.8, 0.012, hz + (Math.random() - 0.5) * 0.8), rq.setFromEuler(down.set((Math.random() - 0.5) * 0.06, Math.random() * 6, (Math.random() - 0.5) * 0.06)), rs.set(1, 1, 1))); }
   level.add(stains, holes, fallen); [stains, holes, fallen].forEach(m => m.computeBoundingSphere());
+  }
 
   // Start = random floor tile; exit = farthest reachable tile
   const tiles = floorTiles();
@@ -879,8 +1050,9 @@ function lineOfSight(a, b) {
   return true;
 }
 
-function pathTo(target) {
-  const [sx, sz] = tileOf(monster.group.position), [tx, tz] = tileOf(target);
+function pathTo(target) { return pathBetween(monster.group.position, target); }
+function pathBetween(from, target) {
+  const [sx, sz] = tileOf(from), [tx, tz] = tileOf(target);
   if (isWall(tx, tz)) return [];
   const d = bfs(tx, tz);               // distances from target; walk downhill
   if (d[sz]?.[sx] < 0) return [];
@@ -994,7 +1166,8 @@ for (let i = 0; i < 2; i++) {
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
     if (grip.userData.source?.handedness === 'right' && state === 'play') toggleFlashlight();
-    if (state === 'caught' || state === 'escaped') restartSoon(0);
+    if (state === 'hunt') huntGrab();
+    if (state === 'caught' || state === 'escaped' || state === 'huntover') restartSoon(0);
   });
   vrBody.add(grip);
 }
@@ -1073,13 +1246,20 @@ addEventListener('keydown', (e) => {
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'gun') gunKey(e.code);
   if (state === 'tag') tagKey(e.code);
+  if (state === 'hunt') huntKey(e.code);
+  if (state === 'vote') voteKey(e.code);
   if (state === 'lobby') pcKey(e.code);
   if (e.code === 'KeyM' && ONLINE) setVoice(!voice.on);
-  if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped')) restartSoon(0);
+  if (e.code === 'KeyR' && (state === 'caught' || state === 'escaped' || state === 'huntover')) restartSoon(0);
 });
 addEventListener('keyup', (e) => { keysDown[e.code] = false; });
 let yaw = 0, pitch = 0;
-addEventListener('mousedown', () => { if (state === 'mine' && document.pointerLockElement) deskSwing(); });
+addEventListener('mousedown', () => {
+  if (!document.pointerLockElement) return;
+  if (state === 'mine') deskSwing();
+  if (state === 'hunt') huntGrab();
+  if (state === 'vote') voteClick();
+});
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== renderer.domElement) return;
   yaw -= e.movementX * 0.0022; pitch = Math.max(-1.4, Math.min(1.4, pitch - e.movementY * 0.0022));
@@ -1466,7 +1646,7 @@ function updatePlayer(dt) {
 const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
+function curRoom() { return state === 'lobby' || state === 'vote' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
@@ -1758,7 +1938,7 @@ function buildLobby() {
   for (const sx of [-1, 1]) { const tb = [0, 0, 0, 0, 0]; lobbyBoxes.push(tb); const st = real('side_table_01', lobby, fx + sx * 1.85, 0, fz - 8, 0, { box: tb, onLoad: (m, wb) => real('vintage_oil_lamp', lobby, fx + sx * 1.85, wb.max.y, fz - 8, 0, {}) }); }
   // Mode doors along the front wall
   const modes = [
-    { mode: 'Be the Monster', open: false, color: 0x7a1010 },
+    { mode: 'Be the Monster', open: true, color: 0xc01818, start: () => huntVoteStart() },
     { mode: 'Mining', open: true, color: 0xd09040, start: () => startMine() },
     { mode: 'Normal', open: true, color: 0xd8c460, start: () => startNormal() },
     { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
@@ -1820,6 +2000,7 @@ function enterLobby(text) {
   if (state === 'mine') leaveMine();
   if (state === 'gun') leaveGunGame();
   if (state === 'tag') leaveTag();
+  if (state === 'hunt' || state === 'huntover' || state === 'vote') leaveHunt();
   state = 'lobby'; resetBody(); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = i === 3 ? 14 : 70; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); } else l.intensity = 0; });
@@ -1839,6 +2020,417 @@ function startNormal() {
   buildLevel(); resetBody(); state = 'play'; yaw = rig.rotation.y;
   showMessage('Find 3 keys. Find the exit.\nDo not let it see you.', 5, '#e8d77a');
 }
+// ---------- Be the Monster ----------
+// You are the monster. Bot gophers hide and run; catch them all before time runs out.
+// Our own twists: the Howl (shows every gopher through the walls for a moment, but scares the close ones),
+// tired gophers slow down, and you can hear a gopher's heartbeat when you're close.
+const HUNT_TIME = 150, HUNT_HEADSTART = 8, HOWL_CD = 18, HOWL_SHOW = 4, HUNT_GOPHERS = 5;
+const hunt = { bots: [], gibs: [], phase: 'idle', timer: 0, howlCd: 0, howlT: 0, caught: 0, distM: null, distT: 0, killing: null, lastSec: -1, heartT: 0, swipeT: 0, btnPrev: false,
+  votes: [0, 0, 0, 0], myVote: -1, voteT: 0, botVotesLeft: 0, botVoteT: 0, winner: -1, goT: 0, board: null, cards: [], title: null, titleSec: -1, map: 'backrooms', prevBodyY: 0 };
+
+// the monster's hands: long grey fingers with black hooked claws
+function makeClaw() {
+  const g = new THREE.Group();
+  const m = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45 });
+  const nail = new THREE.MeshStandardMaterial({ color: 0x15100c, roughness: 0.15 });
+  g.add(part(new THREE.SphereGeometry(0.045, 12, 8), m, 0, 0, 0.01, 1.05, 0.45, 1.1));                // palm
+  g.add(part(new THREE.CapsuleGeometry(0.03, 0.08, 4, 8), m, 0, 0.005, 0.1, 1, 1, 1).rotateX(Math.PI / 2)); // wrist
+  for (let k = 0; k < 4; k++) {
+    const x = (k - 1.5) * 0.024, len = 0.14 - Math.abs(k - 1.5) * 0.015;
+    const f = part(new THREE.CylinderGeometry(0.006, 0.01, len, 6), m, x, -0.008, -0.03 - len / 2); f.rotation.x = Math.PI / 2; g.add(f);
+    for (const kn of [0.35, 0.7]) g.add(part(new THREE.SphereGeometry(0.0095, 6, 4), m, x, -0.006, -0.03 - len * kn));   // bony knuckles
+    const c = part(new THREE.ConeGeometry(0.008, 0.075, 6), nail, x, -0.026, -0.055 - len); c.rotation.x = -Math.PI / 2 - 0.6; g.add(c);
+  }
+  const th = part(new THREE.CylinderGeometry(0.007, 0.009, 0.06, 6), m, 0.05, -0.005, -0.01); th.rotation.set(Math.PI / 2, 0, -0.8); g.add(th);
+  const tc = part(new THREE.ConeGeometry(0.006, 0.04, 6), nail, 0.075, -0.012, -0.035); tc.rotation.set(-Math.PI / 2 - 0.4, 0, -0.8); g.add(tc);
+  mergeDeep(g);
+  return g;
+}
+const huntClaws = { left: makeClaw(), right: makeClaw() };
+paws.left.add(huntClaws.left); paws.right.add(huntClaws.right); huntClaws.left.visible = huntClaws.right.visible = false;
+const deskClaw = makeClaw(); deskClaw.scale.setScalar(1.7); deskClaw.position.set(0.24, -0.24, -0.45); deskClaw.rotation.x = -0.35; deskClaw.visible = false; camera.add(deskClaw);
+function setClaws(on) {
+  huntClaws.left.visible = huntClaws.right.visible = on;
+  if (paws.left.children[0]) paws.left.children[0].visible = !on;
+  flashPaw.visible = !on; flashBody.visible = !on;
+  deskClaw.visible = on && !renderer.xr.isPresenting;
+}
+
+// ---------- map vote ----------
+function drawMapPreview(g, id, x, y, w, h) {
+  const C = { backrooms: ['#d8cfa0', '#c8b050', '#8a7a40', '#2a2410'], school: ['#d8d6cc', '#e4dcc4', '#b8b2a0', '#1a1a22'], hedge: ['#0b1020', '#1e4a18', '#4a4034', '#05080e'], hospital: ['#e4e6e0', '#cfe6dc', '#e6eae4', '#1a2220'] }[id];
+  const vx = x + w / 2, vy = y + h * 0.48, fw = w * 0.22, fh = h * 0.3;
+  const quad = (pts, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(...pts[0]); pts.slice(1).forEach(p => g.lineTo(...p)); g.closePath(); g.fill(); };
+  quad([[x, y], [x + w, y], [vx + fw / 2, vy - fh / 2], [vx - fw / 2, vy - fh / 2]], C[0]);              // ceiling / sky
+  quad([[x, y], [vx - fw / 2, vy - fh / 2], [vx - fw / 2, vy + fh / 2], [x, y + h]], C[1]);                // left wall
+  quad([[x + w, y], [vx + fw / 2, vy - fh / 2], [vx + fw / 2, vy + fh / 2], [x + w, y + h]], C[1]);        // right wall
+  quad([[x, y + h], [vx - fw / 2, vy + fh / 2], [vx + fw / 2, vy + fh / 2], [x + w, y + h]], C[2]);        // floor
+  g.fillStyle = C[3]; g.fillRect(vx - fw / 2, vy - fh / 2, fw, fh);                                         // far darkness
+  if (id === 'backrooms') { g.fillStyle = '#fffbe0'; for (let k = 0; k < 3; k++) { const s = 1 - k * 0.3; g.fillRect(vx - 22 * s, y + 8 + k * 20, 44 * s, 8 * s); } }
+  if (id === 'school') {
+    g.fillStyle = '#2f5a9a'; quad([[x, y + h * 0.55], [vx - fw / 2, vy + fh * 0.1], [vx - fw / 2, vy + fh / 2], [x, y + h]], '#2f5a9a');
+    for (let k = 0; k < 6; k++) { const t = k / 6, xx = x + (vx - fw / 2 - x) * t; g.fillStyle = k % 2 ? '#a83a3a' : '#b84848'; g.fillRect(xx, y + h * (0.2 + t * 0.25), (vx - x) / 9, h * (0.6 - t * 0.35)); }
+  }
+  if (id === 'hedge') { g.fillStyle = '#f0f0d8'; g.beginPath(); g.arc(x + w * 0.75, y + 22, 12, 0, 7); g.fill(); g.fillStyle = '#ffb050'; for (let k = 0; k < 3; k++) { const t = k / 3; g.beginPath(); g.arc(x + (vx - fw / 2 - x) * t + 6, y + h * (0.35 + t * 0.06), 5 - k, 0, 7); g.fill(); } }
+  if (id === 'hospital') { g.fillStyle = '#9aa0a4'; g.fillRect(x + 10, y + h * 0.68, w * 0.3, 16); g.fillStyle = '#f4f6f2'; g.fillRect(x + 12, y + h * 0.63, w * 0.28, 12); g.fillStyle = '#fff'; g.fillRect(vx - 20, y + 10, 40, 8); }
+}
+function drawVoteCard(i) {
+  const c = hunt.cards[i], info = MAPS[i], g = c.g, w = 256, h = 320;
+  g.fillStyle = '#121010'; g.fillRect(0, 0, w, h);
+  drawMapPreview(g, info.id, 12, 12, w - 24, 170);
+  g.textAlign = 'center'; g.fillStyle = info.color; g.font = 'bold 28px sans-serif'; g.fillText(info.name, w / 2, 222);
+  g.fillStyle = '#bbb'; g.font = '17px sans-serif'; g.fillText(info.sub, w / 2, 250);
+  g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif'; g.fillText(`${hunt.votes[i]} vote${hunt.votes[i] === 1 ? '' : 's'}`, w / 2, 298);
+  if (hunt.myVote === i) { g.strokeStyle = '#ff3030'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10); }
+  c.tex.needsUpdate = true;
+}
+function drawVoteTitle() {
+  const { g, c, tex } = hunt.title, sec = Math.max(0, Math.ceil(hunt.voteT));
+  g.fillStyle = '#1a0606'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ff5040'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center';
+  g.fillText(hunt.winner >= 0 ? `${MAPS[hunt.winner].name} WINS` : `VOTE FOR A MAP   ${sec}`, c.width / 2, 50);
+  tex.needsUpdate = true;
+}
+function buildVoteBoard(cx, cz) {
+  const board = new THREE.Group(); board.position.set(cx, 0, cz); board.rotation.y = Math.PI; scene.add(board);
+  board.add(part(new THREE.BoxGeometry(3.85, 1.55, 0.05), new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.7 }), 0, 1.25, -0.04));
+  for (const sx of [-1, 1]) board.add(part(new THREE.BoxGeometry(0.08, 2.5, 0.08), new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.7 }), sx * 1.8, 1.25, -0.08));
+  const tc = document.createElement('canvas'); tc.width = 512; tc.height = 64; const ttex = new THREE.CanvasTexture(tc); ttex.colorSpace = THREE.SRGBColorSpace;
+  const tm = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.45), new THREE.MeshBasicMaterial({ map: ttex, fog: false })); tm.position.set(0, 2.3, 0); board.add(tm);
+  hunt.title = { c: tc, g: tc.getContext('2d'), tex: ttex };
+  hunt.cards = MAPS.map((m, i) => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 320; const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.0), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+    mesh.position.set((i - 1.5) * 0.9, 1.25, 0.01); mesh.userData.vote = i; board.add(mesh);
+    return { c, g: c.getContext('2d'), tex, mesh, x: (i - 1.5) * 0.9 };
+  });
+  hunt.board = board;
+}
+function removeVoteBoard() {
+  if (!hunt.board) return;
+  scene.remove(hunt.board); hunt.board.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material?.map) o.material.map.dispose(); });
+  hunt.board = null; hunt.cards = [];
+}
+function huntVoteStart() {
+  state = 'vote'; resetBody();
+  hunt.votes = [0, 0, 0, 0]; hunt.myVote = -1; hunt.voteT = 12; hunt.botVotesLeft = HUNT_GOPHERS; hunt.botVoteT = 1.2; hunt.winner = -1; hunt.goT = 0; hunt.titleSec = -1;
+  const door = lobbyDoors.find(d => d.mode === 'Be the Monster');
+  const bz = LZ0 + 5.4;
+  removeVoteBoard(); buildVoteBoard(door.x, bz);
+  camera.getWorldPosition(headPos); rig.position.x += door.x - headPos.x; rig.position.z += LZ0 + 3.3 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(door.x, 0, bz)); else { yaw = Math.PI; pitch = -0.05; }
+  MAPS.forEach((m, i) => drawVoteCard(i)); drawVoteTitle();
+  showMessage(renderer.xr.isPresenting ? 'BE THE MONSTER\nTouch a map to vote' : 'BE THE MONSTER\nPress 1-4 or click a map to vote', 4, '#ff5040');
+}
+function castVote(i) {
+  if (state !== 'vote' || hunt.winner >= 0 || i < 0 || i > 3 || hunt.myVote === i) return;
+  if (hunt.myVote >= 0) { hunt.votes[hunt.myVote]--; drawVoteCard(hunt.myVote); }
+  hunt.myVote = i; hunt.votes[i]++; drawVoteCard(i); play(chimeBuf, 0.5, 1.4);
+}
+function voteKey(code) { const m = /^Digit([1-4])$/.exec(code); if (m) castVote(Number(m[1]) - 1); }
+const voteRay = new THREE.Raycaster();
+function voteClick() {
+  if (!hunt.board) return;
+  voteRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hit = voteRay.intersectObjects(hunt.cards.map(c => c.mesh))[0];
+  if (hit) castVote(hit.object.userData.vote);
+}
+function updateVote(dt) {
+  updatePlayer(dt);
+  hunt.voteT -= dt;
+  if (hunt.winner < 0) {
+    hunt.botVoteT -= dt;
+    if (hunt.botVotesLeft > 0 && hunt.botVoteT <= 0) { const i = Math.floor(Math.random() * 4); hunt.votes[i]++; hunt.botVotesLeft--; drawVoteCard(i); hunt.botVoteT = 0.6 + Math.random() * 1.4; }
+    // touch a card with a paw to vote
+    for (const sd of ['left', 'right']) {
+      if (!paws[sd].visible || !hunt.board) continue;
+      const lp = hunt.board.worldToLocal(paws[sd].getWorldPosition(new THREE.Vector3()));
+      if (lp.z > 0.15 || lp.z < -0.1 || Math.abs(lp.y - 1.25) > 0.52) continue;
+      const c = hunt.cards.find(c => Math.abs(lp.x - c.x) < 0.42); if (c) castVote(c.mesh.userData.vote);
+    }
+    if (hunt.myVote >= 0 && hunt.botVotesLeft === 0 && hunt.voteT > 2) hunt.voteT = 2;
+    if (hunt.voteT <= 0) {
+      const top = Math.max(...hunt.votes), best = hunt.votes.map((v, i) => v === top ? i : -1).filter(i => i >= 0);
+      hunt.winner = best[Math.floor(Math.random() * best.length)]; hunt.goT = 2;
+      play(chimeBuf, 1, 0.8); showMessage(`${MAPS[hunt.winner].name}\nwins the vote!`, 2, MAPS[hunt.winner].color); drawVoteTitle();
+    }
+    const sec = Math.ceil(hunt.voteT); if (sec !== hunt.titleSec) { hunt.titleSec = sec; drawVoteTitle(); }
+  } else {
+    hunt.goT -= dt; if (hunt.goT <= 0) { startHunt(MAPS[hunt.winner].id); return; }
+  }
+  desktopHud.textContent = hunt.winner >= 0 ? `Next map: ${MAPS[hunt.winner].name}` : `Vote for a map: press 1-4 or click one  ·  ${Math.max(0, Math.ceil(hunt.voteT))}s`;
+}
+
+// ---------- the hunt ----------
+function makeHuntBot(tile) {
+  const gph = makeGopher(); level.add(gph.group);
+  gph.group.position.copy(tileCenter(...tile)); gph.group.rotation.y = Math.random() * 6;
+  const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a10, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+  mark.scale.set(1.5, 2.3, 1); mark.renderOrder = 998; level.add(mark);
+  return { gph, g: gph.group, mark, path: [], mode: 'wander', pause: Math.random() * 2, calm: 0, scared: 0, repath: 0, stamina: 100, tired: false, alive: true, speedK: 0.92 + Math.random() * 0.16 };
+}
+function startHunt(mapId) {
+  removeVoteBoard();
+  const info = MAPS.find(m => m.id === mapId) || MAPS[0];
+  lobby.visible = false; level.visible = true; gym.visible = false; sandbox.visible = false;
+  buildLevel(info.id);
+  poolLights.forEach(l => { l.color.set(info.light); l.distance = info.id === 'hedge' ? 11 : 9; });
+  keys.forEach(k => k.visible = false); batteries.forEach(b => b.visible = false); exitDoor.visible = false;
+  monster.group.position.set(9999, 0, 9999);
+  hunt.bots.length = 0; hunt.gibs.length = 0; hunt.caught = 0; hunt.killing = null; hunt.map = info.id;
+  const [sx, sz] = tileOf(rig.position), d = bfs(sx, sz);
+  const far = floorTiles().filter(([x, z]) => d[z][x] >= 7).sort(() => Math.random() - 0.5);
+  for (let i = 0; i < HUNT_GOPHERS && i < far.length; i++) { const b = makeHuntBot(far[i]); b.scared = HUNT_HEADSTART * 0.7; hunt.bots.push(b); }
+  hunt.distM = bfs(sx, sz); hunt.distT = 0;
+  resetBody(); state = 'hunt'; yaw = rig.rotation.y; pitch = 0;
+  hunt.phase = 'start'; hunt.timer = HUNT_HEADSTART; hunt.howlCd = 0; hunt.howlT = 0; hunt.lastSec = -1;
+  stamina = 100; exhausted = false; flashlightOn = false; flashlight.intensity = 0;
+  hunt.prevBodyY = vrBody.position.y; if (renderer.xr.isPresenting) vrBody.position.y = 0;   // the monster stands at full height
+  setClaws(true);
+  const night = info.id === 'hedge';
+  scene.background.set(night ? 0x070b16 : 0x14120a); scene.fog.color.set(night ? 0x070b16 : 0x1a0808); scene.fog.density = night ? 0.05 : 0.06;
+  ambient.intensity = 0.45; redVeil.material.opacity = 0; blackVeil.material.opacity = 0.93;
+}
+function leaveHunt() {
+  removeVoteBoard();
+  for (const b of hunt.bots) { level.remove(b.g); level.remove(b.mark); }
+  hunt.bots.length = 0; hunt.gibs.length = 0; hunt.killing = null; hunt.phase = 'idle';
+  setClaws(false); deskClaw.visible = false;
+  if (renderer.xr.isPresenting) vrBody.position.y = -GOPHER_DROP;
+  redVeil.material.opacity = 0; blackVeil.material.opacity = 0;
+  scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
+}
+function huntFleePath(b) {
+  const p = b.g.position, [bx, bz] = tileOf(p), dB = bfs(bx, bz), dM = hunt.distM;
+  let best = null, bs = -1e9;
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
+    const db = dB[z][x]; if (db < 2 || db > 14) continue;
+    const dm = dM ? dM[z][x] : 20; if (dm < 0 || (dM && dm <= db)) continue;     // somewhere it gets to before you do
+    const s = dm - db * 0.35 + Math.random() * 2; if (s > bs) { bs = s; best = [x, z]; }
+  }
+  return best ? pathBetween(p, tileCenter(...best)) : [];
+}
+function updateHuntBot(b, dt, t, me, noise) {
+  const p = b.g.position, dist = Math.hypot(me.x - p.x, me.z - p.z);
+  if (hunt.phase === 'hunt') {
+    const sees = dist < 11 && lineOfSight(p, me), hears = noise > 0 && dist < noise;
+    if (sees || hears) {
+      b.calm = 4 + Math.random() * 2;
+      if (b.mode !== 'flee') { b.mode = 'flee'; b.repath = 0; if (dist < 10) play(squealBuf, 0.06 + 0.25 * (1 - dist / 10), 1.7 + Math.random() * 0.3); }
+    }
+  }
+  if (b.scared > 0) { b.scared -= dt; b.calm = Math.max(b.calm, 1); if (b.mode !== 'flee') { b.mode = 'flee'; b.repath = 0; } }
+  let speed;
+  if (b.mode === 'flee') {
+    b.calm -= dt; b.repath -= dt;
+    if (b.repath <= 0 || !b.path.length) { b.path = huntFleePath(b); b.repath = 0.7; }
+    b.stamina -= dt * 16; if (b.stamina <= 0) b.tired = true;
+    speed = (b.tired ? 2.0 : 3.25) * b.speedK;
+    if (b.calm <= 0) { b.mode = 'wander'; b.path = []; b.pause = 1 + Math.random() * 3; }
+  } else {
+    b.stamina += dt * 10; speed = 1.15;
+    if (!b.path.length) {
+      b.pause -= dt;
+      if (b.pause <= 0) {
+        const [tx, tz] = tileOf(p), d = bfs(tx, tz), opts = floorTiles().filter(([x, z]) => d[z][x] > 2 && d[z][x] < 9);
+        const pick = opts[Math.floor(Math.random() * opts.length)]; if (pick) b.path = pathBetween(p, tileCenter(...pick));
+        b.pause = 2 + Math.random() * 5;
+      }
+    }
+  }
+  if (b.stamina > 55) b.tired = false;
+  b.stamina = Math.max(0, Math.min(100, b.stamina));
+  let moving = false; const next = b.path[0];
+  if (next) {
+    const dx = next.x - p.x, dz = next.z - p.z, l = Math.hypot(dx, dz);
+    if (l < 0.12) b.path.shift();
+    else {
+      const st = Math.min(l, speed * dt); p.x += dx / l * st; p.z += dz / l * st; moving = true;
+      let dy = Math.atan2(dx, dz) - b.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.g.rotation.y += dy * Math.min(1, dt * 10);
+    }
+  }
+  const gph = b.gph, fast = speed > 2, ph = t * (fast ? 14 : 8) + b.speedK * 10;
+  const sw = moving ? Math.sin(ph) * (fast ? 0.8 : 0.4) : 0;
+  gph.legL.rotation.x = sw; gph.legR.rotation.x = -sw;
+  if (b.mode === 'flee' && moving) gph.armL.rotation.x = gph.armR.rotation.x = -2.3 + Math.sin(t * 12) * 0.3;   // arms up, panicking
+  else { gph.armL.rotation.x = -sw * 0.8; gph.armR.rotation.x = sw * 0.8; }
+  gph.head.rotation.y = moving ? 0 : Math.sin(t * 0.8 + b.speedK * 20) * 0.6;                                  // looking around
+  p.y = moving ? Math.abs(Math.sin(ph)) * 0.04 : 0;
+}
+function huntHowl() {
+  if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.howlCd > 0) return;
+  hunt.howlCd = HOWL_CD; hunt.howlT = HOWL_SHOW;
+  play(growlBuf, 3.5, 0.55); play(growlBuf, 2, 0.85);
+  camera.getWorldPosition(headPos);
+  for (const b of hunt.bots) if (b.alive && Math.hypot(b.g.position.x - headPos.x, b.g.position.z - headPos.z) < 12) b.scared = 2.5;
+  showMessage('HOWL!', 1, '#ff5040');
+}
+function huntGrab() {
+  if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.killing) return;
+  hunt.swipeT = 0.25; play(stepBuf, 0.8, 0.5);
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
+  let best = null, bd = 1.8;
+  for (const b of hunt.bots) {
+    if (!b.alive) continue;
+    const dx = b.g.position.x - headPos.x, dz = b.g.position.z - headPos.z, d = Math.hypot(dx, dz);
+    if (d < bd && (dx * tmpV.x + dz * tmpV.z) / Math.max(d, 0.01) > 0.5 && lineOfSight(headPos, b.g.position)) { bd = d; best = b; }
+  }
+  if (best) huntKill(best);
+}
+function huntKill(b) {
+  b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
+  hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3() };
+  play(squealBuf, 1.3, 1.1); play(growlBuf, 2, 1.2);
+  for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.8, 120);
+}
+function huntDetach(obj, vel) {
+  const wp = new THREE.Vector3(), wq = new THREE.Quaternion();
+  obj.getWorldPosition(wp); obj.getWorldQuaternion(wq);
+  level.add(obj); obj.position.copy(wp); obj.quaternion.copy(wq);
+  hunt.gibs.push({ obj, vel, spin: new THREE.Vector3(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5) });
+  obj.add(part(new THREE.SphereGeometry(0.07, 8, 6), goreMat, 0, 0, 0, 1, 0.4, 1));
+}
+function updateHuntKill(dt) {
+  const k = hunt.killing; if (!k) return;
+  k.t += dt;
+  const g = k.b.gph, grp = g.group, t = timer.getElapsed();
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
+  if (k.t < 1.7) {                                          // lifted up to your face and shaken
+    const lift = Math.min(1, k.t / 0.25);
+    const hold = new THREE.Vector3(headPos.x + tmpV.x * 0.85, headPos.y - 1.3, headPos.z + tmpV.z * 0.85);
+    grp.position.lerpVectors(k.from, hold, lift);
+    grp.rotation.set(0, Math.atan2(-tmpV.x, -tmpV.z), Math.sin(t * 28) * 0.35 * lift);
+    g.legL.rotation.x = Math.sin(t * 22) * 0.9; g.legR.rotation.x = -Math.sin(t * 22) * 0.9;
+    g.armL.rotation.x = -1 + Math.sin(t * 18) * 0.6; g.armR.rotation.x = -1 - Math.sin(t * 18) * 0.6;
+    const chest = grp.localToWorld(new THREE.Vector3(0, 0.95, 0.2));
+    if (k.stage === 0 && k.t > 0.3) { k.stage = 1; play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
+    if (GORE && k.stage === 1 && k.t > 0.95) {
+      k.stage = 2; play(splatBuf, 3, 0.7); play(squealBuf, 1.4, 1.3);
+      const side = new THREE.Vector3(-tmpV.z, 0, tmpV.x).multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6);
+      huntDetach(g.head, new THREE.Vector3(side.x, 3, side.z));
+      grp.add(part(new THREE.CylinderGeometry(0.09, 0.11, 0.05, 10), goreMat, 0, 1.25, 0.02));
+    }
+    if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 1.27, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
+    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); }
+  } else {
+    if (k.stage < 4) { k.stage = 4; k.vel.set(tmpV.x * 1.2, 0.5, tmpV.z * 1.2); }
+    k.vel.y -= 9.8 * dt; grp.position.addScaledVector(k.vel, dt);
+    grp.rotation.x = Math.max(-Math.PI / 2, grp.rotation.x - dt * 5); grp.rotation.z *= 0.9;
+    if (grp.position.y <= 0.3) {
+      grp.position.y = 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
+      g.legL.rotation.x = g.legR.rotation.x = 0;
+      if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); pool.scale.setScalar(1.8); level.add(pool); }
+      k.b.mark.visible = false; hunt.killing = null;
+      const left = hunt.bots.filter(b => b.alive).length;
+      if (left === 0) endHunt(true);
+      else showMessage(`Caught ${hunt.caught} of ${hunt.bots.length}`, 2, '#ff5040');
+    }
+  }
+}
+function updateHuntGibs(dt) {
+  for (const gib of hunt.gibs) {
+    if (gib.obj.position.y <= 0.08 && gib.vel.lengthSq() < 0.05) continue;
+    gib.vel.y -= 9.8 * dt; gib.obj.position.addScaledVector(gib.vel, dt);
+    gib.obj.rotation.x += gib.spin.x * dt; gib.obj.rotation.y += gib.spin.y * dt; gib.obj.rotation.z += gib.spin.z * dt;
+    const [tx, tz] = tileOf(gib.obj.position); if (isWall(tx, tz)) { gib.vel.x *= -0.4; gib.vel.z *= -0.4; gib.obj.position.addScaledVector(gib.vel, dt * 2); }
+    if (gib.obj.position.y < 0.08) { gib.obj.position.y = 0.08; gib.vel.multiplyScalar(0.35); gib.vel.y = Math.abs(gib.vel.y) * 0.3; gib.spin.multiplyScalar(0.5); }
+    if (GORE && Math.random() < 0.5) bleed(gib.obj.position, new THREE.Vector3(0, -1, 0), 1, 0.5, 0.5);
+  }
+}
+function endHunt(win) {
+  if (state !== 'hunt') return;
+  hunt.phase = 'over'; state = 'huntover';
+  const left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
+  if (win) { play(growlBuf, 3, 0.7); showMessage(`YOU CAUGHT EVERY GOPHER\nwith ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')} left\nTrigger or R = lobby`, 999, '#ff4040'); }
+  else { play(chimeBuf, 1, 0.75); showMessage(`TIME'S UP\n${left} gopher${left === 1 ? '' : 's'} got away\nTrigger or R = lobby`, 999, '#e8d77a'); }
+  restartSoon(10);
+}
+function huntKey(code) {
+  if (code === 'KeyQ') huntHowl();
+  if (code === 'KeyE') huntGrab();
+}
+function drawHuntWrist() {
+  const { g, c, tex } = wrist, left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = 'rgba(30,0,0,0.7)'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ff6a50'; g.font = 'bold 28px sans-serif'; g.textAlign = 'left';
+  g.fillText(`Gophers ${left}/${hunt.bots.length}`, 12, 34);
+  g.fillStyle = '#fff'; g.font = '22px sans-serif'; g.fillText(`${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}   Howl ${hunt.howlCd > 0 ? Math.ceil(hunt.howlCd) + 's' : 'READY'}`, 12, 68);
+  g.fillStyle = '#333'; g.fillRect(12, 92, 230, 18);
+  g.fillStyle = exhausted ? '#a33' : '#eee'; g.fillRect(12, 92, 230 * stamina / 100, 18);
+  tex.needsUpdate = true;
+}
+function updateHunt(dt) {
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
+  deskClaw.visible = !inVR;
+  let noise = 0;
+  if (hunt.phase === 'start') {
+    hunt.timer -= dt;
+    if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
+    const sec = Math.ceil(hunt.timer);
+    if (sec !== hunt.lastSec && sec > 0) { hunt.lastSec = sec; showMessage(`You are the monster.\nThe gophers are hiding... ${sec}`, 1.2, '#ff5040'); play(thumpBuf, 0.6, 0.8); }
+    blackVeil.material.opacity = 0.93;
+    if (hunt.timer <= 0) {
+      hunt.phase = 'hunt'; hunt.timer = HUNT_TIME; blackVeil.material.opacity = 0; redVeil.material.opacity = 0.2;
+      play(growlBuf, 3, 0.8);
+      showMessage(inVR ? 'HUNT THEM\nGrab gophers with your claws\nA or X = Howl' : 'HUNT THEM\nClick or E = grab · Q = Howl', 4, '#ff3030');
+    }
+  } else {
+    if (!hunt.killing) noise = updatePlayer(dt);
+    else if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
+  }
+  camera.getWorldPosition(headPos);
+  const me = new THREE.Vector3(headPos.x, 0, headPos.z);
+  if (hunt.phase === 'hunt') {
+    hunt.timer -= dt;
+    // A or X on either controller howls
+    const pressed = ['left', 'right'].some(sd => controllers[sd]?.userData.source?.gamepad?.buttons[4]?.pressed);
+    if (pressed && !hunt.btnPrev) huntHowl(); hunt.btnPrev = pressed;
+    // catch: walk into them, or touch them with a claw
+    if (!hunt.killing) for (const b of hunt.bots) {
+      if (!b.alive) continue;
+      const bp = b.g.position;
+      let hit = Math.hypot(bp.x - me.x, bp.z - me.z) < 0.7;
+      for (const sd of ['left', 'right']) {
+        if (hit || !paws[sd].visible) continue;
+        const pp = paws[sd].position;
+        if (Math.hypot(pp.x - bp.x, pp.z - bp.z) < 0.42 && pp.y < 1.9) hit = true;
+      }
+      if (hit) { huntKill(b); break; }
+    }
+    if (hunt.timer <= 0 && !hunt.killing) { endHunt(false); }
+  }
+  hunt.distT -= dt;
+  if (hunt.distT <= 0) { const [mx, mz] = tileOf(me); if (!isWall(mx, mz)) hunt.distM = bfs(mx, mz); hunt.distT = 0.4; }
+  for (const b of hunt.bots) if (b.alive) updateHuntBot(b, dt, t, me, noise);
+  updateHuntKill(dt);
+  updateHuntGibs(dt);
+  hunt.howlT = Math.max(0, hunt.howlT - dt); hunt.howlCd = Math.max(0, hunt.howlCd - dt);
+  for (const b of hunt.bots) {
+    b.mark.material.opacity = b.alive ? Math.min(1, hunt.howlT) * (0.75 + 0.25 * Math.sin(t * 8)) : 0;
+    b.mark.position.set(b.g.position.x, b.g.position.y + 0.9, b.g.position.z);
+    // only draw gophers you could actually see (saves a lot of work on Quest)
+    const d = Math.hypot(b.g.position.x - me.x, b.g.position.z - me.z);
+    b.g.visible = hunt.killing?.b === b || (d < 20 && (d < 3 || lineOfSight(me, b.g.position)));
+  }
+  // lights near you; they stutter now and then
+  poolTimer -= dt; if (poolTimer <= 0) { placePoolLights(headPos); poolTimer = 0.25; }
+  poolLights.forEach(l => { l.intensity = l.userData.on ? POOL_POWER * (hunt.map === 'hedge' ? 1.3 : 1) * (Math.random() < 0.008 ? 0.2 : 1) : 0; });
+  lampMats.forEach((m, i) => m.color.setScalar(0.95 - i * 0.03));
+  ambient.intensity = hunt.map === 'hedge' ? 0.55 : 0.45;
+  // a gopher's heartbeat gets louder as you close in
+  let nd = Infinity; for (const b of hunt.bots) if (b.alive) nd = Math.min(nd, Math.hypot(b.g.position.x - me.x, b.g.position.z - me.z));
+  hunt.heartT -= dt;
+  if (hunt.phase === 'hunt' && nd < 8 && hunt.heartT <= 0) { const k = 1 - nd / 8; play(thumpBuf, 0.15 + k * 0.6, 1.35); hunt.heartT = 0.9 - k * 0.55; }
+  // desktop claw swipe
+  hunt.swipeT = Math.max(0, hunt.swipeT - dt);
+  const sw = hunt.swipeT > 0 ? Math.sin((1 - hunt.swipeT / 0.25) * Math.PI) : 0;
+  deskClaw.position.set(0.24 - sw * 0.3, -0.24 + sw * 0.08, -0.45 - sw * 0.15); deskClaw.rotation.set(-0.35, sw * 0.6, sw * 0.5);
+  const left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
+  desktopHud.textContent = hunt.phase === 'start' ? 'Wait... the gophers are hiding' : `Gophers left ${left}/${hunt.bots.length}   Time ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}   Howl ${hunt.howlCd > 0 ? Math.ceil(hunt.howlCd) + 's' : 'READY (Q)'}   Stamina ${Math.round(stamina)}`;
+  drawHuntWrist();
+}
+
 function updateLobby(dt) {
   updatePlayer(dt);
   camera.getWorldPosition(headPos);
@@ -1854,7 +2446,7 @@ function updateLobby(dt) {
   lobbyFlames.forEach((f, i) => { f.scale.set(1 + Math.sin(tt * 13 + i) * 0.15, 0.75 + Math.random() * 0.45, 1); });
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   updateComputer(dt);
-  desktopHud.textContent = 'Lobby: walk into the NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
+  desktopHud.textContent = 'Lobby: walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -3575,7 +4167,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
@@ -4347,6 +4939,8 @@ function tick() {
   if (state === 'mine') updateMine(dt);
   if (state === 'gun') updateGunGame(dt);
   if (state === 'tag') updateTag(dt);
+  if (state === 'vote') updateVote(dt);
+  if (state === 'hunt' || state === 'huntover') updateHunt(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
   netUpdate(dt, timer.getElapsed());
@@ -4365,7 +4959,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, get mine() { return { oreNodes, mineInv, get mineCash() { return mineCash; }, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
