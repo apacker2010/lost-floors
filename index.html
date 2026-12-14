@@ -582,7 +582,7 @@ function furry(mesh) {
   if (FUR_SHELLS) for (const sm of shellMats) { const sh = new THREE.Mesh(mesh.geometry, sm); mesh.add(sh); }
   return mesh;
 }
-// Fur choices: 0 = brown (the Miner), 1 = grey. Same gopher, same face, teeth and hard hat.
+// Fur choices: 0 = brown (the Miner), 1 = grey. Same gopher, same face and teeth.
 const greyShellTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const img = g.createImageData(256, 256);
   for (let k = 0; k < img.data.length; k += 4) { const v = rnd(0.88, 1.0); img.data[k] = 104 * v; img.data[k + 1] = 106 * v; img.data[k + 2] = 112 * v; img.data[k + 3] = Math.random() * 255; }
@@ -648,20 +648,15 @@ function makeGopher(fur = 0) {
     const ear = part(S(0.034), skinPink, sx * 0.15, 0.085, -0.03, 0.75, 1, 0.45); ear.rotation.y = sx * 0.5; head.add(ear);   // little rounded ears
     head.add(part(S(0.022), lid, sx * 0.152, 0.085, -0.02, 0.55, 0.75, 0.3));                    // dark inner ear
     for (let k = 0; k < 3; k++) {                                                                // whiskers
-      const wk = part(new THREE.CylinderGeometry(0.0012, 0.0006, 0.16, 4), whiskM, sx * 0.1, -0.035 - k * 0.014, 0.21);
-      wk.rotation.set(0, 0, sx * (Math.PI / 2 - 0.15 + k * 0.15)); wk.position.x += sx * 0.07; head.add(wk);
+      const wk = part(new THREE.CylinderGeometry(0.0012, 0.0006, 0.08, 4), whiskM, sx * 0.1, -0.035 - k * 0.014, 0.21);
+      wk.rotation.set(0, 0, sx * (Math.PI / 2 - 0.15 + k * 0.15)); wk.position.x += sx * 0.035; head.add(wk);
     }
   }
   head.add(part(S(0.03), noseM, 0, -0.025, 0.258, 1.3, 0.8, 0.8));                            // nose
   for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.007, 6, 4), lid, sx * 0.012, -0.03, 0.283, 1, 0.6, 0.6));   // nostrils
   const toothGeo = new THREE.BoxGeometry(0.024, 0.06, 0.012), toothMat = new THREE.MeshStandardMaterial({ color: 0xe08a2a, roughness: 0.25 });
   head.add(part(toothGeo, toothMat, -0.013, -0.13, 0.222), part(toothGeo, toothMat, 0.013, -0.13, 0.222));
-  const hatM = new THREE.MeshStandardMaterial({ color: 0xf2b81c, roughness: 0.35 }), lampM = new THREE.MeshBasicMaterial({ color: 0xfff2c0 });
-  const dome = new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2); head.add(part(dome, hatM, 0, 0.1, -0.02, 1, 0.85, 1.12));
-  head.add(part(new THREE.CylinderGeometry(0.235, 0.235, 0.015, 28), hatM, 0, 0.105, 0.0, 1, 1, 1.12));          // brim
-  head.add(part(new THREE.BoxGeometry(0.015, 0.03, 0.4), hatM, 0, 0.25, -0.02, 1, 1, 1));                              // ridge
-  const lamp = part(new THREE.CylinderGeometry(0.032, 0.032, 0.04, 16), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.6, roughness: 0.4 }), 0, 0.16, 0.19); lamp.rotation.x = Math.PI / 2; head.add(lamp);
-  const lens = part(new THREE.CircleGeometry(0.026, 16), lampM, 0, 0.16, 0.212); head.add(lens);
+  // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
   const makeArm = (sx) => {                       // long arms, longer than the body: the hands reach the floor
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.24, 0.55, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
