@@ -602,10 +602,10 @@ const clawMat = new THREE.MeshStandardMaterial({ color: 0xd9ccb0, roughness: 0.3
 function makeGopher(fur = 0) {
   const g = new THREE.Group();
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
-  const profile = [[0.001, 0.3], [0.17, 0.33], [0.27, 0.42], [0.32, 0.58], [0.335, 0.75], [0.315, 0.92], [0.275, 1.08], [0.22, 1.21], [0.16, 1.3], [0.001, 1.35]]
+  const profile = [[0.001, 0.0], [0.17, 0.02], [0.25, 0.09], [0.28, 0.25], [0.29, 0.5], [0.3, 0.76], [0.32, 0.95], [0.33, 1.07], [0.33, 1.15], [0.27, 1.24], [0.16, 1.31], [0.001, 1.34]]   // upright, broad-shouldered, no legs: the body goes to the floor
     .map(([r, y]) => new THREE.Vector2(r, y));
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 28), furMat)); body.scale.z = 0.85;
-  const tummy = part(S(0.24), bellyMat, 0, 0.8, 0.19, 1.0, 1.4, 0.55);   // tan belly
+  const tummy = part(S(0.24), bellyMat, 0, 0.66, 0.2, 1.0, 1.9, 0.55);   // tan belly
   const head = new THREE.Group(); head.position.set(0, 1.44, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(part(S(0.19), furMat, 0, 0, 0, 1, 0.9, 1.1)));                              // skull
   head.add(furry(part(S(0.1), furMat, 0, -0.045, 0.16, 1, 0.85, 1)));                          // snout
@@ -627,13 +627,14 @@ function makeGopher(fur = 0) {
   const lamp = part(new THREE.CylinderGeometry(0.032, 0.032, 0.04, 16), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.6, roughness: 0.4 }), 0, 0.16, 0.19); lamp.rotation.x = Math.PI / 2; head.add(lamp);
   const lens = part(new THREE.CircleGeometry(0.026, 16), lampM, 0, 0.16, 0.212); head.add(lens);
   // arms: thick forearms, pink palms, long pale digging claws
-  const makeArm = (sx) => {
-    const pivot = new THREE.Group(); pivot.position.set(sx * 0.26, 1.13, 0.06);
-    const up = new THREE.CapsuleGeometry(0.06, 0.2, 4, 12); up.translate(0, -0.13, 0);
+  const makeArm = (sx) => {                       // long arms that hang to mid-thigh
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.33, 1.14, 0.02);
+    pivot.add(part(S(0.085), furMat, 0, 0, 0, 1, 0.9, 1));                                    // round shoulder
+    const up = new THREE.CapsuleGeometry(0.068, 0.42, 4, 12); up.translate(0, -0.25, 0);
     pivot.add(new THREE.Mesh(up, furMat));   // no fur shells on the small limbs: cheaper on Quest
-    pivot.add(part(S(0.055), skinPink, 0, -0.3, 0.02, 1.1, 0.6, 1.2));
+    pivot.add(part(S(0.06), skinPink, 0, -0.52, 0.02, 1.1, 0.65, 1.2));
     for (let k = 0; k < 5; k++) {
-      const cl = part(new THREE.ConeGeometry(0.009, 0.07, 6), clawMat, (k - 2) * 0.018, -0.34, 0.05);
+      const cl = part(new THREE.ConeGeometry(0.009, 0.07, 6), clawMat, (k - 2) * 0.019, -0.57, 0.05);
       cl.rotation.x = Math.PI * 0.8; pivot.add(cl);
     }
     return pivot;
@@ -647,8 +648,9 @@ function makeGopher(fur = 0) {
     return pivot;
   };
   const armL = makeArm(-1), armR = makeArm(1), legL = makeLeg(-1), legR = makeLeg(1);
+  legL.visible = legR.visible = false;            // no legs: it moves on its arms
   const tailGeo = new THREE.CylinderGeometry(0.012, 0.03, 0.26, 10); tailGeo.translate(0, 0.13, 0);
-  const tail = new THREE.Mesh(tailGeo, skinPink); tail.position.set(0, 0.4, -0.24); tail.rotation.x = -2.2;
+  const tail = new THREE.Mesh(tailGeo, skinPink); tail.position.set(0, 0.12, -0.25); tail.rotation.x = -2.0;
   const torso = new THREE.Group(); torso.add(body, tummy, tail);
   g.add(torso, head, armL, armR, legL, legR);
   [torso, head, armL, armR, legL, legR].forEach(mergeDeep);   // ~90 pieces down to ~25 draw calls per gopher
@@ -2332,7 +2334,7 @@ function huntHowl() {
   showMessage('HOWL!', 1, '#ff5040');
 }
 // rip parts off dead gophers: squeeze grip on a head, arm or leg (computer: E or click near a body)
-const RIP_KEYS = ['head', 'armL', 'armR', 'legL', 'legR'];
+const RIP_KEYS = ['head', 'armL', 'armR'];
 hunt.held = { left: null, right: null }; hunt.pawPrev = { left: new THREE.Vector3(), right: new THREE.Vector3() }; hunt.pawVel = { left: new THREE.Vector3(), right: new THREE.Vector3() };
 function corpseParts() {
   const out = [];
