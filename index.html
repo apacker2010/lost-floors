@@ -44,6 +44,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -1413,17 +1414,36 @@ function buildLobby() {
   });
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(9, 6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(fx, 0.01, fz - 5); lobby.add(rug);
-  const leather = std(0x5a2e1a, 0.45), cushion = std(0x6e3a22, 0.6);
+  const leather = std(0x4a2414, 0.5), cushion = std(0x5a2c18, 0.55), leatherCap = std(0x3e1e10, 0.5), pillowMat = std(0x8a6a40, 0.9);
+  photo(leather, 'leather_white', [2, 1], [0.42, 0.2, 0.11]);
+  photo(cushion, 'leather_white', [1, 1], [0.5, 0.25, 0.13]);
+  photo(leatherCap, 'leather_white', [0.4, 0.4], [0.36, 0.17, 0.09]);
+  photo(pillowMat, 'fabric_leather_02', [1, 1], [0.9, 0.75, 0.55]);
   const couch = (x, z, rot) => {
+    // a rounded leather sofa: padded frame, rolled arms, sagging seat cushions, tilted back cushions, turned legs, a throw pillow
     const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; lobby.add(g);
-    g.add(part(new THREE.BoxGeometry(2.8, 0.45, 1), leather, 0, 0.24, 0), part(new THREE.BoxGeometry(2.8, 0.7, 0.28), leather, 0, 0.75, -0.38));
-    g.add(part(new THREE.BoxGeometry(0.28, 0.72, 1), leather, -1.4, 0.36, 0), part(new THREE.BoxGeometry(0.28, 0.72, 1), leather, 1.4, 0.36, 0));
-    for (const dx of [-0.65, 0.65]) g.add(part(new THREE.BoxGeometry(1.2, 0.16, 0.75), cushion, dx, 0.54, 0.06));
-    for (const [dx, dz] of [[-1.3, -0.4], [1.3, -0.4], [-1.3, 0.4], [1.3, 0.4]]) g.add(part(new THREE.CylinderGeometry(0.04, 0.03, 0.08, 6), darkWood, dx, 0.04, dz));
-    const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.55 : 0.55, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.55 : 1.55;
+    const rb = (w, h, d, r, mat, px, py, pz, sag = 0) => {
+      const geo = new RoundedBoxGeometry(w, h, d, 3, r);
+      if (sag) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > h / 2 - r) { const u = p.getX(i) / (w / 2), v = p.getZ(i) / (d / 2); p.setY(i, p.getY(i) - sag * Math.max(0, 1 - u * u) * Math.max(0, 1 - v * v)); } geo.computeVertexNormals(); }
+      const m = part(geo, mat, px, py, pz); m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
+    };
+    rb(2.5, 0.3, 0.95, 0.06, leather, 0, 0.27, 0);                         // base frame
+    rb(2.5, 0.72, 0.22, 0.09, leather, 0, 0.7, -0.38);                    // back frame
+    for (const dx of [-0.6, 0.6]) {
+      rb(1.16, 0.2, 0.78, 0.08, cushion, dx, 0.51, 0.06, 0.035);          // seat cushions sag in the middle
+      rb(1.14, 0.52, 0.2, 0.09, cushion, dx, 0.84, -0.22, 0.03).rotation.x = -0.2;   // back cushions lean back
+    }
+    for (const sx of [-1, 1]) {
+      rb(0.24, 0.42, 0.95, 0.06, leather, sx * 1.27, 0.5, 0);
+      const roll = part(new THREE.CylinderGeometry(0.15, 0.15, 0.97, 20), leather, sx * 1.29, 0.73, 0); roll.rotation.x = Math.PI / 2; g.add(roll);
+      const cap = part(new THREE.CircleGeometry(0.15, 20), leatherCap, sx * 1.29, 0.73, 0.486); g.add(cap);
+      for (const dz of [-0.4, 0.4]) { const leg = part(new THREE.CylinderGeometry(0.045, 0.03, 0.12, 12), darkWood, sx * 1.15, 0.06, dz); g.add(leg); g.add(part(new THREE.SphereGeometry(0.05, 12, 8), darkWood, sx * 1.15, 0.11, dz)); }
+    }
+    const pillow = rb(0.42, 0.42, 0.13, 0.06, pillowMat, -0.85, 0.82, -0.08, 0); pillow.rotation.set(-0.35, 0.3, 0.12);
+    const hw = Math.abs(Math.cos(rot)) > 0.5 ? 1.45 : 0.55, hd = Math.abs(Math.cos(rot)) > 0.5 ? 0.55 : 1.45;
     lobbyBoxes.push([x - hw, x + hw, z - hd, z + hd, 1.0]);
   };
-  couch(fx, fz - 8, Math.PI);            // facing the fire
+  couch(fx, fz - 8, 0);                  // facing the fire
   couch(fx - 3.6, fz - 5, Math.PI / 2);
   couch(fx + 3.6, fz - 5, -Math.PI / 2);
   box(1.8, 0.42, 1, darkWood, fx, 0.21, fz - 5);
