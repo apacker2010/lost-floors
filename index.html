@@ -504,11 +504,17 @@ function furStrokes(g, w, h, colorFn, n = 9000) {
     g.strokeStyle = colorFn(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
   }
 }
-const furTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#7a4e26'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(23, 31)},${rnd(38, 50)}%,${rnd(24, 36)}%)`); }, [3, 3]);   // warm brown fur
-const bellyTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#d8b48a'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(28, 36)},${rnd(35, 50)}%,${rnd(60, 75)}%)`); }, [3, 3]);   // tan belly
-const furNormal = normalFrom(256, (g, w, h) => furStrokes(g, w, h, () => `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.6)`), [3, 3], 2.5);
+// fine, dense hair strands over soft light-and-dark patches (512 px)
+function furPaint(g, w, h, base, hue, sat, lit) { g.fillStyle = base; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 40; i++) { const x = Math.random() * w, y = Math.random() * h, r = 30 + Math.random() * 70, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.06)`); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  g.lineWidth = 0.9; g.lineCap = 'round';
+  for (let i = 0; i < 42000; i++) { const x = Math.random() * w, y = Math.random() * h, a = Math.PI / 2 + rnd(-0.25, 0.25), l = rnd(4, 9);
+    g.strokeStyle = `hsla(${rnd(...hue)},${rnd(...sat)}%,${rnd(...lit)}%,0.55)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); } }
+const furTex = canvasTex(512, 512, (g, w, h) => furPaint(g, w, h, '#6e4524', [22, 30], [38, 52], [20, 40]), [2.5, 2.5]);   // warm brown fur
+const bellyTex = canvasTex(512, 512, (g, w, h) => furPaint(g, w, h, '#d6b088', [28, 36], [35, 50], [60, 78]), [2.5, 2.5]);   // tan belly
+const furNormal = normalFrom(512, (g, w, h) => furStrokes(g, w, h, () => `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.5)`, 30000), [2.5, 2.5], 2.2);
 // soft, plush fur: a velvety sheen and gentle bumps
-const softFur = (map, sheen) => new THREE.MeshPhysicalMaterial({ map, normalMap: furNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 1, sheen: 0.55, sheenRoughness: 0.7, sheenColor: new THREE.Color(sheen) });
+const softFur = (map, sheen) => new THREE.MeshPhysicalMaterial({ map, normalMap: furNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.95, sheen: 0.55, sheenRoughness: 0.7, sheenColor: new THREE.Color(sheen) });
 const furMat = softFur(furTex, 0xc89a70);
 const bellyMat = softFur(bellyTex, 0xfff0dc);
 const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
@@ -583,19 +589,36 @@ const greyShellTex = (() => {
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
+// The body: fur and belly in ONE material, blended softly by position (no hard edge where the belly starts)
+function bodyBlendMat(furM, bellyM) {
+  const m = furM.clone(); m.userData.bellyMap = bellyM.map;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.bellyMap = { value: bellyM.map };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPos = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float bw = (1.0 - smoothstep(0.55, 1.0, length(vec2(vBodyPos.x / 0.21, (vBodyPos.y - 0.31) / 0.27)))) * smoothstep(0.02, 0.14, vBodyPos.z);
+        vec4 bc = texture2D(bellyMap, vMapUv);
+        diffuseColor.rgb = mix(diffuseColor.rgb, bc.rgb, bw);`);
+  };
+  m.customProgramCacheKey = () => 'gopherbody';
+  return m;
+}
+const bodyMat = bodyBlendMat(furMat, bellyMat);
 const FURS = [
-  { name: 'Brown', fur: furMat, belly: bellyMat, shells: shellMats },
+  { name: 'Brown', fur: furMat, belly: bellyMat, body: bodyMat, shells: shellMats },
   { name: 'Grey',
-    fur: softFur(canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#74767c'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(210, 230)},${rnd(4, 9)}%,${rnd(38, 52)}%)`); }, [3, 3]), 0xc8ccd4),
-    belly: softFur(canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#d4d5d8'; g.fillRect(0, 0, w, h); furStrokes(g, w, h, () => `hsl(${rnd(210, 230)},${rnd(3, 6)}%,${rnd(76, 86)}%)`); }, [3, 3]), 0xffffff),
+    fur: softFur(canvasTex(512, 512, (g, w, h) => furPaint(g, w, h, '#6c6e74', [210, 230], [4, 9], [34, 54]), [2.5, 2.5]), 0xc8ccd4),
+    belly: softFur(canvasTex(512, 512, (g, w, h) => furPaint(g, w, h, '#d0d1d4', [210, 230], [3, 6], [74, 88]), [2.5, 2.5]), 0xffffff),
     shells: shellMats.map((sm, n) => { const i = n + 1, m = new THREE.MeshStandardMaterial({ map: greyShellTex, alphaTest: sm.alphaTest, roughness: 1, color: sm.color.clone() });
       m.onBeforeCompile = sm.onBeforeCompile; m.customProgramCacheKey = () => 'furshell' + i; return m; }) },
 ];
+FURS[1].body = bodyBlendMat(FURS[1].fur, FURS[1].belly);
 // swap a gopher's (or paw's) fur to another choice
 function refur(root, to) {
   const T = FURS[to] || FURS[0];
   root.traverse(o => { if (!o.isMesh) return; for (const F of FURS) {
-    if (o.material === F.fur) o.material = T.fur; else if (o.material === F.belly) o.material = T.belly;
+    if (o.material === F.fur) o.material = T.fur; else if (o.material === F.belly) o.material = T.belly; else if (o.material === F.body) o.material = T.body;
     else { const k = F.shells.indexOf(o.material); if (k >= 0) o.material = T.shells[k]; } } });
 }
 const skinPink = new THREE.MeshStandardMaterial({ color: 0xb98a80, roughness: 0.55 });
@@ -609,20 +632,28 @@ function makeGopher(fur = 0) {
   // a soft, round egg of a body that flows up into the head (smoothed with a spline, no flat sides), no legs
   const ctrl = [[0.001, 0.0], [0.15, 0.012], [0.235, 0.05], [0.285, 0.12], [0.305, 0.21], [0.3, 0.32], [0.28, 0.43], [0.245, 0.53], [0.2, 0.62], [0.14, 0.69], [0.07, 0.735], [0.001, 0.75]];
   const profile = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
-  const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), furMat)); body.scale.z = 0.85;
-  const tummy = part(S(0.22), bellyMat, 0, 0.3, 0.17, 1.0, 1.15, 0.6);   // tan belly
+  const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), bodyMat)); body.scale.z = 0.85;   // the belly is blended into this material
   const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(part(S(0.19), furMat, 0, 0, 0, 1, 0.9, 1.1)));                              // skull
   head.add(furry(part(S(0.1), furMat, 0, -0.045, 0.16, 1, 0.85, 1)));                          // snout
   for (const sx of [-1, 1]) head.add(furry(part(S(0.085), bellyMat, sx * 0.12, -0.07, 0.07, 0.9, 0.85, 1.1))); // stuffed cheek pouches
   // the miner: small shiny eyes, pink nose, orange incisors, and a yellow hard hat with a headlamp
-  const eye = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.05 }), glint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eye = new THREE.MeshPhysicalMaterial({ color: 0x1a0c06, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.03 }), glint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lid = new THREE.MeshStandardMaterial({ color: 0x2a1a14, roughness: 0.8 }), noseM = new THREE.MeshPhysicalMaterial({ color: 0x7a4a48, roughness: 0.35, clearcoat: 0.6 });
+  const whiskM = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.5 });
   for (const sx of [-1, 1]) {
-    head.add(part(S(0.028), eye, sx * 0.095, 0.035, 0.165, 1, 1, 0.6));
-    head.add(part(new THREE.SphereGeometry(0.006, 6, 4), glint, sx * 0.095 + 0.008, 0.045, 0.183));
-    head.add(part(S(0.03), skinPink, sx * 0.15, 0.08, -0.03, 0.7, 1, 0.5));                  // tiny ears
+    head.add(part(S(0.03), eye, sx * 0.095, 0.035, 0.162, 1, 1, 0.7));                           // wet, glossy eye
+    const ring = part(new THREE.TorusGeometry(0.03, 0.006, 6, 18), lid, sx * 0.095, 0.035, 0.168); ring.rotation.y = sx * 0.5; head.add(ring);   // eyelid rim
+    head.add(part(new THREE.SphereGeometry(0.006, 6, 4), glint, sx * 0.095 + 0.009, 0.046, 0.184));
+    const ear = part(S(0.034), skinPink, sx * 0.15, 0.085, -0.03, 0.75, 1, 0.45); ear.rotation.y = sx * 0.5; head.add(ear);   // little rounded ears
+    head.add(part(S(0.022), lid, sx * 0.152, 0.085, -0.02, 0.55, 0.75, 0.3));                    // dark inner ear
+    for (let k = 0; k < 3; k++) {                                                                // whiskers
+      const wk = part(new THREE.CylinderGeometry(0.0012, 0.0006, 0.16, 4), whiskM, sx * 0.1, -0.035 - k * 0.014, 0.21);
+      wk.rotation.set(0, 0, sx * (Math.PI / 2 - 0.15 + k * 0.15)); wk.position.x += sx * 0.07; head.add(wk);
+    }
   }
-  head.add(part(S(0.03), skinPink, 0, -0.025, 0.26, 1.3, 0.8, 0.8));                       // nose
+  head.add(part(S(0.03), noseM, 0, -0.025, 0.258, 1.3, 0.8, 0.8));                            // nose
+  for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.007, 6, 4), lid, sx * 0.012, -0.03, 0.283, 1, 0.6, 0.6));   // nostrils
   const toothGeo = new THREE.BoxGeometry(0.024, 0.06, 0.012), toothMat = new THREE.MeshStandardMaterial({ color: 0xe08a2a, roughness: 0.25 });
   head.add(part(toothGeo, toothMat, -0.013, -0.13, 0.222), part(toothGeo, toothMat, 0.013, -0.13, 0.222));
   const hatM = new THREE.MeshStandardMaterial({ color: 0xf2b81c, roughness: 0.35 }), lampM = new THREE.MeshBasicMaterial({ color: 0xfff2c0 });
@@ -635,9 +666,11 @@ function makeGopher(fur = 0) {
   const makeArm = (sx) => {                       // long arms, longer than the body: the hands reach the floor
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.24, 0.55, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     pivot.add(part(S(0.09), furMat, 0, -0.02, 0, 1, 1, 1));                                     // round shoulder
-    const up = new THREE.CapsuleGeometry(0.068, 0.82, 4, 12); up.translate(0, -0.46, 0);
-    pivot.add(new THREE.Mesh(up, furMat));   // no fur shells on the small limbs: cheaper on Quest
-    pivot.add(part(S(0.065), skinPink, 0, -0.93, 0.03, 1.1, 0.65, 1.25));
+    // tapered arm: thick at the shoulder, a bulge for the forearm, slim at the wrist
+    const armPts = [[0.001, -0.9], [0.045, -0.89], [0.052, -0.84], [0.06, -0.7], [0.066, -0.56], [0.058, -0.45], [0.066, -0.32], [0.075, -0.16], [0.08, -0.04], [0.001, 0.02]].map(([r, y]) => new THREE.Vector2(r, y));
+    pivot.add(new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(armPts).getPoints(24), 16), furMat));
+    pivot.add(part(S(0.062), skinPink, 0, -0.93, 0.025, 1.15, 0.6, 1.2));                         // palm
+    for (let k = 0; k < 4; k++) pivot.add(part(S(0.02), skinPink, (k - 1.5) * 0.024, -0.955, 0.065, 1, 0.8, 1.3));   // fingers
     for (let k = 0; k < 5; k++) {
       const cl = part(new THREE.ConeGeometry(0.009, 0.07, 6), clawMat, (k - 2) * 0.02, -0.98, 0.06);
       cl.rotation.x = Math.PI * 0.8; pivot.add(cl);
@@ -656,7 +689,7 @@ function makeGopher(fur = 0) {
   legL.visible = legR.visible = false;            // no legs: it moves on its arms
   const tailGeo = new THREE.CylinderGeometry(0.012, 0.03, 0.26, 10); tailGeo.translate(0, 0.13, 0);
   const tail = new THREE.Mesh(tailGeo, skinPink); tail.position.set(0, 0.12, -0.25); tail.rotation.x = -2.0;
-  const torso = new THREE.Group(); torso.add(body, tummy, tail);
+  const torso = new THREE.Group(); torso.add(body, tail);
   g.add(torso, head, armL, armR, legL, legR);
   [torso, head, armL, armR, legL, legR].forEach(mergeDeep);   // ~90 pieces down to ~25 draw calls per gopher
   g.traverse(o => { if (o.isMesh && !shellMats.includes(o.material)) o.castShadow = true; });
