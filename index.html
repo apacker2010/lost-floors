@@ -1816,8 +1816,8 @@ function buildLobby() {
       for (let x = LX0 + 2; x < LX1 - 1; x += 3.5) add(collarM, new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.08, 12).rotateZ(Math.PI / 2).translate(x, y, z));
     };
     // as big as the room allows: ~2 m wide, bottoms still well above the door signs
-    runZ(LX0 + 2.1, 0, 1.05, pipeM); runZ(LX1 - 2.1, 0, 1.05, darkPipeM);
-    runZ(cx - 5, 0, 0.75, darkPipeM); runZ(cx + 5, 0, 0.9, pipeM);
+    runZ(LX0 + 2.1, 0, 0.8, pipeM); runZ(LX1 - 2.1, 0, 0.8, darkPipeM);
+    runZ(cx - 5, 0, 0.58, darkPipeM); runZ(cx + 5, 0, 0.7, pipeM);
     for (const [mat, geos] of byMat) { const m = new THREE.Mesh(mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = true; lobby.add(m); }
   }
   // the fireplace on the back wall
