@@ -598,7 +598,7 @@ function bodyBlendMat(furM, bellyM) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPos = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float bw = (1.0 - smoothstep(0.55, 1.0, length(vec2(vBodyPos.x / 0.21, (vBodyPos.y - 0.31) / 0.27)))) * smoothstep(0.02, 0.14, vBodyPos.z);
+        float bw = (1.0 - smoothstep(0.55, 1.0, length(vec2(vBodyPos.x / 0.14, (vBodyPos.y - 0.31) / 0.27)))) * smoothstep(0.02, 0.14, vBodyPos.z);
         vec4 bc = texture2D(bellyMap, vMapUv);
         diffuseColor.rgb = mix(diffuseColor.rgb, bc.rgb, bw);`);
   };
@@ -630,8 +630,8 @@ const clawMat = new THREE.MeshStandardMaterial({ color: 0xd9ccb0, roughness: 0.3
 function makeGopher(fur = 0) {
   const g = new THREE.Group();
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
-  // a soft, round egg of a body that flows up into the head (smoothed with a spline, no flat sides), no legs
-  const ctrl = [[0.001, 0.0], [0.15, 0.012], [0.235, 0.05], [0.285, 0.12], [0.305, 0.21], [0.3, 0.32], [0.28, 0.43], [0.245, 0.53], [0.2, 0.62], [0.14, 0.69], [0.07, 0.735], [0.001, 0.75]];
+  // a soft, skinny oval body that flows up into the head (smoothed with a spline, no flat sides), no legs
+  const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];   // skinny oval
   const profile = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), bodyMat)); body.scale.z = 0.85;   // the belly is blended into this material
   const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
@@ -660,7 +660,7 @@ function makeGopher(fur = 0) {
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
   const makeArm = (sx) => {                       // long arms, longer than the body: the hands reach the floor
-    const pivot = new THREE.Group(); pivot.position.set(sx * 0.24, 0.55, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.17, 0.55, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
     const armGeo = new THREE.CapsuleGeometry(0.068, 0.84, 8, 18); armGeo.translate(0, -0.46, 0); armGeo.scale(1.1, 1, 0.85);
     pivot.add(new THREE.Mesh(armGeo, furMat));
@@ -1493,7 +1493,7 @@ function updateDeath(dt) {
     }
     if (GORE && d.stage === 4 && d.t > 3.1) {        // 6. then an arm
       d.stage = 5; play(splatBuf, 2.5, 1);
-      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.24, 0.55, 0.02); g.group.add(st); }
+      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.17, 0.55, 0.02); g.group.add(st); }
     }
     if (d.t >= 3.8 && d.stage < 6) {                 // 7. dropped in a growing pool
       d.stage = 6;
@@ -2452,7 +2452,7 @@ function updateHuntKill(dt) {
       neckStump(grp);
     }
     if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
-    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.24, 0.55, 0.02); grp.add(st); }
+    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.17, 0.55, 0.02); grp.add(st); }
   } else {
     if (k.stage < 4) { k.stage = 4; k.vel.set(tmpV.x * 1.2, 0.5, tmpV.z * 1.2); }
     k.vel.y -= 9.8 * dt; grp.position.addScaledVector(k.vel, dt);
