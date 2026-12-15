@@ -1791,10 +1791,11 @@ function buildLobby() {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH), mat); m.position.set(x, LH / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
     const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.04), std(0x55534f, 0.8)); base.position.set(x, 0.06, z); base.rotation.y = ry; base.translateZ(0.02); lobby.add(base);
   });
-  // ceiling with heavy timber beams
-  const ceilM = std(0x4a3626, 0.9); photo(ceilM, 'wood_planks', [W / 2, D / 2], [0.6, 0.5, 0.42]);
+  // concrete ceiling with concrete beams, same as the walls
+  const ceilM = std(0xb4b4b2, 0.95); photo(ceilM, 'concrete_wall_006', [W / 3, D / 3], [1.25, 1.24, 1.2]);   // same concrete as the walls
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilM); ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, LH, cz); lobby.add(ceil);
-  const beamM = std(0x3a2616, 0.7); photo(beamM, 'rough_wood', [6, 0.3], [0.8, 0.7, 0.6]);
+  const beamM = std(0xb4b4b2, 0.95); photo(beamM, 'concrete_wall_006', [6, 0.3], [1.15, 1.14, 1.1]);
+  const benchWood = std(0x3a2616, 0.7); photo(benchWood, 'rough_wood', [6, 0.3], [0.8, 0.7, 0.6]);   // benches keep the old wood
   for (let x = LX0 + 3; x < LX1; x += 4.5) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.45, D), beamM); b.position.set(x, LH - 0.22, cz); lobby.add(b); }
   // stone pillars along the side walls
   const stone = std(0x77706a, 0.95); photo(stone, 'rock_wall_10', [0.6, 2.5], [1, 1, 1]);
@@ -1996,7 +1997,7 @@ function buildLobby() {
   const bench = (x, z, alongZ) => {
     const geos = [new THREE.BoxGeometry(1.8, 0.07, 0.42).translate(0, 0.45, 0), new THREE.BoxGeometry(1.8, 0.3, 0.05).translate(0, 0.72, -0.2)];
     for (const lx of [-0.75, 0.75]) geos.push(new THREE.BoxGeometry(0.07, 0.42, 0.38).translate(lx, 0.21, 0), new THREE.BoxGeometry(0.07, 0.5, 0.05).translate(lx, 0.62, -0.2));
-    const b = new THREE.Mesh(mergeGeometries(geos), beamM); b.position.set(x, 0, z); b.rotation.y = alongZ; lobby.add(b);
+    const b = new THREE.Mesh(mergeGeometries(geos), benchWood); b.position.set(x, 0, z); b.rotation.y = alongZ; lobby.add(b);
     const hz = Math.abs(Math.sin(alongZ)) > 0.5, bx = hz ? [x - 0.25, x + 0.25, z - 0.9, z + 0.9, 0.5] : [x - 0.9, x + 0.9, z - 0.25, z + 0.25, 0.5]; lobbyBoxes.push(bx);
     real('painted_wooden_bench', lobby, x, 0, z, alongZ, { inst: true, scale: 1.25, hide: [b], box: bx, onLoad: () => { bx[4] = 0.5; } });
   };
