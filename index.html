@@ -1804,21 +1804,21 @@ function buildLobby() {
     const pipeM = std(0x8a8d90, 0.45, 0.7); photo(pipeM, 'rusty_painted_metal', [1, 4], [0.85, 0.85, 0.85]);
     const darkPipeM = std(0x3c3f42, 0.5, 0.6), collarM = std(0x5a5d60, 0.4, 0.8);
     const byMat = new Map(), add = (mat, geo) => { if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(geo); };
-    const runZ = (x, y, r, mat) => { r *= 2; y -= r / 2;                // thick pipes (Andrew)                      // a pipe from the front wall to the back wall
+    const runZ = (x, y, r, mat) => { r *= 3; y -= r * 0.6;              // thick pipes: 3x (Andrew)                      // a pipe from the front wall to the back wall
       add(mat, new THREE.CylinderGeometry(r, r, D, 12).rotateX(Math.PI / 2).translate(x, y, cz));
       for (let z = LZ0 + 2; z < LZ1 - 1; z += 3) {
         add(collarM, new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.08, 12).rotateX(Math.PI / 2).translate(x, y, z));
         add(collarM, new THREE.BoxGeometry(0.025, LH - y - r, 0.025).translate(x, (LH + y + r) / 2, z));   // hanger rod
       }
     };
-    const runX = (z, y, r, mat) => { r *= 2; y -= r / 2;                // thick pipes (Andrew)                      // a pipe across the room
+    const runX = (z, y, r, mat) => { r *= 3; y -= r * 0.6;              // thick pipes: 3x (Andrew)                      // a pipe across the room
       add(mat, new THREE.CylinderGeometry(r, r, W, 12).rotateZ(Math.PI / 2).translate(cx, y, z));
       for (let x = LX0 + 2; x < LX1 - 1; x += 3.5) add(collarM, new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.08, 12).rotateZ(Math.PI / 2).translate(x, y, z));
     };
-    runZ(LX0 + 1.4, LH - 0.75, 0.16, pipeM); runZ(LX0 + 1.85, LH - 0.7, 0.07, darkPipeM); runZ(LX0 + 2.1, LH - 0.7, 0.05, pipeM);
-    runZ(LX1 - 1.6, LH - 0.8, 0.2, pipeM); runZ(LX1 - 2.1, LH - 0.7, 0.06, darkPipeM);
+    runZ(LX0 + 1.2, LH - 0.75, 0.16, pipeM); runZ(LX0 + 2.5, LH - 0.7, 0.07, darkPipeM); runZ(LX0 + 3.2, LH - 0.7, 0.05, pipeM);
+    runZ(LX1 - 1.4, LH - 0.8, 0.2, pipeM); runZ(LX1 - 2.8, LH - 0.7, 0.06, darkPipeM);
     runZ(cx - 3, LH - 0.65, 0.1, darkPipeM); runZ(cx + 4, LH - 0.68, 0.12, pipeM);
-    runX(LZ0 + 3, LH - 0.95, 0.09, pipeM); runX(LZ1 - 6, LH - 0.95, 0.11, darkPipeM); runX(cz, LH - 1.0, 0.06, pipeM);
+    runX(LZ0 + 3, LH - 1.35, 0.09, pipeM); runX(LZ1 - 6, LH - 1.4, 0.11, darkPipeM); runX(cz, LH - 1.4, 0.06, pipeM);
     for (const [mat, geos] of byMat) { const m = new THREE.Mesh(mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = true; lobby.add(m); }
   }
   // the fireplace on the back wall
