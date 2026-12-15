@@ -2253,43 +2253,62 @@ function setMonsterHands(M) {
   deskClaw.clear(); const d = get(M.id + 'D', mkR); deskClaw.add(d); deskClaw.scale.setScalar(M.id === 'reaper' ? 0.8 : M.id === 'stalker' ? 1.7 : 1.2);
 }
 
-// full-body statues for the Monster Den
-function makeReaperBody() {
-  const g = new THREE.Group();
-  const pts = [[0.55, 0], [0.5, 0.3], [0.42, 0.9], [0.33, 1.5], [0.3, 1.85], [0.34, 2.0], [0.2, 2.12], [0.001, 2.16]].map(([r, y]) => new THREE.Vector2(r, y));
-  const robe = new THREE.LatheGeometry(pts, 28), pos = robe.attributes.position;
-  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0.05) pos.setY(i, Math.random() * 0.3);   // torn hem
-  robe.computeVertexNormals(); g.add(new THREE.Mesh(robe, robeM));
-  const hood = part(new THREE.SphereGeometry(0.26, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.72), robeM, 0, 2.32, -0.02, 1, 1.25, 1.15); hood.rotation.x = -1.1; g.add(hood);
-  g.add(part(new THREE.SphereGeometry(0.2, 12, 10), new THREE.MeshBasicMaterial({ color: 0x000000 }), 0, 2.3, -0.02, 1, 1.2, 1));   // darkness inside the hood
-  const skull = new THREE.Group(); skull.position.set(0, 2.27, 0.1); g.add(skull);
-  skull.add(part(new THREE.SphereGeometry(0.11, 14, 10), boneMat, 0, 0.02, 0, 0.9, 1.05, 1));
-  skull.add(part(new THREE.SphereGeometry(0.07, 10, 8), boneMat, 0, -0.08, 0.02, 0.85, 0.7, 0.9));
-  for (const sx of [-1, 1]) { skull.add(part(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0x050000 }), sx * 0.04, 0.03, 0.085, 1, 1.1, 0.6)); skull.add(part(new THREE.SphereGeometry(0.011, 6, 4), redEyeM, sx * 0.04, 0.03, 0.1)); }
-  for (let k = 0; k < 6; k++) skull.add(part(new THREE.BoxGeometry(0.01, 0.02, 0.01), boneMat, (k - 2.5) * 0.012, -0.11, 0.075));
-  // sleeves and hands: one reaching out, one gripping the scythe
-  for (const [sx, rx] of [[-1, -1.1], [1, -0.4]]) {
-    const arm = new THREE.Group(); arm.position.set(sx * 0.3, 1.95, 0); arm.rotation.set(rx, 0, sx * 0.15); g.add(arm);
-    arm.add(part(new THREE.CylinderGeometry(0.06, 0.13, 0.7, 12, 1, true), robeM, 0, -0.35, 0));
-    const h = sx < 0 ? makeBoneHand() : new THREE.Group(); h.scale.setScalar(1.6); h.position.y = -0.72; h.rotation.x = -Math.PI / 2; arm.add(h);
+// the monsters are twisted, swollen gophers: same body plan as the players, but huge, thick, rotten and hunched
+const mangyFur = new THREE.MeshPhysicalMaterial({ color: 0x55504a, map: skinTex, normalMap: skinNormal, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.85, sheen: 0.4, sheenColor: new THREE.Color(0x3a3430) });
+const rotSkinM = new THREE.MeshStandardMaterial({ color: 0x8a6a62, map: skinTex, normalMap: skinNormal, roughness: 0.4 });
+const mangyBody = bodyBlendMat(mangyFur, rotSkinM);
+const mawM = new THREE.MeshBasicMaterial({ color: 0x250202 }), fangM = new THREE.MeshStandardMaterial({ color: 0xd8c890, roughness: 0.3 });
+const STATUE_SCALE = 2.5;   // ~2.4 m tall
+function makeMonsterGopher(id) {
+  const G = makeGopher(1), g = G.group; g.scale.setScalar(STATUE_SCALE);
+  const torso = g.children[0], { head, armL, armR } = G;
+  g.traverse(o => {
+    if (!o.isMesh) return; const m = o.material, hex = m.color?.getHex?.();
+    if (FURS.some(F => F.fur === m)) o.material = mangyFur;
+    else if (FURS.some(F => F.body === m)) o.material = mangyBody;
+    else if (FURS.some(F => F.belly === m)) o.material = rotSkinM;
+    else if (hex === 0x1a0c06 || (m.isMeshBasicMaterial && hex === 0xffffff)) o.material = redEyeM;   // red eyes
+  });
+  torso.scale.set(1.45, 1.12, 1.45);                       // swollen, thick body
+  head.position.set(0, 0.9, 0.1); head.scale.set(1.25, 1.5, 1.4); head.rotation.set(0.3, 0, 0.32);   // stretched skull, cocked to one side
+  // a jaw that hangs open, full of fangs, and long yellow incisors
+  head.add(part(new THREE.SphereGeometry(0.085, 14, 10), mawM, 0, -0.14, 0.16, 1.25, 0.9, 0.7));
+  for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2, f = part(new THREE.ConeGeometry(0.009, 0.05, 5), fangM, Math.cos(a) * 0.085, -0.14 + Math.sin(a) * 0.065, 0.2); f.rotation.z = a + Math.PI / 2; head.add(f); }
+  for (const sx of [-1, 1]) head.add(part(new THREE.BoxGeometry(0.028, 0.15, 0.014), fangM, sx * 0.016, -0.2, 0.225));
+  // ribs showing through the rotten belly, blood, and a ridge of bone spikes down the back
+  for (let k = 0; k < 4; k++) { const r = part(new THREE.TorusGeometry(0.15 - k * 0.012, 0.008, 5, 16, Math.PI * 0.7), boneMat, 0, 0.5 - k * 0.07, 0.04, 1, 1, 0.8); r.rotation.set(Math.PI / 2, 0, Math.PI * 0.15); torso.add(r); }
+  for (let k = 0; k < 6; k++) torso.add(part(new THREE.SphereGeometry(0.02 + Math.random() * 0.02, 6, 4), bloodM, (Math.random() - 0.5) * 0.22, 0.2 + Math.random() * 0.4, 0.2, 1, 1.6, 0.12));
+  for (let k = 0; k < 6; k++) { const c = part(new THREE.ConeGeometry(0.02, 0.09 - k * 0.008, 6), boneMat, 0, 0.68 - k * 0.1, -0.17 + k * 0.012); c.rotation.x = -1.2; torso.add(c); }
+  // thick arms hanging forward like it's reaching for you
+  for (const [arm, sx] of [[armL, -1], [armR, 1]]) {
+    arm.position.set(sx * 0.24, 0.63, 0.04); arm.rotation.set(-0.75, 0, sx * 0.55);
+    arm.children.forEach(c => c.scale.set(1.6, 0.8, 1.6));
   }
-  const sc = makeScytheHand(); sc.scale.setScalar(1.55); sc.position.set(0.42, 1.25, 0.32); sc.rotation.y = 0.3; g.add(sc);
-  return g;
+  return { G, g, head, torso };
+}
+function armWeapon(arm, mk, s) {
+  arm.children.forEach(c => { if (c.material === clawMat) c.visible = false; });   // the gopher's own little claws go
+  const w = mk(); w.scale.setScalar(s); w.position.y = -0.78; w.rotation.x = -Math.PI / 2; arm.add(w); return w;
 }
 function makeMonsterStatue(i) {
-  const id = MONSTERS[i].id;
-  let g;
-  if (id === 'reaper') g = makeReaperBody();
-  else {
-    const m = makeMonster(); g = m.group;
-    g.traverse(o => { if (o.isMesh && o.material.color?.getHex?.() === 0xfff6e0) { o.material = redEyeM; o.scale.multiplyScalar(1.7); } });   // red eyes
-    m.armL.rotation.x = -0.45; m.armR.rotation.x = -0.85; m.armL.userData.elbow.rotation.x = -0.7; m.armR.userData.elbow.rotation.x = -0.35;
-    m.head.rotation.set(0.25, 0, 0.35);                                          // head cocked to one side
-    const swap = (arm, mk, s = 1.5) => { const el = arm.userData.elbow, hand = el.children.find(c => c.isGroup); if (hand) el.remove(hand); const w = mk(); w.scale.setScalar(s); w.position.y = -0.62; w.rotation.x = -Math.PI / 2; el.add(w); };
-    if (id === 'butcher') { swap(m.armR, makeKnifeHand, 1.6); g.add(part(new THREE.BoxGeometry(0.34, 0.75, 0.02), new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.9 }), 0, 1.55, 0.13)); for (let k = 0; k < 7; k++) g.add(part(new THREE.SphereGeometry(0.03 + Math.random() * 0.04, 6, 4), bloodM, (Math.random() - 0.5) * 0.28, 1.25 + Math.random() * 0.6, 0.14, 1, 1.4, 0.2)); }
-    if (id === 'impaler') { swap(m.armL, makeSpikeHand); swap(m.armR, makeSpikeHand); for (let k = 0; k < 9; k++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.3 + Math.random() * 0.25, 6), rustM); const dir = new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.6 + Math.random(), -1).normalize(); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); c.position.set((Math.random() - 0.5) * 0.3, 1.7 + Math.random() * 0.35, -0.08).addScaledVector(dir, 0.15); g.add(c); } }
-    if (id === 'crusher') { swap(m.armR, makeHammerHand, 1.8); g.scale.setScalar(1.08); for (const sx of [-1, 1]) g.add(part(new THREE.BoxGeometry(0.16, 0.05, 0.2), ironM, sx * 0.26, 2.15, 0)); g.add(part(new THREE.BoxGeometry(0.2, 0.06, 0.04), ironM, 0, 2.31, 0.2)); }
-    if (id === 'stalker') for (const arm of [m.armL, m.armR]) swap(arm, makeClaw, 1.7);
+  const id = MONSTERS[i].id, { G, g, head, torso } = makeMonsterGopher(id);
+  if (id === 'stalker') { armWeapon(G.armL, makeClaw, 1.3); armWeapon(G.armR, makeClaw, 1.3); }
+  if (id === 'butcher') { armWeapon(G.armL, makeClaw, 1.2); armWeapon(G.armR, makeKnifeHand, 0.95); torso.add(part(new THREE.BoxGeometry(0.3, 0.42, 0.02), new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.9 }), 0, 0.36, 0.205)); for (let k = 0; k < 6; k++) torso.add(part(new THREE.SphereGeometry(0.025 + Math.random() * 0.03, 6, 4), bloodM, (Math.random() - 0.5) * 0.24, 0.2 + Math.random() * 0.35, 0.215, 1, 1.4, 0.2)); }
+  if (id === 'impaler') { armWeapon(G.armL, makeSpikeHand, 1.1); armWeapon(G.armR, makeSpikeHand, 1.1); for (let k = 0; k < 10; k++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.12 + Math.random() * 0.12, 6), rustM); const dir = new THREE.Vector3((Math.random() - 0.5) * 1.6, Math.random() * 0.8, -1).normalize(); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); c.position.set((Math.random() - 0.5) * 0.3, 0.3 + Math.random() * 0.4, -0.1).addScaledVector(dir, 0.12); torso.add(c); } }
+  if (id === 'crusher') { armWeapon(G.armL, makeClaw, 1.2); armWeapon(G.armR, makeHammerHand, 1.15); g.scale.multiplyScalar(1.08); for (const sx of [-1, 1]) torso.add(part(new THREE.BoxGeometry(0.12, 0.03, 0.14), ironM, sx * 0.13, 0.66, 0)); head.add(part(new THREE.BoxGeometry(0.22, 0.04, 0.03), ironM, 0, 0.06, 0.17)); }
+  if (id === 'reaper') {
+    // a gopher skull in a torn black robe, holding a scythe
+    head.traverse(o => { if (!o.isMesh) return; if (o.material === redEyeM) o.material = mawM; else if (o.material !== mawM && o.material !== fangM) o.material = boneMat; });   // empty eye sockets
+    for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.012, 6, 4), redEyeM, sx * 0.095, 0.035, 0.185));   // tiny red lights deep inside
+    torso.visible = false;
+    const pts = [[0.36, 0], [0.34, 0.15], [0.3, 0.4], [0.26, 0.62], [0.22, 0.74], [0.12, 0.8], [0.001, 0.82]].map(([r, y]) => new THREE.Vector2(r, y));
+    const robe = new THREE.LatheGeometry(pts, 28), pos = robe.attributes.position;
+    for (let k = 0; k < pos.count; k++) if (pos.getY(k) < 0.02) pos.setY(k, Math.random() * 0.1);   // torn hem
+    robe.computeVertexNormals(); g.add(new THREE.Mesh(robe, robeM));
+    const hood = part(new THREE.SphereGeometry(0.36, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.68), robeM, 0, 0.98, 0.0, 1, 1.2, 1.1); hood.rotation.x = -0.85; g.add(hood);
+    for (const arm of [G.armL, G.armR]) arm.children.forEach(c => { if (c.material === mangyFur) c.material = robeM; });
+    armWeapon(G.armL, makeBoneHand, 1.3);
+    const sc = makeScytheHand(); sc.scale.setScalar(0.62); sc.position.set(0.42, 0.2, 0.28); sc.rotation.y = 0.3; g.add(sc);
   }
   mergeDeep(g);
   return g;
@@ -2366,16 +2385,15 @@ function buildDen() {
   // the monster gallery: five monsters behind bars along the left wall, each with a plate you touch to pick it
   const barGeos = [];
   MONSTERS.forEach((M, i) => {
-    const z = 3.6 + i * 2.2;
-    const st = makeMonsterStatue(i); st.position.set(DX0 + 0.9, 0, z); st.rotation.y = Math.PI / 2; st.traverse(o => { if (o.isMesh) o.castShadow = true; }); den.add(st);
-    if (M.id === 'reaper') for (const dz of [-0.04, 0.04]) { const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff1a08, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })); gl.scale.setScalar(0.12); add(gl, DX0 + 1.0, 2.3, z + dz); }
-    for (let k = -4; k <= 4; k++) barGeos.push(new THREE.CylinderGeometry(0.018, 0.018, DH, 6).translate(DX0 + 1.75, DH / 2, z + k * 0.2));
-    barGeos.push(new THREE.BoxGeometry(0.06, 0.08, 1.9).translate(DX0 + 1.75, 2.9, z));
+    const z = 2.6 + i * 2.7;
+    const st = makeMonsterStatue(i); st.position.set(DX0 + 0.85, 0, z); st.rotation.y = Math.PI / 2; st.traverse(o => { if (o.isMesh) o.castShadow = true; }); den.add(st);
+    for (let k = -6; k <= 6; k++) barGeos.push(new THREE.CylinderGeometry(0.02, 0.02, DH, 6).translate(DX0 + 1.85, DH / 2, z + k * 0.2));
+    barGeos.push(new THREE.BoxGeometry(0.06, 0.08, 2.6).translate(DX0 + 1.85, 3.1, z));
     const c = document.createElement('canvas'); c.width = 512; c.height = 256; const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const plate = add(new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.475), new THREE.MeshBasicMaterial({ map: tex, fog: false })), DX0 + 1.95, 1.05, z);
+    const plate = add(new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.475), new THREE.MeshBasicMaterial({ map: tex, fog: false })), DX0 + 2.15, 1.05, z);
     plate.rotation.set(0, Math.PI / 2, 0); plate.rotateX(-0.5); plate.userData.monster = i;
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), ironM), DX0 + 1.92, 0.47, z);
-    rooms.den.boxes.push([DX0, DX0 + 1.85, z - 1, z + 1, 3]);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), ironM), DX0 + 2.12, 0.47, z);
+    rooms.den.boxes.push([DX0, DX0 + 1.95, z - 1.3, z + 1.3, 3]);
     denPlates.push({ c, g: c.getContext('2d'), tex, mesh: plate });
   });
   den.add(new THREE.Mesh(mergeGeometries(barGeos.map(g => g.toNonIndexed())), ironM));
