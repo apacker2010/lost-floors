@@ -1777,23 +1777,19 @@ function box(w, h, d, mat, x, y, z, solid = true) {
   return m;
 }
 function buildLobby() {
-  // A big old lodge hall: plank floor, brick walls over wood panelling, timber beams, tall night windows,
+  // A big hall: plank floor, grey concrete walls, timber beams with pipes under the ceiling, no windows,
   // a stone fireplace, chandeliers, and a row of glowing doors to every mode.
   const W = LX1 - LX0, D = LZ1 - LZ0, cx = (LX0 + LX1) / 2, cz = (LZ0 + LZ1) / 2;
   const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), lobbyFloorMat);
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); floor.receiveShadow = true; lobby.add(floor);
-  // walls: brick above, wood panelling below with a chunky rail
-  const brick = std(0x8a5a48, 0.9); photo(brick, 'red_brick_03', [W / 3, (LH - 1.3) / 3], [1.05, 0.95, 0.9]);
-  const brickSide = std(0x8a5a48, 0.9); photo(brickSide, 'red_brick_03', [D / 3, (LH - 1.3) / 3], [1.05, 0.95, 0.9]);
-  const panel = std(0x5a3a22, 0.6); photo(panel, 'wood_planks', [W / 2, 0.6], [0.75, 0.6, 0.5]);
-  const panelSide = std(0x5a3a22, 0.6); photo(panelSide, 'wood_planks', [D / 2, 0.6], [0.75, 0.6, 0.5]);
+  // walls: plain greyish-white concrete from floor to ceiling (Andrew's pick), with a dark skirting board
   const darkWood = std(0x3a2414, 0.55);
-  [[cx, LZ0, W, 0, brick, panel], [cx, LZ1, W, Math.PI, brick, panel], [LX0, cz, D, Math.PI / 2, brickSide, panelSide], [LX1, cz, D, -Math.PI / 2, brickSide, panelSide]].forEach(([x, z, w, ry, up, low]) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH - 1.3), up); m.position.set(x, 1.3 + (LH - 1.3) / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.3), low); p.position.set(x, 0.65, z); p.rotation.y = ry; p.translateZ(0.005); lobby.add(p);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, 0.08), darkWood); rail.position.set(x, 1.3, z); rail.rotation.y = ry; rail.translateZ(0.04); lobby.add(rail);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.05), darkWood); base.position.set(x, 0.08, z); base.rotation.y = ry; base.translateZ(0.03); lobby.add(base);
+  const concW = std(0xb4b4b2, 0.95); photo(concW, 'concrete_wall_006', [W / 3, LH / 3], [1.25, 1.24, 1.2]);
+  const concS = std(0xb4b4b2, 0.95); photo(concS, 'concrete_wall_006', [D / 3, LH / 3], [1.25, 1.24, 1.2]);
+  [[cx, LZ0, W, 0, concW], [cx, LZ1, W, Math.PI, concW], [LX0, cz, D, Math.PI / 2, concS], [LX1, cz, D, -Math.PI / 2, concS]].forEach(([x, z, w, ry, mat]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH), mat); m.position.set(x, LH / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.04), std(0x55534f, 0.8)); base.position.set(x, 0.06, z); base.rotation.y = ry; base.translateZ(0.02); lobby.add(base);
   });
   // ceiling with heavy timber beams
   const ceilM = std(0x4a3626, 0.9); photo(ceilM, 'wood_planks', [W / 2, D / 2], [0.6, 0.5, 0.42]);
@@ -1803,18 +1799,27 @@ function buildLobby() {
   // stone pillars along the side walls
   const stone = std(0x77706a, 0.95); photo(stone, 'rock_wall_10', [0.6, 2.5], [1, 1, 1]);
   for (let z = LZ0 + 4; z < LZ1 - 1; z += 5) for (const x of [LX0 + 0.3, LX1 - 0.3]) box(0.6, LH, 0.6, stone, x, LH / 2, z);
-  // tall windows looking out at a night sky
-  const skyTex = canvasTex(256, 512, (g, w, h) => {
-    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#060a1a'); gr.addColorStop(0.75, '#1a2a4a'); gr.addColorStop(1, '#2a3040'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h * 0.7, 1.2, 1.2); }
-    g.fillStyle = '#0a0f14'; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 16) g.lineTo(x, h * 0.86 - Math.random() * h * 0.1); g.lineTo(w, h); g.fill();   // tree line
-  });
-  const glassM = new THREE.MeshBasicMaterial({ map: skyTex, fog: false });
-  for (let z = LZ0 + 6.5; z < LZ1 - 2; z += 5) for (const [x, ry] of [[LX0 + 0.02, Math.PI / 2], [LX1 - 0.02, -Math.PI / 2]]) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.4), glassM); win.position.set(x, 4.3, z); win.rotation.y = ry; lobby.add(win);
-    for (const [w, h, dy, dz] of [[2.2, 0.14, 1.77, 0], [2.2, 0.14, -1.77, 0], [0.14, 3.6, 0, 1.03], [0.14, 3.6, 0, -1.03], [0.08, 3.4, 0, 0], [2, 0.08, 0.4, 0]]) {
-      const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.1), darkWood); f.position.set(x, 4.3 + dy, z); f.rotation.y = ry; f.translateX(dz); lobby.add(f);
-    }
+  // pipes running along under the ceiling: big and small, with joint collars and hanging brackets
+  {
+    const pipeM = std(0x8a8d90, 0.45, 0.7); photo(pipeM, 'rusty_painted_metal', [1, 4], [0.85, 0.85, 0.85]);
+    const darkPipeM = std(0x3c3f42, 0.5, 0.6), collarM = std(0x5a5d60, 0.4, 0.8);
+    const byMat = new Map(), add = (mat, geo) => { if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(geo); };
+    const runZ = (x, y, r, mat) => {                      // a pipe from the front wall to the back wall
+      add(mat, new THREE.CylinderGeometry(r, r, D, 12).rotateX(Math.PI / 2).translate(x, y, cz));
+      for (let z = LZ0 + 2; z < LZ1 - 1; z += 3) {
+        add(collarM, new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.08, 12).rotateX(Math.PI / 2).translate(x, y, z));
+        add(collarM, new THREE.BoxGeometry(0.025, LH - y - r, 0.025).translate(x, (LH + y + r) / 2, z));   // hanger rod
+      }
+    };
+    const runX = (z, y, r, mat) => {                      // a pipe across the room
+      add(mat, new THREE.CylinderGeometry(r, r, W, 12).rotateZ(Math.PI / 2).translate(cx, y, z));
+      for (let x = LX0 + 2; x < LX1 - 1; x += 3.5) add(collarM, new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.08, 12).rotateZ(Math.PI / 2).translate(x, y, z));
+    };
+    runZ(LX0 + 1.4, LH - 0.75, 0.16, pipeM); runZ(LX0 + 1.85, LH - 0.7, 0.07, darkPipeM); runZ(LX0 + 2.1, LH - 0.7, 0.05, pipeM);
+    runZ(LX1 - 1.6, LH - 0.8, 0.2, pipeM); runZ(LX1 - 2.1, LH - 0.7, 0.06, darkPipeM);
+    runZ(cx - 3, LH - 0.65, 0.1, darkPipeM); runZ(cx + 4, LH - 0.68, 0.12, pipeM);
+    runX(LZ0 + 3, LH - 0.95, 0.09, pipeM); runX(LZ1 - 6, LH - 0.95, 0.11, darkPipeM); runX(cz, LH - 1.0, 0.06, pipeM);
+    for (const [mat, geos] of byMat) { const m = new THREE.Mesh(mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = true; lobby.add(m); }
   }
   // the fireplace on the back wall
   const fx = cx, fz = LZ1;
