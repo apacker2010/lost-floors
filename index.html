@@ -1746,7 +1746,7 @@ function updatePlayer(dt) {
 const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'lobby' || state === 'vote' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
+function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
@@ -2151,14 +2151,237 @@ function makeClaw() {
   mergeDeep(g);
   return g;
 }
-const huntClaws = { left: makeClaw(), right: makeClaw() };
+const huntClaws = { left: new THREE.Group(), right: new THREE.Group() }; huntClaws.left.add(makeClaw()); huntClaws.right.add(makeClaw());   // containers: setMonsterHands swaps what's inside
 paws.left.add(huntClaws.left); paws.right.add(huntClaws.right); huntClaws.left.visible = huntClaws.right.visible = false;
-const deskClaw = makeClaw(); deskClaw.scale.setScalar(1.7); deskClaw.position.set(0.24, -0.24, -0.45); deskClaw.rotation.x = -0.35; deskClaw.visible = false; camera.add(deskClaw);
+const deskClaw = new THREE.Group(); deskClaw.add(makeClaw()); deskClaw.scale.setScalar(1.7); deskClaw.position.set(0.24, -0.24, -0.45); deskClaw.rotation.x = -0.35; deskClaw.visible = false; camera.add(deskClaw);
 function setClaws(on) {
   huntClaws.left.visible = huntClaws.right.visible = on;
   if (paws.left.children[0]) paws.left.children[0].visible = !on;
   flashPaw.visible = !on; flashBody.visible = !on;
   deskClaw.visible = on && !renderer.xr.isPresenting;
+}
+
+// ---------- Monsters you can play as (Andrew's list) ----------
+// Each one unlocks at a level; pick yours in the Monster Den before the hunt. ?allmonsters in the URL unlocks all for testing.
+const MONSTERS = [
+  { id: 'stalker', name: 'THE STALKER', lv: 1, sub: 'Long hooked claws', perk: 'Balanced', reach: 0.42, howl: 18, color: '#c8c0b8' },
+  { id: 'butcher', name: 'THE BUTCHER', lv: 20, sub: 'A knife for a hand', perk: 'Longer reach', reach: 0.6, howl: 18, color: '#e04040' },
+  { id: 'impaler', name: 'THE IMPALER', lv: 40, sub: 'Spikes for hands', perk: 'Faster howl', reach: 0.55, howl: 14, color: '#c07a40' },
+  { id: 'crusher', name: 'THE CRUSHER', lv: 60, sub: 'A sledgehammer for a hand', perk: 'Huge reach', reach: 0.72, howl: 15, color: '#9aa4b0' },
+  { id: 'reaper', name: 'THE GRIM REAPER', lv: 80, sub: 'Scythe, robe and skull', perk: 'Longest reach, fastest howl', reach: 0.85, howl: 11, color: '#b080ff' },
+];
+const ALL_MONSTERS = new URLSearchParams(location.search).has('allmonsters');
+const monsterUnlocked = (i) => ALL_MONSTERS || profile.level >= MONSTERS[i].lv;
+const curMonster = () => { const i = profile.monster | 0; return MONSTERS[i] && monsterUnlocked(i) ? MONSTERS[i] : MONSTERS[0]; };
+
+const mSkinM = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45 });
+const steelM = new THREE.MeshStandardMaterial({ color: 0xb4b8bc, roughness: 0.22, metalness: 0.9 });
+const rustM = new THREE.MeshStandardMaterial({ color: 0x5e4436, roughness: 0.6, metalness: 0.65 });
+const ironM = new THREE.MeshStandardMaterial({ color: 0x2a2826, roughness: 0.45, metalness: 0.8 });
+const bloodM = new THREE.MeshStandardMaterial({ color: 0x3a0202, roughness: 0.15 });
+const robeM = new THREE.MeshStandardMaterial({ color: 0x0a090b, roughness: 0.95, side: THREE.DoubleSide });
+const redEyeM = new THREE.MeshBasicMaterial({ color: 0xff1a08, fog: false });
+const wristStub = (g, m = mSkinM) => g.add(part(new THREE.CapsuleGeometry(0.035, 0.12, 4, 10), m, 0, 0, 0.1).rotateX(Math.PI / 2));
+const drip = (g, x, y, z, s = 1) => g.add(part(new THREE.SphereGeometry(0.012 * s, 6, 4), bloodM, x, y, z, 1, 1.8, 1));
+// a butcher's knife grown out of the wrist: steel blade, rusty collar and bolts, old blood
+function makeKnifeHand() {
+  const g = new THREE.Group(); wristStub(g);
+  g.add(part(new THREE.CylinderGeometry(0.042, 0.038, 0.07, 12), rustM, 0, 0, 0.02).rotateX(Math.PI / 2));
+  for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; g.add(part(new THREE.SphereGeometry(0.008, 6, 4), ironM, Math.cos(a) * 0.043, Math.sin(a) * 0.043, 0.02)); }
+  const s = new THREE.Shape(); s.moveTo(0, 0.028); s.lineTo(0.3, 0.03); s.quadraticCurveTo(0.4, 0.028, 0.44, 0.0); s.quadraticCurveTo(0.36, -0.045, 0.22, -0.05); s.lineTo(0, -0.03); s.closePath();
+  const blade = new THREE.ExtrudeGeometry(s, { depth: 0.006, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 1 });
+  blade.translate(0, 0, -0.003); blade.rotateY(Math.PI / 2); blade.translate(0, 0, -0.01);
+  g.add(new THREE.Mesh(blade, steelM));
+  g.add(part(new THREE.BoxGeometry(0.009, 0.04, 0.14), bloodM, 0, -0.01, -0.3));       // smeared blood near the tip
+  for (const z of [-0.12, -0.2, -0.36]) drip(g, 0, -0.035, z);
+  return g;
+}
+// a fist of iron spikes hammered through the flesh
+function makeSpikeHand() {
+  const g = new THREE.Group(); wristStub(g);
+  g.add(part(new THREE.SphereGeometry(0.055, 12, 8), mSkinM, 0, 0, -0.01, 1, 0.85, 1.2));
+  const spikes = [[0, 0, 0.3], [0.03, 0.025, 0.24], [-0.03, 0.025, 0.24], [0.035, -0.025, 0.22], [-0.035, -0.025, 0.22], [0, 0.045, 0.18], [0, -0.045, 0.17], [0.05, 0, 0.16], [-0.05, 0, 0.16]];
+  for (const [x, y, len] of spikes) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.011, len, 6), Math.random() < 0.5 ? rustM : ironM);
+    const dir = new THREE.Vector3(x * 4, y * 4, -1).normalize();
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); c.position.copy(dir).multiplyScalar(0.03 + len / 2); g.add(c);
+    drip(g, ...dir.clone().multiplyScalar(0.05 + len * 0.75).toArray(), 0.8);
+  }
+  return g;
+}
+// a sledgehammer head bolted onto the arm
+function makeHammerHand() {
+  const g = new THREE.Group(); wristStub(g);
+  g.add(part(new THREE.CylinderGeometry(0.045, 0.045, 0.06, 12), ironM, 0, 0, 0.03).rotateX(Math.PI / 2));
+  g.add(part(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 10), rustM, 0, 0, -0.1).rotateX(Math.PI / 2));     // handle
+  g.add(part(new THREE.BoxGeometry(0.28, 0.13, 0.13), ironM, 0, 0, -0.26));                                       // the head
+  for (const sx of [-1, 1]) g.add(part(new THREE.BoxGeometry(0.02, 0.145, 0.145), rustM, sx * 0.13, 0, -0.26));  // worn faces
+  g.add(part(new THREE.BoxGeometry(0.01, 0.1, 0.1), bloodM, 0.146, 0, -0.26));
+  drip(g, 0.14, -0.07, -0.24); drip(g, 0.12, -0.07, -0.29, 1.3);
+  return g;
+}
+// bony fingers (the reaper's free hand)
+function makeBoneHand() {
+  const g = new THREE.Group();
+  g.add(part(new THREE.CylinderGeometry(0.05, 0.06, 0.16, 10, 1, true), robeM, 0, 0.005, 0.12).rotateX(Math.PI / 2));   // sleeve
+  g.add(part(new THREE.BoxGeometry(0.06, 0.018, 0.07), boneMat, 0, 0, 0.01));
+  for (let k = 0; k < 4; k++) {
+    const x = (k - 1.5) * 0.017, len = 0.13 - Math.abs(k - 1.5) * 0.02;
+    for (let j = 0; j < 3; j++) { const z = -0.03 - j * len / 3, y = -j * 0.012; g.add(part(new THREE.CylinderGeometry(0.004, 0.005, len / 3.3, 5), boneMat, x, y, z - len / 6.6).rotateX(Math.PI / 2 + j * 0.25)); g.add(part(new THREE.SphereGeometry(0.006, 5, 4), boneMat, x, y, z)); }
+  }
+  const th = part(new THREE.CylinderGeometry(0.004, 0.005, 0.07, 5), boneMat, 0.04, 0, -0.01); th.rotation.set(Math.PI / 2, 0, -0.7); g.add(th);
+  return g;
+}
+// the reaper's scythe, held upright in a bony fist
+function makeScytheHand() {
+  const g = makeBoneHand();
+  g.add(part(new THREE.CylinderGeometry(0.018, 0.02, 1.7, 8), new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.8 }), 0, 0.3, -0.03));   // pole
+  const s = new THREE.Shape(); s.moveTo(0, 0.02); s.quadraticCurveTo(0.34, 0.2, 0.72, -0.12); s.quadraticCurveTo(0.36, 0.06, 0, -0.05); s.closePath();
+  const blade = new THREE.ExtrudeGeometry(s, { depth: 0.008, bevelEnabled: false }); blade.translate(0, 0, -0.004); blade.rotateY(Math.PI / 2); blade.translate(0, 1.12, -0.03);
+  g.add(new THREE.Mesh(blade, steelM));
+  g.add(part(new THREE.CylinderGeometry(0.03, 0.03, 0.08, 8), ironM, 0, 1.12, -0.03));
+  drip(g, 0, 1.0, -0.5, 1.4); drip(g, 0, 0.96, -0.62);
+  return g;
+}
+const MONSTER_HANDS = { stalker: [makeClaw, makeClaw], butcher: [makeClaw, makeKnifeHand], impaler: [makeSpikeHand, makeSpikeHand], crusher: [makeClaw, makeHammerHand], reaper: [makeBoneHand, makeScytheHand] };
+const handCache = {};
+function setMonsterHands(M) {
+  const [mkL, mkR] = MONSTER_HANDS[M.id];
+  const get = (key, mk) => handCache[key] ||= (() => { const h = mk(); h.traverse(o => { if (o.isMesh) o.castShadow = true; }); return h; })();
+  huntClaws.left.clear(); huntClaws.left.add(get(M.id + 'L', mkL));
+  huntClaws.right.clear(); huntClaws.right.add(get(M.id + 'R', mkR));
+  deskClaw.clear(); const d = get(M.id + 'D', mkR); deskClaw.add(d); deskClaw.scale.setScalar(M.id === 'reaper' ? 0.8 : M.id === 'stalker' ? 1.7 : 1.2);
+}
+
+// full-body statues for the Monster Den
+function makeReaperBody() {
+  const g = new THREE.Group();
+  const pts = [[0.55, 0], [0.5, 0.3], [0.42, 0.9], [0.33, 1.5], [0.3, 1.85], [0.34, 2.0], [0.2, 2.12], [0.001, 2.16]].map(([r, y]) => new THREE.Vector2(r, y));
+  const robe = new THREE.LatheGeometry(pts, 28), pos = robe.attributes.position;
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0.05) pos.setY(i, Math.random() * 0.3);   // torn hem
+  robe.computeVertexNormals(); g.add(new THREE.Mesh(robe, robeM));
+  const hood = part(new THREE.SphereGeometry(0.26, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.72), robeM, 0, 2.32, -0.02, 1, 1.25, 1.15); hood.rotation.x = -1.1; g.add(hood);
+  g.add(part(new THREE.SphereGeometry(0.2, 12, 10), new THREE.MeshBasicMaterial({ color: 0x000000 }), 0, 2.3, -0.02, 1, 1.2, 1));   // darkness inside the hood
+  const skull = new THREE.Group(); skull.position.set(0, 2.27, 0.1); g.add(skull);
+  skull.add(part(new THREE.SphereGeometry(0.11, 14, 10), boneMat, 0, 0.02, 0, 0.9, 1.05, 1));
+  skull.add(part(new THREE.SphereGeometry(0.07, 10, 8), boneMat, 0, -0.08, 0.02, 0.85, 0.7, 0.9));
+  for (const sx of [-1, 1]) { skull.add(part(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0x050000 }), sx * 0.04, 0.03, 0.085, 1, 1.1, 0.6)); skull.add(part(new THREE.SphereGeometry(0.011, 6, 4), redEyeM, sx * 0.04, 0.03, 0.1)); }
+  for (let k = 0; k < 6; k++) skull.add(part(new THREE.BoxGeometry(0.01, 0.02, 0.01), boneMat, (k - 2.5) * 0.012, -0.11, 0.075));
+  // sleeves and hands: one reaching out, one gripping the scythe
+  for (const [sx, rx] of [[-1, -1.1], [1, -0.4]]) {
+    const arm = new THREE.Group(); arm.position.set(sx * 0.3, 1.95, 0); arm.rotation.set(rx, 0, sx * 0.15); g.add(arm);
+    arm.add(part(new THREE.CylinderGeometry(0.06, 0.13, 0.7, 12, 1, true), robeM, 0, -0.35, 0));
+    const h = sx < 0 ? makeBoneHand() : new THREE.Group(); h.scale.setScalar(1.6); h.position.y = -0.72; h.rotation.x = -Math.PI / 2; arm.add(h);
+  }
+  const sc = makeScytheHand(); sc.scale.setScalar(1.55); sc.position.set(0.42, 1.25, 0.32); sc.rotation.y = 0.3; g.add(sc);
+  return g;
+}
+function makeMonsterStatue(i) {
+  const id = MONSTERS[i].id;
+  let g;
+  if (id === 'reaper') g = makeReaperBody();
+  else {
+    const m = makeMonster(); g = m.group;
+    g.traverse(o => { if (o.isMesh && o.material.color?.getHex?.() === 0xfff6e0) { o.material = redEyeM; o.scale.multiplyScalar(1.7); } });   // red eyes
+    m.armL.rotation.x = -0.45; m.armR.rotation.x = -0.85; m.armL.userData.elbow.rotation.x = -0.7; m.armR.userData.elbow.rotation.x = -0.35;
+    m.head.rotation.set(0.25, 0, 0.35);                                          // head cocked to one side
+    const swap = (arm, mk, s = 1.5) => { const el = arm.userData.elbow, hand = el.children.find(c => c.isGroup); if (hand) el.remove(hand); const w = mk(); w.scale.setScalar(s); w.position.y = -0.62; w.rotation.x = -Math.PI / 2; el.add(w); };
+    if (id === 'butcher') { swap(m.armR, makeKnifeHand, 1.6); g.add(part(new THREE.BoxGeometry(0.34, 0.75, 0.02), new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.9 }), 0, 1.55, 0.13)); for (let k = 0; k < 7; k++) g.add(part(new THREE.SphereGeometry(0.03 + Math.random() * 0.04, 6, 4), bloodM, (Math.random() - 0.5) * 0.28, 1.25 + Math.random() * 0.6, 0.14, 1, 1.4, 0.2)); }
+    if (id === 'impaler') { swap(m.armL, makeSpikeHand); swap(m.armR, makeSpikeHand); for (let k = 0; k < 9; k++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.3 + Math.random() * 0.25, 6), rustM); const dir = new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.6 + Math.random(), -1).normalize(); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); c.position.set((Math.random() - 0.5) * 0.3, 1.7 + Math.random() * 0.35, -0.08).addScaledVector(dir, 0.15); g.add(c); } }
+    if (id === 'crusher') { swap(m.armR, makeHammerHand, 1.8); g.scale.setScalar(1.08); for (const sx of [-1, 1]) g.add(part(new THREE.BoxGeometry(0.16, 0.05, 0.2), ironM, sx * 0.26, 2.15, 0)); g.add(part(new THREE.BoxGeometry(0.2, 0.06, 0.04), ironM, 0, 2.31, 0.2)); }
+    if (id === 'stalker') for (const arm of [m.armL, m.armR]) swap(arm, makeClaw, 1.7);
+  }
+  mergeDeep(g);
+  return g;
+}
+
+// ---------- the Monster Den: its own creepy room where you pick a monster and vote for a map ----------
+const DX0 = 700, DX1 = 718, DZ0 = 0, DZ1 = 16, DH = 4.2, DCX = (DX0 + DX1) / 2;
+const den = new THREE.Group(); den.visible = false; scene.add(den);
+rooms.den = { x0: DX0, x1: DX1, z0: DZ0, z1: DZ1, h: DH, boxes: [] };
+const denLights = [new THREE.Vector3(DX0 + 6, DH - 0.4, 4), new THREE.Vector3(DX1 - 4, DH - 0.4, 9), new THREE.Vector3(DCX, DH - 0.4, DZ1 - 2.5), new THREE.Vector3(DX0 + 3, DH - 0.6, 8.5)];
+const denPlates = [];
+let denBuilt = false;
+function drawDenPlate(i) {
+  const p = denPlates[i], M = MONSTERS[i], g = p.g, w = 512, h = 256, open = monsterUnlocked(i), mine = curMonster() === M;
+  g.fillStyle = open ? '#140606' : '#0a0a0a'; g.fillRect(0, 0, w, h);
+  g.textAlign = 'center'; g.fillStyle = open ? M.color : '#555'; g.font = 'bold 46px sans-serif'; g.fillText(M.name, w / 2, 62);
+  g.fillStyle = open ? '#ddd' : '#666'; g.font = '28px sans-serif'; g.fillText(M.sub, w / 2, 108);
+  g.fillStyle = open ? '#e8b070' : '#555'; g.font = '24px sans-serif'; g.fillText(M.perk, w / 2, 146);
+  g.font = 'bold 36px sans-serif';
+  if (!open) { g.fillStyle = '#a03030'; g.fillText(`LOCKED · reach level ${M.lv}`, w / 2, 214); }
+  else if (mine) { g.fillStyle = '#ff3a2a'; g.fillText('YOUR MONSTER', w / 2, 214); g.strokeStyle = '#ff2a1a'; g.lineWidth = 12; g.strokeRect(6, 6, w - 12, h - 12); }
+  else { g.fillStyle = '#fff'; g.fillText(renderer.xr.isPresenting ? 'TOUCH TO PICK' : `PRESS ${i + 5} OR CLICK`, w / 2, 214); }
+  p.tex.needsUpdate = true;
+}
+function pickMonster(i) {
+  if (state !== 'vote' || !MONSTERS[i]) return;
+  if (!monsterUnlocked(i)) { showMessage(`${MONSTERS[i].name}\nunlocks at level ${MONSTERS[i].lv}\n(you are level ${profile.level})`, 2.5, '#a0a0a0'); play(thumpBuf, 0.4, 0.6); return; }
+  if ((profile.monster | 0) === i) return;
+  profile.monster = i; saveProfile(); play(growlBuf, 1.4, 0.9 + i * 0.08);
+  denPlates.forEach((p, k) => drawDenPlate(k));
+  showMessage(`You will hunt as\n${MONSTERS[i].name}`, 2, MONSTERS[i].color);
+}
+function buildDen() {
+  denBuilt = true;
+  const W = DX1 - DX0, D = DZ1 - DZ0;
+  const std = (color, rough = 0.9, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const add = (m, x, y, z) => { m.position.set(x, y, z); den.add(m); return m; };
+  // stained dark concrete everywhere
+  const floorM = std(0x2e2c2a); photo(floorM, 'concrete_floor_worn_001', [W / 3, D / 3], [0.5, 0.46, 0.44]);
+  const wallW = std(0x4a4643); photo(wallW, 'concrete_wall_006', [W / 3, DH / 3], [0.62, 0.56, 0.54]);
+  const wallS = std(0x4a4643); photo(wallS, 'concrete_wall_006', [D / 3, DH / 3], [0.62, 0.56, 0.54]);
+  const ceilM = std(0x2a2826); photo(ceilM, 'concrete_wall_006', [W / 3, D / 3], [0.4, 0.37, 0.36]);
+  const fl = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM), DCX, 0, (DZ0 + DZ1) / 2); fl.rotation.x = -Math.PI / 2; fl.receiveShadow = true;
+  const ce = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilM), DCX, DH, (DZ0 + DZ1) / 2); ce.rotation.x = Math.PI / 2;
+  for (const [x, z, w, ry, m] of [[DCX, DZ0, W, 0, wallW], [DCX, DZ1, W, Math.PI, wallW], [DX0, (DZ0 + DZ1) / 2, D, Math.PI / 2, wallS], [DX1, (DZ0 + DZ1) / 2, D, -Math.PI / 2, wallS]]) {
+    const wm = add(new THREE.Mesh(new THREE.PlaneGeometry(w, DH), m), x, DH / 2, z); wm.rotation.y = ry; wm.receiveShadow = true;
+  }
+  // blood: pools on the floor, smears and writing on the walls
+  for (let k = 0; k < 9; k++) { const s = add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[k % splatMats.length]), DX0 + 2 + Math.random() * (W - 4), 0.012 + k * 0.001, DZ0 + 2 + Math.random() * (D - 4)); s.rotation.set(-Math.PI / 2, 0, Math.random() * 7); s.scale.setScalar(0.8 + Math.random() * 1.8); }
+  const bloodText = (text, w, h, x, y, z, ry) => {
+    const t = canvasTex(1024, Math.round(1024 * h / w), (g, cw, ch) => {
+      g.font = `bold ${Math.round(ch * 0.62)}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#7a0606'; g.fillText(text, cw / 2, ch * 0.45);
+      for (let i = 0; i < 40; i++) { const dx = Math.random() * cw * 0.9 + cw * 0.05, dy = ch * 0.55 + Math.random() * ch * 0.1, len = 10 + Math.random() * ch * 0.35; g.fillRect(dx, dy, 3 + Math.random() * 4, len); g.beginPath(); g.arc(dx + 3, dy + len, 4, 0, 7); g.fill(); }
+    });
+    const m = add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false })), x, y, z); m.rotation.y = ry; return m;
+  };
+  bloodText('VOTE', 3, 0.8, DCX, 3.55, DZ1 - 0.03, Math.PI);
+  bloodText('CHOOSE WHAT YOU BECOME', 9.5, 0.75, DX0 + 0.03, 3.6, 8.4, Math.PI / 2);
+  bloodText("THEY CAN'T HIDE", 7, 1.1, DX1 - 0.03, 2.4, 8, -Math.PI / 2);
+  for (let k = 0; k < 6; k++) { const s = add(new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.5), smearMat), DX1 - 0.025, 0.9 + Math.random(), 2 + k * 2.4); s.rotation.y = -Math.PI / 2; }
+  // bare red bulbs on cords
+  for (const p of denLights.slice(0, 3)) {
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, DH - p.y, 4), ironM), p.x, (DH + p.y) / 2, p.z);
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff4a2a, fog: false })), p.x, p.y, p.z);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a10, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending })); gl.scale.setScalar(1.2); add(gl, p.x, p.y, p.z);
+  }
+  // hanging chains and meat hooks
+  const linkGeo = new THREE.TorusGeometry(0.035, 0.009, 5, 10), chainGeos = [];
+  for (const [x, z, len] of [[DX0 + 9, 3, 1.6], [DX0 + 12, 6, 2.2], [DX0 + 14.5, 11, 1.3], [DX0 + 6.5, 12.5, 1.9], [DX1 - 2, 4.5, 2.4]]) {
+    for (let y = DH; y > DH - len; y -= 0.06) chainGeos.push(linkGeo.clone().rotateY(((y * 16) | 0) % 2 ? Math.PI / 2 : 0).translate(x, y, z));
+    chainGeos.push(new THREE.TorusGeometry(0.08, 0.012, 6, 12, Math.PI * 1.3).rotateZ(Math.PI * 0.9).translate(x, DH - len - 0.08, z));
+  }
+  den.add(new THREE.Mesh(mergeGeometries(chainGeos), rustM));
+  // the monster gallery: five monsters behind bars along the left wall, each with a plate you touch to pick it
+  const barGeos = [];
+  MONSTERS.forEach((M, i) => {
+    const z = 3.6 + i * 2.2;
+    const st = makeMonsterStatue(i); st.position.set(DX0 + 0.9, 0, z); st.rotation.y = Math.PI / 2; st.traverse(o => { if (o.isMesh) o.castShadow = true; }); den.add(st);
+    if (M.id === 'reaper') for (const dz of [-0.04, 0.04]) { const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff1a08, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })); gl.scale.setScalar(0.12); add(gl, DX0 + 1.0, 2.3, z + dz); }
+    for (let k = -4; k <= 4; k++) barGeos.push(new THREE.CylinderGeometry(0.018, 0.018, DH, 6).translate(DX0 + 1.75, DH / 2, z + k * 0.2));
+    barGeos.push(new THREE.BoxGeometry(0.06, 0.08, 1.9).translate(DX0 + 1.75, 2.9, z));
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256; const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const plate = add(new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.475), new THREE.MeshBasicMaterial({ map: tex, fog: false })), DX0 + 1.95, 1.05, z);
+    plate.rotation.set(0, Math.PI / 2, 0); plate.rotateX(-0.5); plate.userData.monster = i;
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), ironM), DX0 + 1.92, 0.47, z);
+    rooms.den.boxes.push([DX0, DX0 + 1.85, z - 1, z + 1, 3]);
+    denPlates.push({ c, g: c.getContext('2d'), tex, mesh: plate });
+  });
+  den.add(new THREE.Mesh(mergeGeometries(barGeos.map(g => g.toNonIndexed())), ironM));
+  // the way back: a dark doorway with a sign
+  add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.4), new THREE.MeshBasicMaterial({ color: 0x020202 })), DCX, 1.2, DZ0 + 0.02);
+  const ls = textPlane('LOBBY', 1.2, 0.3, '#bbb', 'rgba(20,0,0,0.85)', 80); add(ls, DCX, 2.6, DZ0 + 0.03);
 }
 
 // ---------- map vote ----------
@@ -2196,8 +2419,8 @@ function drawVoteTitle() {
   g.fillText(hunt.winner >= 0 ? `${MAPS[hunt.winner].name} WINS` : `VOTE FOR A MAP   ${sec}`, c.width / 2, 50);
   tex.needsUpdate = true;
 }
-function buildVoteBoard(cx, cz) {
-  const board = new THREE.Group(); board.position.set(cx, 0, cz); board.rotation.y = Math.PI; scene.add(board);
+function buildVoteBoard(cx, cz, parent = scene) {
+  const board = new THREE.Group(); board.position.set(cx, 0, cz); board.rotation.y = Math.PI; parent.add(board);
   board.add(part(new THREE.BoxGeometry(3.85, 1.55, 0.05), new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.7 }), 0, 1.25, -0.04));
   for (const sx of [-1, 1]) board.add(part(new THREE.BoxGeometry(0.08, 2.5, 0.08), new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.7 }), sx * 1.8, 1.25, -0.08));
   const tc = document.createElement('canvas'); tc.width = 512; tc.height = 64; const ttex = new THREE.CanvasTexture(tc); ttex.colorSpace = THREE.SRGBColorSpace;
@@ -2213,36 +2436,50 @@ function buildVoteBoard(cx, cz) {
 }
 function removeVoteBoard() {
   if (!hunt.board) return;
-  scene.remove(hunt.board); hunt.board.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material?.map) o.material.map.dispose(); });
+  hunt.board.parent?.remove(hunt.board); hunt.board.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material?.map) o.material.map.dispose(); });
   hunt.board = null; hunt.cards = [];
 }
 function huntVoteStart() {
   state = 'vote'; resetBody();
-  hunt.votes = [0, 0, 0, 0]; hunt.myVote = -1; hunt.voteT = 12; hunt.botVotesLeft = HUNT_GOPHERS; hunt.botVoteT = 1.2; hunt.winner = -1; hunt.goT = 0; hunt.titleSec = -1;
-  const door = lobbyDoors.find(d => d.mode === 'Be the Monster');
-  const bz = LZ0 + 5.4;
-  removeVoteBoard(); buildVoteBoard(door.x, bz);
-  camera.getWorldPosition(headPos); rig.position.x += door.x - headPos.x; rig.position.z += LZ0 + 3.3 - headPos.z;
-  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(door.x, 0, bz)); else { yaw = Math.PI; pitch = -0.05; }
-  MAPS.forEach((m, i) => drawVoteCard(i)); drawVoteTitle();
-  showMessage(renderer.xr.isPresenting ? 'BE THE MONSTER\nTouch a map to vote' : 'BE THE MONSTER\nPress 1-4 or click a map to vote', 4, '#ff5040');
+  hunt.votes = [0, 0, 0, 0]; hunt.myVote = -1; hunt.voteT = 25; hunt.botVotesLeft = HUNT_GOPHERS; hunt.botVoteT = 3; hunt.winner = -1; hunt.goT = 0; hunt.titleSec = -1;
+  if (!denBuilt) buildDen();
+  removeVoteBoard(); buildVoteBoard(DCX, DZ1 - 0.07, den); hunt.board.scale.setScalar(1.45);   // big boards on the back wall
+  lobby.visible = false; level.visible = false; gym.visible = false; sandbox.visible = false; den.visible = true;
+  poolLights.forEach((l, i) => { l.position.copy(denLights[i]); l.intensity = i === 3 ? 16 : 26; l.distance = 0; l.color.set(i === 3 ? 0xffc8a0 : 0xff3018); });
+  scene.fog.color.set(0x0a0202); scene.fog.density = 0.03; ambient.intensity = 0.3; flashlightOn = false;
+  camera.getWorldPosition(headPos); rig.position.x += DCX + 1.5 - headPos.x; rig.position.z += DZ0 + 3 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(DCX, 0, DZ1)); else { yaw = Math.PI; pitch = 0; }
+  denPlates.forEach((p, i) => drawDenPlate(i)); MAPS.forEach((m, i) => drawVoteCard(i)); drawVoteTitle();
+  play(growlBuf, 1.2, 0.6);
+  showMessage(renderer.xr.isPresenting ? 'THE MONSTER DEN\nTouch a plate to pick your monster\nTouch a map on the wall to vote' : 'THE MONSTER DEN\n5-9 or click a plate = pick your monster\n1-4 or click a map = vote', 5, '#ff5040');
 }
 function castVote(i) {
   if (state !== 'vote' || hunt.winner >= 0 || i < 0 || i > 3 || hunt.myVote === i) return;
   if (hunt.myVote >= 0) { hunt.votes[hunt.myVote]--; drawVoteCard(hunt.myVote); }
   hunt.myVote = i; hunt.votes[i]++; drawVoteCard(i); play(chimeBuf, 0.5, 1.4);
 }
-function voteKey(code) { const m = /^Digit([1-4])$/.exec(code); if (m) castVote(Number(m[1]) - 1); }
+function voteKey(code) { const m = /^Digit([1-9])$/.exec(code); if (!m) return; const n = Number(m[1]); if (n <= 4) castVote(n - 1); else pickMonster(n - 5); }
 const voteRay = new THREE.Raycaster();
 function voteClick() {
   if (!hunt.board) return;
   voteRay.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hit = voteRay.intersectObjects(hunt.cards.map(c => c.mesh))[0];
-  if (hit) castVote(hit.object.userData.vote);
+  const hit = voteRay.intersectObjects([...hunt.cards.map(c => c.mesh), ...denPlates.map(p => p.mesh)])[0];
+  if (hit && hit.object.userData.monster !== undefined) pickMonster(hit.object.userData.monster);
+  else if (hit) castVote(hit.object.userData.vote);
 }
 function updateVote(dt) {
   updatePlayer(dt);
   hunt.voteT -= dt;
+  camera.getWorldPosition(headPos);
+  if (headPos.z < DZ0 + 0.8 && Math.abs(headPos.x - DCX) < 0.9) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  // bulbs that buzz and flicker
+  poolLights.forEach((l, i) => { l.intensity = (i === 3 ? 16 : 26) * (Math.random() < 0.025 ? 0.15 : 1); });
+  // touch a plate in the gallery to pick a monster
+  for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) continue;
+    const pp = paws[sd].getWorldPosition(new THREE.Vector3());
+    denPlates.forEach((p, i) => { if (p.mesh.position.distanceTo(pp) < 0.3) pickMonster(i); });
+  }
   if (hunt.winner < 0) {
     hunt.botVoteT -= dt;
     if (hunt.botVotesLeft > 0 && hunt.botVoteT <= 0) { const i = Math.floor(Math.random() * 4); hunt.votes[i]++; hunt.botVotesLeft--; drawVoteCard(i); hunt.botVoteT = 0.6 + Math.random() * 1.4; }
@@ -2263,7 +2500,7 @@ function updateVote(dt) {
   } else {
     hunt.goT -= dt; if (hunt.goT <= 0) { startHunt(MAPS[hunt.winner].id); return; }
   }
-  desktopHud.textContent = hunt.winner >= 0 ? `Next map: ${MAPS[hunt.winner].name}` : `Vote for a map: press 1-4 or click one  ·  ${Math.max(0, Math.ceil(hunt.voteT))}s`;
+  desktopHud.textContent = (hunt.winner >= 0 ? `Next map: ${MAPS[hunt.winner].name}` : `Vote for a map: 1-4 or click one  ·  ${Math.max(0, Math.ceil(hunt.voteT))}s`) + `  ·  Monster: ${curMonster().name} (5-9 or click a plate to change)  ·  Walk out the LOBBY door to leave`;
 }
 
 // ---------- the hunt ----------
@@ -2275,7 +2512,8 @@ function makeHuntBot(tile) {
   return { gph, g: gph.group, mark, path: [], mode: 'wander', pause: Math.random() * 2, calm: 0, scared: 0, repath: 0, stamina: 100, tired: false, alive: true, speedK: 0.92 + Math.random() * 0.16 };
 }
 function startHunt(mapId) {
-  removeVoteBoard();
+  removeVoteBoard(); den.visible = false;
+  const MON = curMonster(); setMonsterHands(MON);
   const info = MAPS.find(m => m.id === mapId) || MAPS[0];
   lobby.visible = false; level.visible = true; gym.visible = false; sandbox.visible = false;
   buildLevel(info.id);
@@ -2297,7 +2535,7 @@ function startHunt(mapId) {
   ambient.intensity = 0.45; redVeil.material.opacity = 0; blackVeil.material.opacity = 0.93;
 }
 function leaveHunt() {
-  removeVoteBoard();
+  removeVoteBoard(); den.visible = false;
   for (const sd of ['left', 'right']) { const g = hunt.held[sd]; if (g) { g.obj.parent?.remove(g.obj); hunt.held[sd] = null; } }
   for (const b of hunt.bots) { level.remove(b.g); level.remove(b.mark); }
   hunt.bots.length = 0; hunt.gibs.length = 0; hunt.killing = null; hunt.phase = 'idle';
@@ -2365,7 +2603,7 @@ function updateHuntBot(b, dt, t, me, noise) {
 }
 function huntHowl() {
   if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.howlCd > 0) return;
-  hunt.howlCd = HOWL_CD; hunt.howlT = HOWL_SHOW;
+  hunt.howlCd = curMonster().howl; hunt.howlT = HOWL_SHOW;
   play(growlBuf, 3.5, 0.55); play(growlBuf, 2, 0.85);
   camera.getWorldPosition(headPos);
   for (const b of hunt.bots) if (b.alive && Math.hypot(b.g.position.x - headPos.x, b.g.position.z - headPos.z) < 12) b.scared = 2.5;
@@ -2416,7 +2654,7 @@ function huntGrab() {
   if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.killing) return;
   hunt.swipeT = 0.25; play(stepBuf, 0.8, 0.5);
   camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
-  let best = null, bd = 1.8;
+  let best = null, bd = 1.8 + (curMonster().reach - 0.42) * 2;
   for (const b of hunt.bots) {
     if (!b.alive) continue;
     const dx = b.g.position.x - headPos.x, dz = b.g.position.z - headPos.z, d = Math.hypot(dx, dz);
@@ -2522,7 +2760,7 @@ function updateHunt(dt) {
     if (hunt.timer <= 0) {
       hunt.phase = 'hunt'; hunt.timer = HUNT_TIME; blackVeil.material.opacity = 0; redVeil.material.opacity = 0.2;
       play(growlBuf, 3, 0.8);
-      showMessage(inVR ? 'HUNT THEM\nGrab gophers with your claws\nA or X = Howl' : 'HUNT THEM\nClick or E = grab · Q = Howl', 4, '#ff3030');
+      showMessage(`${curMonster().name}\n` + (inVR ? 'HUNT THEM\nGrab gophers with your hands\nA or X = Howl' : 'HUNT THEM\nClick or E = grab · Q = Howl'), 4, '#ff3030');
     }
   } else {
     if (!hunt.killing) noise = updatePlayer(dt);
@@ -2544,7 +2782,7 @@ function updateHunt(dt) {
       for (const sd of ['left', 'right']) {
         if (hit || !paws[sd].visible) continue;
         const pp = paws[sd].position;
-        if (Math.hypot(pp.x - bp.x, pp.z - bp.z) < 0.42 && pp.y < 1.9) hit = true;
+        if (Math.hypot(pp.x - bp.x, pp.z - bp.z) < curMonster().reach && pp.y < 1.9) hit = true;
       }
       if (hit) { huntKill(b); break; }
     }
@@ -3677,7 +3915,7 @@ const XP_DEALS = [[100, 10], [1000, 100], [3000, 300]];          // [coins, xp]
 const PLAYER_COLORS = [['Yellow', '#f2b81c'], ['Red', '#d83a2a'], ['Orange', '#f07a1a'], ['Green', '#3ab04a'], ['Blue', '#2a6ad8'], ['Purple', '#8a4ad8'], ['Pink', '#f07ab8'], ['Teal', '#2ab0a8'], ['White', '#eeeeee'], ['Black', '#2a2a2a']];
 const profile = (() => {
   let p = {}; try { p = JSON.parse(localStorage.getItem('lostfloors.profile') || '{}'); } catch {}
-  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length), fur: p.fur ?? 0 };
+  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length), fur: p.fur ?? 0, monster: p.monster ?? 0 };
 })();
 const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSON.stringify(profile)); } catch {} };
 saveProfile();
