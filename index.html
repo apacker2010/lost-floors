@@ -1720,6 +1720,7 @@ function updatePlayer(dt) {
 
   // arm-swing movement (VR only)
   const armNoise = inVR ? updateArmMovement(dt) : 0;
+  updateFpBody(dt);
 
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
@@ -3676,7 +3677,35 @@ const profile = (() => {
 })();
 const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSON.stringify(profile)); } catch {} };
 saveProfile();
-const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); };
+// First-person body (VR): your own gopher body under you and an arm from each shoulder to each paw, so the paws don't float
+const fpBody = makeGopher(0); fpBody.head.visible = fpBody.armL.visible = fpBody.armR.visible = false; fpBody.group.visible = false; scene.add(fpBody.group);
+const fpArmGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 16, 1, true); fpArmGeo.translate(0, 0.5, 0); fpArmGeo.scale(1.1, 1, 0.85);
+const fpArms = { left: new THREE.Mesh(fpArmGeo, furMat), right: new THREE.Mesh(fpArmGeo, furMat) };
+for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; scene.add(a); }
+let fpYaw;
+const _fpUp = new THREE.Vector3(0, 1, 0), _fpS = new THREE.Vector3(), _fpE = new THREE.Vector3(), _fpD = new THREE.Vector3();
+function updateFpBody(dt) {
+  const on = renderer.xr.isPresenting && !huntClaws.left.visible;
+  fpBody.group.visible = on; if (!on) { fpArms.left.visible = fpArms.right.visible = false; return; }
+  camera.getWorldPosition(_fpS); camera.getWorldDirection(_fpD); _fpD.y = 0; _fpD.normalize();
+  const hy = Math.atan2(_fpD.x, _fpD.z);
+  if (fpYaw === undefined) fpYaw = hy;
+  const dy = Math.atan2(Math.sin(hy - fpYaw), Math.cos(hy - fpYaw));
+  if (Math.abs(dy) > 1.2) fpYaw += dy - Math.sign(dy) * 1.2; else fpYaw += dy * Math.min(1, dt * 2);   // the body follows the head, a little behind
+  const fx = Math.sin(fpYaw), fz = Math.cos(fpYaw), sc = GOPHER_SCALE;
+  const g = fpBody.group; g.rotation.y = fpYaw;
+  g.position.set(_fpS.x - fx * 0.07, _fpS.y - 0.85 * sc, _fpS.z - fz * 0.07);   // body hangs just under and behind your eyes
+  for (const [side, sx] of [['left', -1], ['right', 1]]) {
+    const a = fpArms[side], paw = paws[side];
+    a.visible = paw.visible; if (!a.visible) continue;
+    // shoulder: on the side of the body (the body's right is (-fz, fx) when facing (fx, fz))
+    _fpE.set(sx * 0.17 * sc, 0.56 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);
+    _fpD.set(0, 0, 0.14); paw.localToWorld(_fpD);            // the back end of the paw
+    _fpD.sub(_fpE); const len = _fpD.length(); if (len < 1e-3) { a.visible = false; continue; }
+    a.quaternion.setFromUnitVectors(_fpUp, _fpD.divideScalar(len)); a.scale.set(1, len, 1);
+  }
+}
+const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); refur(fpBody.group, profile.fur); for (const a of Object.values(fpArms)) refur(a, profile.fur); };
 applyMyFur();
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
@@ -4572,6 +4601,15 @@ function addPeer(id, name) {
 }
 function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
 function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
+// stretch a gopher's arm from its shoulder to where its paw is, so tracked paws never float
+const _raS = new THREE.Vector3(), _raT = new THREE.Vector3(), _raQ = new THREE.Quaternion(), _raDown = new THREE.Vector3(0, -1, 0);
+function reachArm(root, arm, paw) {
+  root.updateMatrixWorld(true); arm.getWorldPosition(_raS);
+  paw.updateMatrixWorld(true); _raT.set(0, 0, 0.14); paw.localToWorld(_raT);
+  _raT.sub(_raS); const len = _raT.length(); if (len < 1e-3) return;
+  root.getWorldQuaternion(_raQ).invert(); _raT.applyQuaternion(_raQ).normalize();
+  arm.quaternion.setFromUnitVectors(_raDown, _raT); arm.scale.set(1, len / (0.95 * GOPHER_SCALE), 1); arm.userData.reached = true;
+}
 const peerFeet = (p) => new THREE.Vector3(p.cur.h.x, p.cur.feet, p.cur.h.z);
 function updatePeers(dt, t) {
   for (const p of net.peers.values()) {
@@ -4588,8 +4626,8 @@ function updatePeers(dt, t) {
     p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
     p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
     for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armL], [p.pawR, m.r, p.gph.armR]]) {
-      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; arm.visible = false; }
-      else { paw.visible = false; arm.visible = true; }
+      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; arm.visible = true; reachArm(p.g, arm, paw); }
+      else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
     }
     const speed = p.cur.h.distanceTo(before) / Math.max(dt, 1e-3);
     const sw = speed > 0.4 ? Math.sin(t * 12 + p.id) * Math.min(0.8, speed * 0.25) : 0;
