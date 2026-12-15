@@ -3695,10 +3695,10 @@ function updateFpBody(dt) {
   const fx = Math.sin(fpYaw), fz = Math.cos(fpYaw), sc = GOPHER_SCALE;
   const g = fpBody.group; g.rotation.y = fpYaw;
   g.position.set(_fpS.x - fx * 0.07, _fpS.y - 0.85 * sc, _fpS.z - fz * 0.07);   // body hangs just under and behind your eyes
-  for (const [side, sx] of [['left', -1], ['right', 1]]) {
+  for (const [side, sx] of [['left', 1], ['right', -1]]) {   // the model's +x is its own left side
     const a = fpArms[side], paw = paws[side];
     a.visible = paw.visible; if (!a.visible) continue;
-    // shoulder: on the side of the body (the body's right is (-fz, fx) when facing (fx, fz))
+    // shoulder on the same side as the paw
     _fpE.set(sx * 0.17 * sc, 0.56 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);
     _fpD.set(0, 0, 0.14); paw.localToWorld(_fpD);            // the back end of the paw
     _fpD.sub(_fpE); const len = _fpD.length(); if (len < 1e-3) { a.visible = false; continue; }
@@ -4625,7 +4625,7 @@ function updatePeers(dt, t) {
     p.gph.head.rotation.x = -(m.h[4] || 0) * 0.6;
     p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
     p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
-    for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armL], [p.pawR, m.r, p.gph.armR]]) {
+    for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armR], [p.pawR, m.r, p.gph.armL]]) {
       if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; arm.visible = true; reachArm(p.g, arm, paw); }
       else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
     }
