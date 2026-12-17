@@ -9,9 +9,9 @@ import { WebSocketServer } from 'ws';
 import http from 'node:http';
 
 const PORT = process.env.PORT || 8080;
-const ROOM_SIZE = { gun: 8 }, DEFAULT_ROOM = 20;      // Gun Game tops out at 4v4; everything else holds 20
+const ROOM_SIZE = { gun: 8, chess: 2, solo: 1 }, DEFAULT_ROOM = 20;      // Gun Game tops out at 4v4, a chess table seats 2, 'solo' is chess against the bot; everything else holds 20
 const VOICE_RANGE = 22;
-const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gun', 'tag']);
+const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gun', 'tag', 'chess', 'solo']);
 const rooms = new Map();          // roomId -> { id, mode, players: Map(id -> client), host }
 let nextId = 1, nextRoom = 1;
 

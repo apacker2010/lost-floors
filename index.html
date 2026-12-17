@@ -1434,11 +1434,12 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'hunt' || state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); });
-  grip.addEventListener('squeezeend', () => { if (state === 'hunt' || state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); });
-  grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (state === 'hunt' || state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); if (state === 'chess') chGrab(side(), false); });
+  grip.addEventListener('squeezeend', () => { if (state === 'hunt' || state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); if (state === 'chess') chRelease(side()); });
+  grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); if (state === 'chess') chRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
+    if (state === 'chess') chGrab(side(), true);
     if (grip.userData.source?.handedness === 'right' && state === 'play') toggleFlashlight();
     if (state === 'hunt') huntGrab();
     if (state === 'caught' || state === 'escaped' || state === 'huntover') restartSoon(0);
@@ -1521,6 +1522,7 @@ addEventListener('keydown', (e) => {
   if (state === 'mine') mineKey(e.code);
   if (state === 'gun') gunKey(e.code);
   if (state === 'tag') tagKey(e.code);
+  if (state === 'chess') chessKey(e.code);
   if (state === 'hunt') huntKey(e.code);
   if (state === 'vote') voteKey(e.code);
   if (state === 'lobby') pcKey(e.code);
@@ -1535,6 +1537,7 @@ addEventListener('mousedown', () => {
   if (state === 'mine') deskSwing();
   if (state === 'hunt' || state === 'huntover') huntGrab();
   if (state === 'vote') voteClick();
+  if (state === 'chess') chessClick();
   if (state === 'lobby' && !shopClick()) lbClick();
 });
 addEventListener('mousemove', (e) => {
@@ -1560,7 +1563,7 @@ function begin() {
   if (state === 'menu') enterLobby('Welcome to the lobby');
   const look = new URLSearchParams(location.search).get('look');   // testing: ?look=school|hospital|hedge|tag|gun|gym jumps straight there
   if (look && MAPS.some(m => m.id === look) && look !== 'backrooms') { startHunt(look); hunt.timer = 0.05; }
-  else ({ tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal })[look]?.();
+  else ({ chess: startChess, tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal })[look]?.();
 }
 function toggleFlashlight() { flashlightOn = !flashlightOn; play(stepBuf, 0.6, 3); }
 
@@ -1940,7 +1943,7 @@ function updatePlayer(dt) {
 const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : null; }
+function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
@@ -2127,7 +2130,7 @@ function buildLobby() {
   };
   // corners, between the doors, beside the fireplace, along the walls
   plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
-  for (let i = 0; i < 6; i++) plant(LX0 + 5.5 + i * 5, LZ0 + 0.7, 0.9, i % 2 === 0);
+  for (let i = 0; i < 7; i++) plant(LX0 + 3 + (i + 0.5) * ((W - 6) / 7), LZ0 + 0.7, 0.9, i % 2 === 0);   // between the mode doors
   plant(fx - 2.75, fz - 0.8, 0.8); plant(fx + 2.75, fz - 0.8, 0.8);
   plant(LX1 - 1, 13.6, 1, true); plant(LX0 + 1, 18.0, 0.9);
 
@@ -2248,6 +2251,7 @@ function buildLobby() {
     { mode: 'Sandbox', open: true, color: 0x5a9aff, start: () => startSandbox() },
     { mode: 'Gun Game', open: true, color: 0x40c060, start: () => startGunGame() },
     { mode: 'Tag', open: true, color: 0x7aff7a, start: () => startTag() },
+    { mode: 'Chess', open: true, color: 0xe8dcc0, start: () => startChess() },
   ];
   const portalTex = canvasTex(128, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h * 0.55, 4, w / 2, h * 0.55, h * 0.6); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#bbbbbb'); gr.addColorStop(1, '#222222'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   modes.forEach((m, i) => {
@@ -2312,6 +2316,7 @@ function enterLobby(text) {
   if (state === 'mine') leaveMine();
   if (state === 'gun') leaveGunGame();
   if (state === 'tag') leaveTag();
+  if (state === 'chess') leaveChess();
   if (state === 'hunt' || state === 'huntover' || state === 'vote') leaveHunt();
   state = 'lobby'; resetBody(); sky.set(null); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
@@ -3064,7 +3069,7 @@ function updateLobby(dt) {
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   updateComputer(dt);
   updateLeaderboard(dt);
-  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: COSMETICS SHOP through the door on the left (click a price tag) · walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
+  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: COSMETICS SHOP through the door on the left (click a price tag) · walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME, TAG or CHESS door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -5506,7 +5511,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag', chess: ch.mode === 'online' ? 'chess' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
@@ -5521,6 +5526,7 @@ function netConnect() {
   ws.onmessage = (e) => { if (typeof e.data !== 'string') { voiceChunk(e.data); return; } let m; try { m = JSON.parse(e.data); } catch { return; } netMessage(m); };
 }
 function netMessage(m) {
+  if (state === 'chess' && m.t !== 'pose') queueMicrotask(() => chessNet(m));     // after the normal handling below
   if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; net.roomCode = m.code || ''; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
@@ -6308,6 +6314,814 @@ function drawTagWrist(left) {
   tex.needsUpdate = true;
 }
 
+// ---------- Chess ----------
+// A quiet study with a wooden board. Play a gopher bot (easy, medium, hard) or someone online.
+// VR: grab a piece with grip or trigger and put it down on a square (or point the trigger at a square from further away).
+// Computer: click a piece, then click where it goes.
+// ----- chess rules and the bot (no 3D in here; the bot also runs in a background worker) -----
+// Board: 64 squares, index = rank * 8 + file (a1 = 0, h1 = 7, a8 = 56). Pieces are letters, white UPPER, black lower, '.' empty.
+function chessEngine() {
+  const KN = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+  const K8 = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
+  const colorOf = (p) => p === '.' ? null : (p < 'a' ? 'w' : 'b');
+  const other = (c) => c === 'w' ? 'b' : 'w';
+  const sqName = (i) => 'abcdefgh'[i & 7] + ((i >> 3) + 1);
+  const sqIndex = (n) => (n.charCodeAt(0) - 97) + (Number(n[1]) - 1) * 8;
+  function fromFEN(f) {
+    const [rows, turn, castle, ep, half] = f.split(' '), b = [];
+    rows.split('/').reverse().forEach(row => { for (const ch of row) { if (ch >= '1' && ch <= '8') for (let k = 0; k < +ch; k++) b.push('.'); else b.push(ch); } });
+    return { b, turn, castle: castle === '-' ? '' : castle, ep: ep === '-' ? -1 : sqIndex(ep), half: +half || 0, keys: [] };
+  }
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  function fresh() { const s = fromFEN(START); s.keys.push(posKey(s)); return s; }
+  const posKey = (s) => s.b.join('') + s.turn + s.castle + s.ep;
+  function attacked(s, sq, by) {
+    const b = s.b, f = sq & 7, r = sq >> 3, w = by === 'w';
+    const pr = r + (w ? -1 : 1), P = w ? 'P' : 'p';
+    if (pr >= 0 && pr < 8) { if (f > 0 && b[pr * 8 + f - 1] === P) return true; if (f < 7 && b[pr * 8 + f + 1] === P) return true; }
+    const N = w ? 'N' : 'n', K = w ? 'K' : 'k', R = w ? 'R' : 'r', B = w ? 'B' : 'b', Q = w ? 'Q' : 'q';
+    for (const [df, dr] of KN) { const ff = f + df, rr = r + dr; if (ff >= 0 && ff < 8 && rr >= 0 && rr < 8 && b[rr * 8 + ff] === N) return true; }
+    for (let d = 0; d < 8; d++) {
+      const [df, dr] = K8[d], diag = d >= 4; let ff = f + df, rr = r + dr, first = true;
+      while (ff >= 0 && ff < 8 && rr >= 0 && rr < 8) {
+        const p = b[rr * 8 + ff];
+        if (p !== '.') { if (p === Q || p === (diag ? B : R) || (first && p === K)) return true; break; }
+        ff += df; rr += dr; first = false;
+      }
+    }
+    return false;
+  }
+  const kingSq = (s, c) => s.b.indexOf(c === 'w' ? 'K' : 'k');
+  const inCheck = (s, c = s.turn) => attacked(s, kingSq(s, c), other(c));
+  // every move by the side to move, before checking whether it leaves your own king in check
+  function pseudo(s, capsOnly = false) {
+    const out = [], b = s.b, me = s.turn, them = other(me);
+    const push = (from, to, flag, promo) => out.push({ from, to, flag, promo, cap: b[to] !== '.' || flag === 'e' });
+    for (let sq = 0; sq < 64; sq++) {
+      const p = b[sq]; if (p === '.' || colorOf(p) !== me) continue;
+      const f = sq & 7, r = sq >> 3, t = p.toLowerCase();
+      if (t === 'p') {
+        const d = me === 'w' ? 1 : -1, r1 = r + d, last = me === 'w' ? 7 : 0, start = me === 'w' ? 1 : 6;
+        const addP = (to, flag) => { if (r1 === last) { for (const q of capsOnly && flag !== 'c' ? ['q'] : ['q', 'r', 'b', 'n']) push(sq, to, flag, q); } else push(sq, to, flag); };
+        if (b[r1 * 8 + f] === '.') {
+          if (!capsOnly || r1 === last) addP(r1 * 8 + f, '');
+          if (!capsOnly && r === start && b[(r + 2 * d) * 8 + f] === '.') push(sq, (r + 2 * d) * 8 + f, 'd');
+        }
+        for (const df of [-1, 1]) {
+          const ff = f + df; if (ff < 0 || ff > 7) continue; const to = r1 * 8 + ff;
+          if (b[to] !== '.' && colorOf(b[to]) === them) addP(to, 'c');
+          else if (to === s.ep) push(sq, to, 'e');
+        }
+      } else if (t === 'n' || t === 'k') {
+        for (const [df, dr] of t === 'n' ? KN : K8) {
+          const ff = f + df, rr = r + dr; if (ff < 0 || ff > 7 || rr < 0 || rr > 7) continue;
+          const to = rr * 8 + ff, q = b[to];
+          if (q === '.') { if (!capsOnly) push(sq, to, ''); } else if (colorOf(q) === them) push(sq, to, '');
+        }
+        if (t === 'k' && !capsOnly) {
+          const home = me === 'w' ? 4 : 60, R = me === 'w' ? 'R' : 'r';
+          if (sq === home && !attacked(s, home, them)) {
+            if (s.castle.includes(me === 'w' ? 'K' : 'k') && b[home + 3] === R && b[home + 1] === '.' && b[home + 2] === '.' && !attacked(s, home + 1, them) && !attacked(s, home + 2, them)) push(sq, home + 2, 'k');
+            if (s.castle.includes(me === 'w' ? 'Q' : 'q') && b[home - 4] === R && b[home - 1] === '.' && b[home - 2] === '.' && b[home - 3] === '.' && !attacked(s, home - 1, them) && !attacked(s, home - 2, them)) push(sq, home - 2, 'q');
+          }
+        }
+      } else {
+        const dirs = t === 'r' ? K8.slice(0, 4) : t === 'b' ? K8.slice(4) : K8;
+        for (const [df, dr] of dirs) {
+          let ff = f + df, rr = r + dr;
+          while (ff >= 0 && ff < 8 && rr >= 0 && rr < 8) {
+            const to = rr * 8 + ff, q = b[to];
+            if (q === '.') { if (!capsOnly) push(sq, to, ''); }
+            else { if (colorOf(q) === them) push(sq, to, ''); break; }
+            ff += df; rr += dr;
+          }
+        }
+      }
+    }
+    return out;
+  }
+  const CORNER_RIGHTS = { 0: 'Q', 7: 'K', 56: 'q', 63: 'k' };
+  function make(s, m) {
+    const b = s.b, p = b[m.from], u = { p, cap: b[m.to], capSq: m.to, castle: s.castle, ep: s.ep, half: s.half };
+    if (m.flag === 'e') { u.capSq = m.to + (s.turn === 'w' ? -8 : 8); u.cap = b[u.capSq]; b[u.capSq] = '.'; }
+    b[m.to] = m.promo ? (s.turn === 'w' ? m.promo.toUpperCase() : m.promo) : p; b[m.from] = '.';
+    if (m.flag === 'k') { b[m.to - 1] = b[m.to + 1]; b[m.to + 1] = '.'; }
+    if (m.flag === 'q') { b[m.to + 1] = b[m.to - 2]; b[m.to - 2] = '.'; }
+    s.ep = m.flag === 'd' ? (m.from + m.to) >> 1 : -1;
+    if (s.castle) {
+      if (p === 'K') s.castle = s.castle.replace('K', '').replace('Q', '');
+      if (p === 'k') s.castle = s.castle.replace('k', '').replace('q', '');
+      for (const sq of [m.from, m.to]) if (CORNER_RIGHTS[sq] !== undefined) s.castle = s.castle.replace(CORNER_RIGHTS[sq], '');
+    }
+    s.half = (p === 'P' || p === 'p' || u.cap !== '.') ? 0 : s.half + 1;
+    s.turn = other(s.turn);
+    return u;
+  }
+  function unmake(s, m, u) {
+    const b = s.b; s.turn = other(s.turn);
+    if (m.flag === 'k') { b[m.to + 1] = b[m.to - 1]; b[m.to - 1] = '.'; }
+    if (m.flag === 'q') { b[m.to - 2] = b[m.to + 1]; b[m.to + 1] = '.'; }
+    b[m.from] = u.p; b[m.to] = '.'; b[u.capSq] = u.cap;
+    s.castle = u.castle; s.ep = u.ep; s.half = u.half;
+  }
+  function legal(s) {
+    const me = s.turn, out = [];
+    for (const m of pseudo(s)) { const u = make(s, m); if (!attacked(s, kingSq(s, me), s.turn)) out.push(m); unmake(s, m, u); }
+    return out;
+  }
+  function insufficient(s) {
+    const left = s.b.filter(p => p !== '.' && p !== 'K' && p !== 'k');
+    return left.length === 0 || (left.length === 1 && 'NnBb'.includes(left[0]));
+  }
+  // 'play', 'mate', 'stalemate', 'fifty', 'repeat', 'material'
+  function status(s) {
+    if (!legal(s).length) return inCheck(s) ? 'mate' : 'stalemate';
+    if (s.half >= 100) return 'fifty';
+    if (insufficient(s)) return 'material';
+    const k = posKey(s); if (s.keys.filter(x => x === k).length >= 3) return 'repeat';
+    return 'play';
+  }
+  // short move names like Nf3, exd5, O-O, e8=Q+
+  function san(s, m) {
+    const p = s.b[m.from].toUpperCase();
+    let t;
+    if (m.flag === 'k') t = 'O-O'; else if (m.flag === 'q') t = 'O-O-O';
+    else {
+      t = p === 'P' ? '' : p;
+      if (p !== 'P') {
+        const twins = legal(s).filter(o => o.to === m.to && o.from !== m.from && s.b[o.from] === s.b[m.from]);
+        if (twins.length) { const sameF = twins.some(o => (o.from & 7) === (m.from & 7)), sameR = twins.some(o => (o.from >> 3) === (m.from >> 3)); t += !sameF ? 'abcdefgh'[m.from & 7] : !sameR ? ((m.from >> 3) + 1) : sqName(m.from); }
+      }
+      if (m.cap) t += (p === 'P' ? 'abcdefgh'[m.from & 7] : '') + 'x';
+      t += sqName(m.to);
+      if (m.promo) t += '=' + m.promo.toUpperCase();
+    }
+    const u = make(s, m); const chk = inCheck(s), mate = chk && !legal(s).length; unmake(s, m, u);
+    return t + (mate ? '#' : chk ? '+' : '');
+  }
+  // play a move for real (keeps the history for repetition)
+  function play(s, m) { const name = san(s, m); make(s, m); s.keys.push(posKey(s)); return name; }
+  const uci = (m) => sqName(m.from) + sqName(m.to) + (m.promo || '');
+  function fromUci(s, str) { return legal(s).find(m => uci(m) === str) || null; }
+
+  // ----- the bot -----
+  const VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+  // piece-square tables, written from white's side with a8 first (the usual way they're printed)
+  const PST = {
+    p: [0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 50, 50, 50, 10, 10, 20, 30, 30, 20, 10, 10, 5, 5, 10, 25, 25, 10, 5, 5, 0, 0, 0, 20, 20, 0, 0, 0, 5, -5, -10, 0, 0, -10, -5, 5, 5, 10, 10, -20, -20, 10, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0],
+    n: [-50, -40, -30, -30, -30, -30, -40, -50, -40, -20, 0, 0, 0, 0, -20, -40, -30, 0, 10, 15, 15, 10, 0, -30, -30, 5, 15, 20, 20, 15, 5, -30, -30, 0, 15, 20, 20, 15, 0, -30, -30, 5, 10, 15, 15, 10, 5, -30, -40, -20, 0, 5, 5, 0, -20, -40, -50, -40, -30, -30, -30, -30, -40, -50],
+    b: [-20, -10, -10, -10, -10, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5, 10, 10, 5, 0, -10, -10, 5, 5, 10, 10, 5, 5, -10, -10, 0, 10, 10, 10, 10, 0, -10, -10, 10, 10, 10, 10, 10, 10, -10, -10, 5, 0, 0, 0, 0, 5, -10, -20, -10, -10, -10, -10, -10, -10, -20],
+    r: [0, 0, 0, 0, 0, 0, 0, 0, 5, 10, 10, 10, 10, 10, 10, 5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, 0, 0, 0, 5, 5, 0, 0, 0],
+    q: [-20, -10, -10, -5, -5, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5, 5, 5, 5, 0, -10, -5, 0, 5, 5, 5, 5, 0, -5, 0, 0, 5, 5, 5, 5, 0, -5, -10, 5, 5, 5, 5, 5, 0, -10, -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20],
+    k: [-30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -20, -30, -30, -40, -40, -30, -30, -20, -10, -20, -20, -20, -20, -20, -20, -10, 20, 20, 0, 0, 0, 0, 20, 20, 20, 30, 10, 0, 0, 10, 30, 20],
+    ke: [-50, -40, -30, -20, -20, -30, -40, -50, -30, -20, -10, 0, 0, -10, -20, -30, -30, -10, 20, 30, 30, 20, -10, -30, -30, -10, 30, 40, 40, 30, -10, -30, -30, -10, 30, 40, 40, 30, -10, -30, -30, -10, 20, 30, 30, 20, -10, -30, -30, -30, 0, 0, 0, 0, -30, -30, -50, -30, -30, -30, -30, -30, -30, -50],
+  };
+  // score from the side to move's point of view
+  function evaluate(s) {
+    const b = s.b; let sc = 0, heavy = 0;
+    for (let i = 0; i < 64; i++) { const p = b[i]; if (p === 'q' || p === 'Q') heavy += 2; else if (p !== '.' && 'rRnNbB'.includes(p)) heavy += 1; }
+    const endgame = heavy <= 6;
+    for (let i = 0; i < 64; i++) {
+      const p = b[i]; if (p === '.') continue;
+      const w = p < 'a', t = p.toLowerCase(), r = i >> 3, f = i & 7;
+      const idx = w ? (7 - r) * 8 + f : r * 8 + f;
+      const v = VAL[t] + PST[t === 'k' && endgame ? 'ke' : t][idx];
+      sc += w ? v : -v;
+    }
+    return s.turn === 'w' ? sc : -sc;
+  }
+  const MATE = 100000;
+  let nodes = 0;
+  function order(s, ms) {
+    for (const m of ms) m.o = (m.cap ? 10 * VAL[(m.flag === 'e' ? 'p' : s.b[m.to].toLowerCase())] - VAL[s.b[m.from].toLowerCase()] + 1000 : 0) + (m.promo ? 800 : 0);
+    ms.sort((a, b) => b.o - a.o);
+  }
+  function quies(s, a, bt, d) {
+    nodes++;
+    const stand = evaluate(s); if (stand >= bt) return stand; if (stand > a) a = stand;
+    if (d > 5) return a;
+    const ms = pseudo(s, true); order(s, ms); const me = s.turn;
+    for (const m of ms) {
+      const u = make(s, m);
+      if (attacked(s, kingSq(s, me), s.turn)) { unmake(s, m, u); continue; }
+      const v = -quies(s, -bt, -a, d + 1); unmake(s, m, u);
+      if (v >= bt) return v; if (v > a) a = v;
+    }
+    return a;
+  }
+  function search(s, depth, a, bt, ply, q) {
+    if (depth <= 0) { nodes++; return q ? quies(s, a, bt, 0) : evaluate(s); }
+    const ms = legal(s);
+    if (!ms.length) return inCheck(s) ? -MATE + ply : 0;
+    if (s.half >= 100) return 0;
+    order(s, ms);
+    for (const m of ms) {
+      const u = make(s, m); const v = -search(s, depth - 1, -bt, -a, ply + 1, q); unmake(s, m, u);
+      if (v >= bt) return v; if (v > a) a = v;
+    }
+    return a;
+  }
+  // level 0 easy, 1 medium, 2 hard
+  const LEVELS = [{ depth: 1, q: false, noise: 120, blunder: 0.25 }, { depth: 2, q: true, noise: 25, blunder: 0.04 }, { depth: 3, q: true, noise: 0, blunder: 0 }];
+  function botMove(s0, level) {
+    const L = LEVELS[level], s = { ...s0, b: s0.b.slice(), keys: [] };
+    const ms = legal(s); if (!ms.length) return null;
+    if (Math.random() < L.blunder) return ms[Math.floor(Math.random() * ms.length)];
+    order(s, ms); nodes = 0;
+    let best = null, bestV = -Infinity;
+    for (const m of ms) {
+      const u = make(s, m);
+      // don't walk into a draw by repetition when it's winning
+      let v = -search(s, L.depth - 1, -MATE - 1, MATE + 1, 1, L.q);
+      if (s0.keys.includes(posKey(s)) && v > 0) v -= 50;
+      unmake(s, m, u);
+      v += (Math.random() - 0.5) * 2 * L.noise;
+      if (v > bestV) { bestV = v; best = m; }
+    }
+    return best;
+  }
+  return { fresh, fromFEN, legal, pseudo, make, unmake, play, status, san, inCheck, uci, fromUci, sqName, sqIndex, colorOf, botMove, evaluate, get nodes() { return nodes; } };
+}
+const CHESS = chessEngine();
+
+
+// ----- the chess study: room, board, pieces -----
+const CHX0 = 800, CHX1 = 812, CHZ0 = 0, CHZ1 = 12, CHH = 3.4, CBX = 806, CBZ = 6, CSQ = 0.09, CBY = 0.43, CDOORX = 809.5;
+const chessRoom = new THREE.Group(); chessRoom.visible = false; scene.add(chessRoom);
+rooms.chess = { x0: CHX0, x1: CHX1, z0: CHZ0, z1: CHZ1, h: CHH, boxes: [] };
+const LEVEL_NAMES = ['Easy', 'Medium', 'Hard'];
+const ch = { s: CHESS.fresh(), mode: 'bot', level: 1, me: 'w', over: null, sel: -1, held: null, thinking: false, botWait: 0, botReady: null, botAct: null, last: null, names: [],
+  gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, built: false, padCd: 0, pads: [], bot: null, lamps: [], started: false };
+const chSqPos = (i, y = CBY) => new THREE.Vector3(CBX + ((i & 7) - 3.5) * CSQ, y, CBZ + (3.5 - (i >> 3)) * CSQ);
+function chPosSq(x, z) { const f = Math.floor((x - CBX) / CSQ + 4), r = Math.floor(4 - (z - CBZ) / CSQ); return f >= 0 && f < 8 && r >= 0 && r < 8 ? r * 8 + f : -1; }
+const woodBuf = noiseBuffer(0.12, (t, w) => (Math.sin(t * 2 * Math.PI * 1150) * 0.5 + Math.sin(t * 2 * Math.PI * 2300) * 0.2 + w * 0.45) * Math.exp(-t * 55));
+
+// the bot thinks in a background worker so the game (and VR) never freezes while it does
+let chWorker = null;
+try {
+  const src = `const CHESS = (${chessEngine.toString()})();\nonmessage = (e) => { const { s, level, id } = e.data; const m = CHESS.botMove(s, level); postMessage({ id, m: m ? CHESS.uci(m) : null }); };`;
+  chWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  chWorker.onmessage = (e) => chBotReply(e.data);
+  chWorker.onerror = () => { chWorker = null; };
+} catch { chWorker = null; }
+
+// Staunton-style pieces, turned on a lathe (sizes in millimetres)
+const chessGeo = (() => {
+  const mm = 0.001, lathe = (pts) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r) * mm, y * mm)), 20);
+  const arc = (cy, R, a0, a1, n = 8) => { const out = []; for (let i = 0; i <= n; i++) { const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; out.push([Math.cos(a) * R, cy + Math.sin(a) * R]); } return out; };
+  const base = (R) => [[0, 0], [R, 0], [R, 3], [R - 1.5, 5], [R - 3, 6], [R - 3, 8], [R - 6, 10], [R - 9, 12]];
+  const ball = (r, x, y, z) => new THREE.SphereGeometry(r * mm, 12, 8).translate(x * mm, y * mm, z * mm);
+  const merge = (gs) => { const m = mergeGeometries(gs.map(g => g.index ? g.toNonIndexed() : g)); m.computeBoundingBox(); return m; };
+  const g = {};
+  g.p = merge([lathe([...base(23), [10, 22], [13, 24], [13, 26], [8, 28], ...arc(37, 10, -60, 90)])]);
+  const merlons = [0, 1, 2, 3].map(k => { const a = Math.PI / 4 + k * Math.PI / 2; return new THREE.BoxGeometry(6 * mm, 7 * mm, 11 * mm).rotateY(-a).translate(Math.cos(a) * 15.5 * mm, 51.5 * mm, Math.sin(a) * 15.5 * mm); });
+  g.r = merge([lathe([...base(26), [13, 36], [17, 38], [18.5, 40], [18.5, 48], [12.5, 48], [12.5, 45], [0, 45]]), ...merlons]);
+  g.b = merge([lathe([...base(25), [9, 38], [14, 40], [14, 43], [9, 45], [10, 47], [12.5, 52], [12, 58], [9, 63], [5, 67], [2, 69], ...arc(73, 3.4, -55, 90, 6)])]);
+  g.q = merge([lathe([...base(28), [10, 50], [16, 53], [16, 56], [11, 58], [11, 60], [17, 73], [15.5, 75], [10, 75], [6, 77], [3, 78], ...arc(82, 4.5, -45, 90, 6)]),
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map(k => ball(2.6, Math.cos(k * Math.PI / 4) * 15.5, 76, Math.sin(k * Math.PI / 4) * 15.5))]);
+  g.k = merge([lathe([...base(29), [11, 54], [17, 57], [17, 60], [12, 62], [12, 64], [16.5, 77], [14, 79], [8, 80], [5, 82], [0, 82]]),
+    new THREE.BoxGeometry(4.5 * mm, 16 * mm, 4.5 * mm).translate(0, 89 * mm, 0), new THREE.BoxGeometry(12 * mm, 4.5 * mm, 4.5 * mm).translate(0, 91 * mm, 0)]);
+  // the knight: a turned base with a carved horse head on top
+  const head = new THREE.Shape(), hp = [[-14, 12], [13, 12], [12, 20], [8, 28], [11, 34], [19, 40], [25, 44], [27, 49], [24, 53], [15, 55], [11, 58], [9, 67], [4, 61], [-1, 64], [-5, 57], [-11, 52], [-15, 44], [-16, 32], [-16, 22]];
+  head.moveTo(hp[0][0] * mm, hp[0][1] * mm); for (const [x, y] of hp.slice(1)) head.lineTo(x * mm, y * mm);
+  const hg = new THREE.ExtrudeGeometry(head, { depth: 15 * mm, bevelEnabled: true, bevelThickness: 4.5 * mm, bevelSize: 2.5 * mm, bevelSegments: 3, curveSegments: 4 }).translate(0, 0, -7.5 * mm);
+  const uv = hg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 12, uv.getY(i) * 12);
+  g.n = merge([lathe([...base(26), [15, 14], [0, 14]]), hg]);
+  return g;
+})();
+const chGrain = (base, streak) => canvasTex(128, 256, (g, w, h) => {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 80; i++) {
+    g.strokeStyle = `rgba(${streak},${0.06 + Math.random() * 0.16})`; g.lineWidth = 0.5 + Math.random() * 2.2;
+    let x = Math.random() * w; g.beginPath(); g.moveTo(x, 0); for (let y = 0; y <= h; y += 16) { x += (Math.random() - 0.5) * 3; g.lineTo(x, y); } g.stroke();
+  }
+});
+const chMat = {
+  w: new THREE.MeshPhysicalMaterial({ map: chGrain('#efd8ae', '140,90,40'), roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.3 }),       // boxwood
+  b: new THREE.MeshPhysicalMaterial({ map: chGrain('#2a1912', '120,80,55'), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),         // ebony
+};
+function chMakePiece(p) {
+  const white = p < 'a', t = p.toLowerCase();
+  const m = new THREE.Mesh(chessGeo[t], chMat[white ? 'w' : 'b']); m.castShadow = true; m.scale.setScalar(1.3);   // tournament size for these squares
+  m.rotation.y = t === 'n' ? (white ? Math.PI / 2 : -Math.PI / 2) : Math.random() * 6;
+  m.userData.p = p; chessRoom.add(m); ch.all.push(m); return m;
+}
+
+function buildChessRoom() {
+  ch.built = true;
+  const R = chessRoom, boxes = rooms.chess.boxes;
+  const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const add = (geo, mat, x, y, z, shadow = false) => { const m = part(geo, mat, x, y, z); if (shadow) m.castShadow = m.receiveShadow = true; R.add(m); return m; };
+  const W = CHX1 - CHX0, D = CHZ1 - CHZ0, cx = (CHX0 + CHX1) / 2, cz = (CHZ0 + CHZ1) / 2;
+  // floor: old oak boards
+  const floorM = std(0x8a6446, 0.7); photo(floorM, 'old_wood_floor', [4, 4], [0.85, 0.68, 0.55]); surface(floorM, 'floor', { box: [CHX0, CHZ0, CHX1, CHZ1], grime: 0.35 });
+  const floor = add(new THREE.PlaneGeometry(W, D), floorM, cx, 0, cz); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+  // walls: deep green damask wallpaper above dark wood panelling
+  const paper = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#1d3528'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#28473a';
+    for (const [ox, oy] of [[0, 0], [w / 2, h / 2], [w, 0], [0, h], [w, h]]) {
+      g.save(); g.translate(ox, oy);
+      g.beginPath(); g.moveTo(0, -60); g.bezierCurveTo(34, -40, 30, -8, 0, 0); g.bezierCurveTo(-30, -8, -34, -40, 0, -60); g.fill();
+      g.beginPath(); g.moveTo(0, 60); g.bezierCurveTo(34, 40, 30, 8, 0, 0); g.bezierCurveTo(-30, 8, -34, 40, 0, 60); g.fill();
+      g.beginPath(); g.ellipse(0, 0, 44, 10, 0, 0, 7); g.fill();
+      g.restore();
+    }
+    g.strokeStyle = 'rgba(200,170,90,0.12)'; g.lineWidth = 2; for (let x = 0; x < w; x += 64) { g.beginPath(); g.moveTo(x + 32, 0); g.lineTo(x + 32, h); g.stroke(); }
+  }, [W / 0.7, CHH / 0.7]);
+  const wallM = new THREE.MeshStandardMaterial({ map: paper, roughness: 0.85 }); photo(wallM, 'beige_wall_001', [W / 2, CHH / 2], [1, 1, 1], [0, 0], true);
+  surface(wallM, 'wall', { h: CHH, grime: 0.3 });
+  const panelTex = canvasTex(512, 256, (g, w, h) => {
+    g.fillStyle = '#3a2013'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 120; i++) { g.strokeStyle = `rgba(0,0,0,${0.08 + Math.random() * 0.15})`; g.lineWidth = 1 + Math.random() * 2; const y = Math.random() * h; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w / 3, y + (Math.random() - 0.5) * 12, w * 2 / 3, y + (Math.random() - 0.5) * 12, w, y); g.stroke(); }
+    for (const x of [16, 272]) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x, 28, 224, 186); g.fillStyle = 'rgba(255,200,140,0.07)'; g.fillRect(x + 8, 36, 208, 170); g.strokeStyle = 'rgba(255,210,150,0.18)'; g.lineWidth = 3; g.strokeRect(x + 2, 30, 220, 182); }
+    g.fillStyle = '#1e0f08'; g.fillRect(0, h - 26, w, 26);
+  }, [W / 1.6, 1]);
+  const panelM = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.5 }); photo(panelM, 'wood_planks', [W / 2, 1], [1, 1, 1], [0, 0], true);
+  const railM = new THREE.MeshPhysicalMaterial({ color: 0x2a160c, roughness: 0.35, clearcoat: 0.6 });
+  for (const [x, z, ry, len] of [[cx, CHZ0, 0, W], [cx, CHZ1, Math.PI, W], [CHX0, cz, Math.PI / 2, D], [CHX1, cz, -Math.PI / 2, D]]) {
+    const wall = add(new THREE.PlaneGeometry(len, CHH), wallM, x, CHH / 2, z); wall.rotation.y = ry; wall.receiveShadow = true;
+    const nx = Math.sin(ry), nz = Math.cos(ry);
+    const pan = add(new THREE.PlaneGeometry(len, 1.0), panelM, x + nx * 0.03, 0.5, z + nz * 0.03); pan.rotation.y = ry;
+    const rail = add(new THREE.BoxGeometry(len, 0.06, 0.07), railM, x + nx * 0.035, 1.02, z + nz * 0.035); rail.rotation.y = ry;
+    const crown = add(new THREE.BoxGeometry(len, 0.12, 0.09), railM, x + nx * 0.045, CHH - 0.06, z + nz * 0.045); crown.rotation.y = ry;
+  }
+  // ceiling with dark beams
+  const ceilM = std(0xd9cdb2, 0.95); surface(ceilM, 'floor', { grime: 0.3 });
+  const ceil = add(new THREE.PlaneGeometry(W, D), ceilM, cx, CHH, cz); ceil.rotation.x = Math.PI / 2;
+  const beamM = std(0x2e1a0e, 0.6); photo(beamM, 'rough_wood', [1, 6], [0.35, 0.24, 0.16]);
+  for (const z of [2, 6, 10]) add(new THREE.BoxGeometry(W, 0.22, 0.24), beamM, cx, CHH - 0.11, z);
+
+  // a Persian-style rug under the table
+  const rugTex = canvasTex(512, 384, (g, w, h) => {
+    g.fillStyle = '#6e1814'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1b2442'; g.fillRect(0, 0, w, 34); g.fillRect(0, h - 34, w, 34); g.fillRect(0, 0, 34, h); g.fillRect(w - 34, 0, 34, h);
+    g.strokeStyle = '#c89a4a'; g.lineWidth = 4; g.strokeRect(40, 40, w - 80, h - 80); g.strokeRect(14, 14, w - 28, h - 28);
+    for (let x = 50; x < w - 40; x += 26) { g.fillStyle = '#c89a4a'; g.beginPath(); g.moveTo(x, 17); g.lineTo(x + 8, 25); g.lineTo(x, 33); g.lineTo(x - 8, 25); g.fill(); g.beginPath(); g.moveTo(x, h - 17); g.lineTo(x + 8, h - 25); g.lineTo(x, h - 33); g.lineTo(x - 8, h - 25); g.fill(); }
+    g.save(); g.translate(w / 2, h / 2);
+    for (const [r, c] of [[120, '#1b2442'], [95, '#a8742e'], [70, '#6e1814'], [42, '#1b2442'], [18, '#d8b060']]) { g.fillStyle = c; g.beginPath(); for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, rr = k % 2 ? r * 0.78 : r; g.lineTo(Math.cos(a) * rr * 1.35, Math.sin(a) * rr * 0.95); } g.fill(); }
+    g.restore();
+    for (const [x, y] of [[90, 80], [w - 90, 80], [90, h - 80], [w - 90, h - 80]]) { g.fillStyle = '#1b2442'; g.beginPath(); g.ellipse(x, y, 26, 18, 0, 0, 7); g.fill(); g.fillStyle = '#c89a4a'; g.beginPath(); g.ellipse(x, y, 10, 7, 0, 0, 7); g.fill(); }
+    const img = g.getImageData(0, 0, w, h), d = img.data; for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 26; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(img, 0, 0);
+  });
+  const rug = add(new THREE.PlaneGeometry(3.4, 2.6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 }), CBX, 0.006, CBZ); rug.rotation.x = -Math.PI / 2; rug.receiveShadow = true;
+
+  // the table (mahogany, turned legs) and the board
+  const tableM = std(0x5e3a26, 0.45); photo(tableM, 'wood_floor', [1, 1], [0.62, 0.4, 0.28]);
+  add(new THREE.BoxGeometry(1.3, 0.05, 1.0), tableM, CBX, 0.385, CBZ, true);
+  add(new THREE.BoxGeometry(1.18, 0.08, 0.88), railM, CBX, 0.32, CBZ, true);
+  const legGeo = new THREE.LatheGeometry([[0.022, 0], [0.03, 0.02], [0.02, 0.05], [0.018, 0.14], [0.032, 0.17], [0.02, 0.2], [0.016, 0.28], [0.026, 0.3], [0.026, 0.36], [0, 0.36]].map(([r, y]) => new THREE.Vector2(r, y)), 16);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(legGeo, railM, CBX + sx * 0.58, 0, CBZ + sz * 0.42, true);
+  boxes.push([CBX - 0.65, CBX + 0.65, CBZ - 0.5, CBZ + 0.5, CBY]);
+  const boardTex = canvasTex(1024, 1024, (g, w, h) => {
+    const px = w / 0.8, B = 0.04 * px, S = CSQ * px;
+    const streaks = (x, y, ww, hh, vertical, rgb, n) => {
+      g.save(); g.beginPath(); g.rect(x, y, ww, hh); g.clip();
+      for (let i = 0; i < n; i++) {
+        g.strokeStyle = `rgba(${rgb},${0.05 + Math.random() * 0.14})`; g.lineWidth = 0.6 + Math.random() * 2.4; g.beginPath();
+        if (vertical) { let xx = x + Math.random() * ww; g.moveTo(xx, y); for (let yy = y; yy <= y + hh; yy += 12) { xx += (Math.random() - 0.5) * 2.5; g.lineTo(xx, yy); } }
+        else { let yy = y + Math.random() * hh; g.moveTo(x, yy); for (let xx = x; xx <= x + ww; xx += 12) { yy += (Math.random() - 0.5) * 2.5; g.lineTo(xx, yy); } }
+        g.stroke();
+      }
+      g.restore();
+    };
+    g.fillStyle = '#3a1f12'; g.fillRect(0, 0, w, h); streaks(0, 0, w, h, false, '0,0,0', 160);
+    for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+      const light = (r + f) % 2 === 1, x = B + f * S, y = B + (7 - r) * S;
+      g.fillStyle = light ? '#d9b886' : '#6a3e24'; g.fillRect(x, y, S + 0.5, S + 0.5);
+      streaks(x, y, S, S, (r + f) % 4 < 2, light ? '120,70,30' : '20,8,0', 22);
+    }
+    g.strokeStyle = '#caa462'; g.lineWidth = 4; g.strokeRect(B - 6, B - 6, 8 * S + 12, 8 * S + 12);
+    g.fillStyle = '#d8bf8a'; g.font = 'bold 30px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i < 8; i++) {
+      g.fillText('abcdefgh'[i], B + (i + 0.5) * S, h - B / 2); g.fillText('abcdefgh'[i], B + (i + 0.5) * S, B / 2);
+      g.fillText(String(i + 1), B / 2, B + (7.5 - i) * S); g.fillText(String(i + 1), w - B / 2, B + (7.5 - i) * S);
+    }
+  });
+  boardTex.wrapS = boardTex.wrapT = THREE.ClampToEdgeWrapping; boardTex.anisotropy = 8;
+  const boardM = new THREE.MeshPhysicalMaterial({ map: boardTex, roughness: 0.5, clearcoat: 0.8, clearcoatRoughness: 0.18 });
+  const board = add(new THREE.BoxGeometry(0.8, 0.022, 0.8), [railM, railM, boardM, railM, railM, railM], CBX, CBY - 0.011, CBZ); board.receiveShadow = true;
+  // square highlights: last move, picked piece, check, where you're pointing, and dots on the squares a piece can go to
+  const quad = (color, op) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(CSQ, CSQ).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false })); m.visible = false; m.renderOrder = 2; R.add(m); return m; };
+  ch.hl = { last: [quad(0xe8c040, 0.32), quad(0xe8c040, 0.32)], sel: quad(0x60e060, 0.4), check: quad(0xff2020, 0.5), hover: quad(0xffffff, 0.22) };
+  ch.dots = new THREE.InstancedMesh(new THREE.CircleGeometry(0.014, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x40c040, transparent: true, opacity: 0.7, depthWrite: false }), 32);
+  ch.dots.count = 0; ch.dots.renderOrder = 3; ch.dots.frustumCulled = false; R.add(ch.dots);
+
+  // the green banker's lamp over the board (it casts the pieces' shadows)
+  const brass = std(0xb08a40, 0.35, 0.9);
+  add(new THREE.CylinderGeometry(0.01, 0.01, CHH - 1.55, 6), brass, CBX, (CHH + 1.55) / 2, CBZ);
+  const shade = add(new THREE.CylinderGeometry(0.07, 0.24, 0.17, 28, 1, true), new THREE.MeshStandardMaterial({ color: 0x1d5a34, roughness: 0.3, metalness: 0.1, side: THREE.DoubleSide, emissive: 0x0a2a14 }), CBX, 1.46, CBZ);
+  add(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff1d0 }), CBX, 1.41, CBZ);
+  const spot = new THREE.SpotLight(0xffe2b4, 9, 4, 0.75, 0.55, 1.4); spot.position.set(CBX, 1.42, CBZ); spot.target.position.set(CBX, 0, CBZ);
+  spot.castShadow = true; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0004; spot.shadow.normalBias = 0.01; spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 2;
+  R.add(spot, spot.target);
+  // room lights (the shared pool): lamp glow, two wall sconces, the fire
+  ch.lamps = [new THREE.Vector3(CBX, 2.0, CBZ), new THREE.Vector3(CHX0 + 0.4, 2.0, 2.2), new THREE.Vector3(CHX0 + 0.4, 2.0, 9.8), new THREE.Vector3(CHX1 - 0.6, 0.5, cz)];
+  for (const p of ch.lamps.slice(1, 3)) {
+    add(new THREE.BoxGeometry(0.04, 0.2, 0.12), brass, CHX0 + 0.04, 1.9, p.z);
+    add(new THREE.CylinderGeometry(0.06, 0.1, 0.14, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xf0e0c0, emissive: 0xffc070, emissiveIntensity: 0.8, side: THREE.DoubleSide }), CHX0 + 0.16, 2.02, p.z);
+  }
+  // fireplace on the east wall
+  const stone = std(0x8a8072, 0.9); photo(stone, 'rock_wall_10', [1.5, 1], [0.9, 0.85, 0.8]);
+  add(new THREE.BoxGeometry(0.5, 1.3, 2.2), stone, CHX1 - 0.25, 0.65, cz, true);
+  add(new THREE.BoxGeometry(0.62, 0.1, 2.5), railM, CHX1 - 0.3, 1.35, cz, true);
+  add(new THREE.BoxGeometry(0.06, 0.7, 1.2), std(0x0c0806, 1), CHX1 - 0.52, 0.42, cz);
+  add(new THREE.BoxGeometry(0.3, 0.06, 1.5), std(0x2a2420, 0.9), CHX1 - 0.4, 0.03, cz);
+  for (const dz of [-0.2, 0.15]) { const log = add(new THREE.CylinderGeometry(0.06, 0.07, 0.8, 10), std(0x2a180c, 1), CHX1 - 0.6, 0.12, cz + dz); log.rotation.x = Math.PI / 2; log.rotation.y = dz; }
+  ch.fire = [0, 1, 2].map(k => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: k ? 0xff7a20 : 0xffc060, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })); s.position.set(CHX1 - 0.62, 0.3, cz - 0.25 + k * 0.25); R.add(s); return s; });
+  boxes.push([CHX1 - 0.65, CHX1, cz - 1.25, cz + 1.25, 1.4]);
+  // paintings beside the fireplace
+  for (const [z, seed] of [[cz - 2.4, 0], [cz + 2.4, 1]]) {
+    const tex = canvasTex(256, 192, (g, w, h) => {
+      const sk = g.createLinearGradient(0, 0, 0, h); sk.addColorStop(0, seed ? '#3a4a6a' : '#a0683a'); sk.addColorStop(1, seed ? '#8a9a9a' : '#e8c890'); g.fillStyle = sk; g.fillRect(0, 0, w, h);
+      ['#4a5238', '#33402a', '#222c1c'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.moveTo(0, h); for (let xx = 0; xx <= w; xx += 8) g.lineTo(xx, h * (0.5 + i * 0.14) + Math.sin(xx * 0.025 + i * 2 + seed * 3) * 14); g.lineTo(w, h); g.fill(); });
+    });
+    const pic = add(new THREE.PlaneGeometry(1.0, 0.75), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), CHX1 - 0.03, 2.05, z); pic.rotation.y = -Math.PI / 2;
+    const fr = [[1.1, 0.06, 0, 0.4], [1.1, 0.06, 0, -0.4], [0.06, 0.86, 0.52, 0], [0.06, 0.86, -0.52, 0]].map(([w, h, dz, dy]) => { const f = add(new THREE.BoxGeometry(0.04, h, w), brass, CHX1 - 0.03, 2.05 + dy, z + dz); return f; });
+    real('fancy_picture_frame_01', R, CHX1 - 0.02, 1.62, z, -Math.PI / 2, { fitW: 1.15, hide: [pic, ...fr] });
+  }
+  // bookshelves on the west wall
+  const spines = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#1a100a'; g.fillRect(0, 0, w, h);
+    for (let row = 0; row < 4; row++) for (let x = 4; x < w - 8;) { const bw = 6 + Math.random() * 12, bh = 40 + Math.random() * 18; g.fillStyle = `hsl(${Math.random() * 360}, 35%, ${22 + Math.random() * 20}%)`; g.fillRect(x, row * 64 + 62 - bh, bw, bh); g.fillStyle = 'rgba(220,190,120,0.35)'; g.fillRect(x + 1, row * 64 + 62 - bh + 6, bw - 2, 2); x += bw + 1; }
+    g.fillStyle = '#3a2414'; for (let row = 0; row <= 4; row++) g.fillRect(0, row * 64 - 3, w, 6);
+  });
+  const shelfM = new THREE.MeshStandardMaterial({ map: spines, roughness: 0.8 });
+  for (const z of [cz - 2.6, cz + 2.6]) {
+    const s = add(new THREE.PlaneGeometry(2.2, 2.4), shelfM, CHX0 + 0.3, 1.25, z); s.rotation.y = Math.PI / 2;
+    const sb = add(new THREE.BoxGeometry(0.45, 2.5, 2.3), std(0x2e1a0e, 0.7), CHX0 + 0.22, 1.25, z);
+    const bx = [CHX0, CHX0 + 0.5, z - 1.15, z + 1.15, 2.5]; boxes.push(bx);
+    real('wooden_bookshelf_worn', R, CHX0 + 0.3, 0, z, Math.PI / 2, { fitH: 2.3, hide: [sb], onLoad: () => { s.position.x = CHX0 + 0.2; s.scale.set(0.68, 0.9, 1); s.position.y = 1.15; } });
+  }
+  // a clock, a sofa and two lamps on little tables
+  { const cb = [CHX0 + 0.3, CHX0 + 1.0, CHZ1 - 0.6, CHZ1, 2.2]; boxes.push(cb); real('vintage_grandfather_clock_01', R, CHX0 + 0.7, 0, CHZ1 - 0.28, Math.PI, { box: cb }); }
+  { const sb = [0, 0, 0, 0, 0]; boxes.push(sb); real('sofa_03', R, CHX0 + 3.2, 0, CHZ1 - 0.55, Math.PI, { fitW: 2.3, box: sb, pad: 0.08 }); }
+  for (const x of [CHX0 + 2.2, CHX1 - 2.2]) { const tb = [0, 0, 0, 0, 0]; boxes.push(tb); real('side_table_01', R, x, 0, CHZ0 + 0.4, 0, { box: tb, onLoad: (m, wb) => real('vintage_oil_lamp', R, x, wb.max.y, CHZ0 + 0.4, 0, {}) }); }
+
+  // the scoreboard on the far wall
+  const sc = document.createElement('canvas'); sc.width = 1024; sc.height = 360;
+  ch.plaque = { c: sc, g: sc.getContext('2d'), tex: new THREE.CanvasTexture(sc) }; ch.plaque.tex.colorSpace = THREE.SRGBColorSpace;
+  add(new THREE.BoxGeometry(2.5, 0.95, 0.05), railM, cx, 1.95, CHZ0 + 0.03);
+  const plq = add(new THREE.PlaneGeometry(2.36, 0.83), new THREE.MeshBasicMaterial({ map: ch.plaque.tex }), cx, 1.95, CHZ0 + 0.06);
+
+  // the control stand beside the table
+  const stand = new THREE.Group(); stand.position.set(CBX + 0.98, 0, CBZ + 0.72); R.add(stand);
+  stand.lookAt(CBX, 0, CBZ + 1.05);
+  stand.add(part(new THREE.CylinderGeometry(0.025, 0.03, 0.62, 10), brass, 0, 0.31, 0));
+  stand.add(part(new THREE.CylinderGeometry(0.16, 0.18, 0.03, 20), brass, 0, 0.015, 0));
+  const panel = new THREE.Group(); panel.position.set(0, 0.66, 0); panel.rotation.x = -0.5; stand.add(panel);
+  panel.add(part(new THREE.BoxGeometry(0.52, 0.42, 0.025), railM, 0, 0, -0.013));
+  ch.panel = panel;
+  const padDefs = [['easy', 'EASY BOT', -0.125, 0.15], ['medium', 'MEDIUM BOT', 0.125, 0.15], ['hard', 'HARD BOT', -0.125, 0.055], ['side', 'PLAY BLACK', 0.125, 0.055],
+    ['online', 'PLAY ONLINE', -0.125, -0.04], ['new', 'NEW GAME', 0.125, -0.04], ['resign', 'RESIGN', 0, -0.14]];
+  for (const [id, label, x, y] of padDefs) { const mesh = textPlane(label, 0.22, 0.075, '#fff', '#2a3a2a', 60); mesh.position.set(x, y, 0.002); mesh.userData.pad = id; panel.add(mesh); ch.pads.push({ id, label, x, y, mesh }); }
+  boxes.push([stand.position.x - 0.12, stand.position.x + 0.12, stand.position.z - 0.12, stand.position.z + 0.12, 1]);
+
+  // the door back to the lobby
+  add(new THREE.BoxGeometry(1.3, 2.3, 0.08), std(0x3a2214, 0.6), CDOORX, 1.15, CHZ1 - 0.04);
+  add(new THREE.SphereGeometry(0.035, 10, 8), brass, CDOORX - 0.5, 1.0, CHZ1 - 0.1);
+  const sign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); sign.position.set(CDOORX, 2.55, CHZ1 - 0.06); sign.rotation.y = Math.PI; R.add(sign);
+
+  // your opponent: a gopher on the far side of the table
+  ch.bot = makeGopher(Math.random() < 0.5 ? 1 : 0); R.add(ch.bot.group);
+  ch.armQ = ch.bot.armR.quaternion.clone(); ch.armS = ch.bot.armR.scale.clone();
+  ch.botPaw = new THREE.Object3D(); R.add(ch.botPaw);
+  // VR pointers
+  ch.lasers = {};
+  for (const sd of ['left', 'right']) {
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0x9cff9c, transparent: true, opacity: 0.6 }));
+    l.visible = false; l.frustumCulled = false; scene.add(l); ch.lasers[sd] = l;
+  }
+}
+
+// ----- playing -----
+const chMyTurn = () => !ch.over && !ch.waiting && ch.s.turn === ch.me && !ch.botAct;
+const chOnlineLive = () => ch.mode === 'online' && netActive() && net.mode === 'chess' && net.peers.size > 0;
+function chNewGame(me) {
+  ch.gameId++; ch.s = CHESS.fresh(); ch.me = me; ch.over = null; ch.sel = -1; ch.held = null; ch.last = null; ch.names = [];
+  ch.thinking = false; ch.botReady = null; chEndBotAct(); ch.started = false;
+  for (const m of ch.all) chessRoom.remove(m); ch.all = []; ch.meshes.fill(null); ch.anims = []; ch.taken = { w: 0, b: 0 };
+  for (let i = 0; i < 64; i++) { const p = ch.s.b[i]; if (p !== '.') { const m = chMakePiece(p); m.position.copy(chSqPos(i)); ch.meshes[i] = m; } }
+  const side = me === 'w' ? 1 : -1;
+  ch.bot.group.visible = ch.mode === 'bot';
+  ch.bot.group.position.set(CBX, 0, CBZ - side * 0.8); ch.bot.group.rotation.set(0, me === 'w' ? 0 : Math.PI, 0);
+  // stand at your side of the table, looking at the board
+  resetBody(); camera.getWorldPosition(headPos);
+  rig.position.x += CBX - headPos.x; rig.position.z += CBZ + side * 0.86 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(CBX, 0, CBZ));
+  else { rig.rotation.y = me === 'w' ? 0 : Math.PI; yaw = rig.rotation.y; pitch = -0.9; }
+  chHighlights(); chRefreshPads(); chStatus();
+  if (ch.mode === 'bot' && me === 'b') chAskBot();
+}
+function chTake(mesh) {
+  const white = mesh.userData.p < 'a', k = ch.taken[white ? 'w' : 'b']++;
+  // pieces you take line up on the table at your right; pieces you lose on the left
+  const sx = white ? -1 : 1, col = Math.floor(k / 8), row = k % 8;
+  const to = new THREE.Vector3(CBX + sx * (0.48 + col * 0.07), 0.41, CBZ + sx * (0.33 - row * 0.095));
+  chAnimate(mesh, to, 0.5, 0.12);
+}
+function chAnimate(mesh, to, dur, h = 0.07, sound = true) {
+  ch.anims = ch.anims.filter(a => a.mesh !== mesh);
+  ch.anims.push({ mesh, a: mesh.position.clone(), b: to.clone(), t: 0, dur, h, sound });
+}
+function chDoMove(m, by) {
+  const s = ch.s, mover = s.turn, capSq = m.flag === 'e' ? m.to + (mover === 'w' ? -8 : 8) : m.to;
+  const name = CHESS.play(s, m); ch.names.push(name); ch.started = true;
+  const cap = ch.meshes[capSq]; if (cap) { ch.meshes[capSq] = null; chTake(cap); }
+  const pm = ch.meshes[m.from]; ch.meshes[m.from] = null; ch.meshes[m.to] = pm;
+  if (pm) {
+    chAnimate(pm, chSqPos(m.to), by === 'hand' ? 0.12 : 0.45, by === 'hand' ? 0.01 : 0.07);
+    if (m.promo) { const p = mover === 'w' ? m.promo.toUpperCase() : m.promo; pm.geometry = chessGeo[m.promo]; pm.userData.p = p; if (m.promo === 'n') pm.rotation.y = mover === 'w' ? Math.PI / 2 : -Math.PI / 2; }
+  }
+  if (m.flag === 'k' || m.flag === 'q') {
+    const rf = m.flag === 'k' ? m.to + 1 : m.to - 2, rt = m.flag === 'k' ? m.to - 1 : m.to + 1, rm = ch.meshes[rf];
+    ch.meshes[rf] = null; ch.meshes[rt] = rm; if (rm) chAnimate(rm, chSqPos(rt), 0.55, 0.09);
+  }
+  ch.last = m; ch.sel = -1;
+  if (by !== 'net' && ch.mode === 'online' && chOnlineLive()) netSend({ t: 'ev', k: 'chess', a: 'mv', m: CHESS.uci(m), n: ch.names.length });
+  const st = CHESS.status(s);
+  if (st !== 'play') {
+    const winner = st === 'mate' ? mover : null;
+    const why = { mate: 'Checkmate', stalemate: 'Stalemate', fifty: '50 moves with no capture', material: 'Not enough pieces to win', repeat: 'Same position 3 times' }[st];
+    chEnd(winner, why);
+  } else if (CHESS.inCheck(s)) { play(thumpBuf, 0.5, 1.6); if (s.turn === ch.me) showMessage('Check!', 1.5, '#ff8060'); }
+  chHighlights(); chStatus();
+  if (!ch.over && ch.mode === 'bot' && s.turn !== ch.me) chAskBot();
+}
+function chEnd(winner, why) {
+  const youWin = winner === ch.me, draw = !winner;
+  ch.over = draw ? `Draw: ${why}` : youWin ? `${why}: YOU WIN!` : `${why}: you lose`;
+  if (youWin) {
+    play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.2), 180);
+    const xp = ch.mode === 'online' ? 25 : [5, 15, 40][ch.level];
+    if (why !== 'They resigned' && why !== 'They left' || ch.names.length >= 10) { addXP(xp); showMessage(`${ch.over}\n+${xp} XP`, 4, '#7aff9a'); }
+    else showMessage(ch.over, 4, '#7aff9a');
+  } else { play(draw ? chimeBuf : thumpBuf, 0.8, draw ? 0.7 : 0.8); showMessage(ch.over, 4, draw ? '#e8d77a' : '#ff8060'); }
+  ch.thinking = false; ch.botReady = null; ch.held = null; ch.sel = -1;
+  chHighlights(); chStatus();
+}
+function chTry(from, to, by) {
+  if (!chMyTurn()) return false;
+  const ms = CHESS.legal(ch.s).filter(m => m.from === from && m.to === to);
+  if (!ms.length) return false;
+  chDoMove(ms.find(m => !m.promo || m.promo === 'q'), by);     // pawns that reach the end become queens
+  return true;
+}
+// ----- the bot -----
+function chAskBot() {
+  if (ch.over || ch.mode !== 'bot') return;
+  ch.thinking = true; ch.botWait = 0.6 + Math.random() * 0.7; ch.botReady = null;
+  const s = ch.s, msg = { s: { b: s.b.slice(), turn: s.turn, castle: s.castle, ep: s.ep, half: s.half, keys: s.keys.slice() }, level: ch.level, id: ch.gameId };
+  if (chWorker) chWorker.postMessage(msg);
+  else setTimeout(() => { const m = CHESS.botMove(msg.s, msg.level); chBotReply({ id: msg.id, m: m ? CHESS.uci(m) : null }); }, 30);
+  chStatus();
+}
+function chBotReply(d) {
+  if (d.id !== ch.gameId || ch.over || ch.mode !== 'bot' || !d.m) return;
+  ch.botReady = d.m;
+}
+function chEndBotAct() {
+  ch.botAct = null;
+  if (ch.bot) { ch.bot.armR.quaternion.copy(ch.armQ); ch.bot.armR.scale.copy(ch.armS); ch.bot.armR.userData.reached = false; }
+}
+function chUpdateBot(dt, t) {
+  const b = ch.bot; if (!b || !b.group.visible) return;
+  // breathing, and a tilted head while it thinks
+  b.head.rotation.z = ch.thinking ? Math.sin(t * 1.3) * 0.18 : b.head.rotation.z * 0.9;
+  b.head.rotation.x = ch.thinking ? 0.25 : b.head.rotation.x * 0.9;
+  b.group.position.y = Math.sin(t * 2) * 0.004;
+  ch.botWait -= dt;
+  if (ch.botReady && ch.botWait <= 0 && !ch.botAct && !ch.anims.length) {
+    const m = CHESS.fromUci(ch.s, ch.botReady); ch.botReady = null; ch.thinking = false;
+    if (m) ch.botAct = { m, t: 0, moved: false };
+  }
+  const a = ch.botAct; if (!a) return;
+  a.t += dt;
+  const facing = b.group.rotation.y === 0 ? 1 : -1;
+  const rest = new THREE.Vector3(CBX + 0.12, 0.42, b.group.position.z + facing * 0.25);
+  const from = chSqPos(a.m.from, CBY + 0.05);
+  const pawAt = new THREE.Vector3();
+  if (a.t < 0.45) pawAt.lerpVectors(rest, from, Math.sin(a.t / 0.45 * Math.PI / 2));
+  else if (!a.moved) { a.moved = true; a.mesh = ch.meshes[a.m.from]; chDoMove(a.m, 'bot'); pawAt.copy(from); }
+  if (a.moved && a.t < 0.95) { pawAt.copy(a.mesh ? a.mesh.position : from); pawAt.y += 0.05; }
+  else if (a.moved) { const k = Math.min(1, (a.t - 0.95) / 0.4); pawAt.lerpVectors(chSqPos(a.m.to, CBY + 0.05), rest, k); if (k >= 1) { chEndBotAct(); chStatus(); return; } }
+  ch.botPaw.position.copy(pawAt).z -= 0.1;
+  reachArm(b.group, b.armR, ch.botPaw);
+}
+// ----- picking pieces and squares -----
+function chSquareClick(sq) {
+  if (sq >= 0 && ch.sel >= 0 && chTry(ch.sel, sq, 'click')) return;
+  const p = sq >= 0 ? ch.s.b[sq] : '.';
+  if (sq >= 0 && p !== '.' && CHESS.colorOf(p) === ch.me) {
+    if (!chMyTurn()) { if (!ch.over && msgTimer <= 0) showMessage(ch.waiting ? 'Waiting for another player' : 'Wait for your turn', 1.2, '#e8d77a'); ch.sel = -1; }
+    else { ch.sel = ch.sel === sq ? -1 : sq; play(woodBuf, 0.25, 1.6); }
+  } else ch.sel = -1;
+  chHighlights();
+}
+const chRay = new THREE.Raycaster(), CH_CENTER = new THREE.Vector2(0, 0);
+function chRayTarget(ray) {           // what a ray points at: a pad, a piece's square, or a board square
+  chRay.ray.copy(ray); chRay.far = 3;
+  const padHit = chRay.intersectObjects(ch.pads.map(p => p.mesh))[0];
+  if (padHit) return { pad: padHit.object.userData.pad, dist: padHit.distance };
+  const pieceHit = chRay.intersectObjects(ch.meshes.filter(Boolean))[0];
+  if (pieceHit) return { sq: ch.meshes.indexOf(pieceHit.object), dist: pieceHit.distance };
+  const t = (CBY - ray.origin.y) / ray.direction.y;
+  if (t > 0 && t < 3) { const p = ray.origin.clone().addScaledVector(ray.direction, t), sq = chPosSq(p.x, p.z); if (sq >= 0) return { sq, dist: t }; }
+  return null;
+}
+function chessClick() {
+  chRay.setFromCamera(CH_CENTER, camera);
+  const hit = chRayTarget(chRay.ray.clone());
+  if (hit?.pad) chPad(hit.pad); else chSquareClick(hit ? hit.sq : -1);
+}
+function chControllerRay(side) {
+  const c = controllers[side]; if (!c) return null;
+  const o = new THREE.Vector3(), q = new THREE.Quaternion(); c.getWorldPosition(o); c.getWorldQuaternion(q);
+  return new THREE.Ray(o, new THREE.Vector3(0, 0, -1).applyQuaternion(q));
+}
+function chGrab(side, trigger) {
+  if (!paws[side]?.visible || ch.held) return;
+  const pp = paws[side].position; let best = -1, bd = 0.085;
+  for (let i = 0; i < 64; i++) {
+    const m = ch.meshes[i]; if (!m || CHESS.colorOf(m.userData.p) !== ch.me) continue;
+    const d = Math.hypot(pp.x - m.position.x, pp.z - m.position.z) + Math.max(0, Math.abs(pp.y - (m.position.y + 0.04)) - 0.06);
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (best >= 0) {
+    if (!chMyTurn()) { if (!ch.over) showMessage(ch.waiting ? 'Waiting for another player' : 'Wait for your turn', 1.2, '#e8d77a'); return; }
+    ch.held = { side, from: best, mesh: ch.meshes[best] }; ch.sel = best; chHighlights();
+    controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.3, 30); play(woodBuf, 0.3, 1.5);
+    return;
+  }
+  if (trigger) {                       // too far to reach: point and click
+    const r = chControllerRay(side), hit = r && chRayTarget(r);
+    if (hit?.pad) chPad(hit.pad); else if (hit) chSquareClick(hit.sq);
+  }
+}
+function chRelease(side) {
+  const h = ch.held; if (!h || h.side !== side) return;
+  ch.held = null;
+  const pp = paws[side].position, sq = chPosSq(pp.x, pp.z);
+  if (!(sq >= 0 && sq !== h.from && chTry(h.from, sq, 'hand'))) { chAnimate(h.mesh, chSqPos(h.from), 0.25, 0.02); ch.sel = -1; }
+  controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
+  chHighlights();
+}
+function chHighlights() {
+  if (!ch.hl) return;
+  const set = (q, sq) => { q.visible = sq >= 0; if (sq >= 0) q.position.copy(chSqPos(sq, CBY + 0.0015)); };
+  set(ch.hl.last[0], ch.last ? ch.last.from : -1); set(ch.hl.last[1], ch.last ? ch.last.to : -1);
+  set(ch.hl.sel, ch.sel);
+  set(ch.hl.check, CHESS.inCheck(ch.s) ? ch.s.b.indexOf(ch.s.turn === 'w' ? 'K' : 'k') : -1);
+  let n = 0; const mtx = new THREE.Matrix4();
+  if (ch.sel >= 0 && chMyTurn()) for (const m of CHESS.legal(ch.s)) if (m.from === ch.sel && (!m.promo || m.promo === 'q')) { mtx.makeTranslation(chSqPos(m.to, CBY + 0.002)); ch.dots.setMatrixAt(n++, mtx); }
+  ch.dots.count = n; ch.dots.instanceMatrix.needsUpdate = true;
+}
+// ----- the control stand -----
+function chRefreshPads() {
+  for (const p of ch.pads) {
+    const on = (p.id === 'easy' || p.id === 'medium' || p.id === 'hard') ? ch.mode === 'bot' && ['easy', 'medium', 'hard'][ch.level] === p.id : p.id === 'online' ? ch.mode === 'online' : false;
+    const label = p.id === 'side' ? (ch.me === 'w' ? 'PLAY BLACK' : 'PLAY WHITE') : p.label;
+    const fresh = textPlane(label, 0.22, 0.075, on ? '#111' : '#fff', on ? '#e8d77a' : p.id === 'resign' ? '#5a1a1a' : p.id === 'new' ? '#4a3a1a' : '#2a3a2a', 60);
+    p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
+  }
+}
+function chPad(id) {
+  play(clickBuf, 0.6, 1);
+  if (id === 'easy' || id === 'medium' || id === 'hard') { ch.level = ['easy', 'medium', 'hard'].indexOf(id); ch.mode = 'bot'; chNewGame(ch.me); showMessage(`New game against the ${LEVEL_NAMES[ch.level]} bot`, 2, '#e8d77a'); }
+  if (id === 'side') { if (ch.mode !== 'bot') { showMessage('Online, the first player is white', 2, '#e8d77a'); return; } chNewGame(ch.me === 'w' ? 'b' : 'w'); showMessage(`You are ${ch.me === 'w' ? 'white' : 'black'}`, 2, '#e8d77a'); }
+  if (id === 'online') chGoOnline();
+  if (id === 'new') {
+    if (ch.mode === 'bot') { chNewGame(ch.me); showMessage('New game', 1.5, '#e8d77a'); }
+    else if (!chOnlineLive()) showMessage('Waiting for another player to join', 2, '#e8d77a');
+    else if (net.host === net.id) chStartOnline();
+    else { netSend({ t: 'ev', k: 'chess', a: 'again' }); showMessage('Asked for a new game', 2, '#e8d77a'); }
+  }
+  if (id === 'resign') {
+    if (ch.over || !ch.started || ch.waiting) return;
+    if (ch.mode === 'online' && chOnlineLive()) netSend({ t: 'ev', k: 'chess', a: 'resign' });
+    chEnd(ch.me === 'w' ? 'b' : 'w', 'You resigned');
+  }
+  chRefreshPads(); chStatus();
+}
+function chessKey(code) {
+  const i = ['Digit1', 'Digit2', 'Digit3'].indexOf(code); if (i >= 0) chPad(['easy', 'medium', 'hard'][i]);
+  if (code === 'KeyC') chPad('side');
+  if (code === 'KeyO') chPad('online');
+  if (code === 'KeyN') chPad('new');
+  if (code === 'KeyR') chPad('resign');
+  if (code === 'Escape') { ch.sel = -1; chHighlights(); }
+}
+// ----- online: 2 players per table, the first one is white -----
+function chGoOnline() {
+  if (!ONLINE) { showMessage('Online chess turns on when\nthe game is released', 3, '#e8d77a'); return; }
+  ch.mode = 'online'; ch.waiting = true; chNewGame('w');
+  showMessage('Looking for another player...', 3, '#9cf');
+}
+function chStartOnline() { ch.waiting = false; chNewGame('w'); netSend({ t: 'ev', k: 'chess', a: 'start' }); showMessage('You are white. Your move!', 3, '#9cf'); play(chimeBuf, 0.6, 1.2); }
+function chessNet(m) {
+  if (state !== 'chess' || ch.mode !== 'online' || net.mode !== 'chess') return;
+  if (m.t === 'welcome') { if (!m.peers.length) { ch.waiting = true; chStatus(); } else showMessage('Found a player! Starting...', 2, '#9cf'); return; }
+  if (m.t === 'join') { if (net.host === net.id) chStartOnline(); return; }
+  if (m.t === 'leave') {
+    if (!ch.over && ch.started && !ch.waiting) chEnd(ch.me, 'They left');
+    ch.waiting = true; chStatus(); return;
+  }
+  if (m.t !== 'ev' || m.k !== 'chess') return;
+  if (m.a === 'start') { ch.waiting = false; chNewGame('b'); showMessage('You are black. White moves first.', 3, '#9cf'); play(chimeBuf, 0.6, 1.2); }
+  if (m.a === 'again' && net.host === net.id) chStartOnline();
+  if (m.a === 'resign' && !ch.over) chEnd(ch.me, 'They resigned');
+  if (m.a === 'mv' && !ch.over && ch.s.turn !== ch.me) { const mv = CHESS.fromUci(ch.s, String(m.m)); if (mv) chDoMove(mv, 'net'); }
+}
+// ----- what's going on: the wall board, the HUD and your wrist -----
+function chOpponentName() {
+  if (ch.mode === 'bot') return `${LEVEL_NAMES[ch.level]} bot`;
+  const p = [...net.peers.values()][0]; return p ? p.name : 'nobody yet';
+}
+function chStatusLine() {
+  if (ch.over) return ch.over;
+  if (ch.waiting) return 'Waiting for another player to join...';
+  const chk = CHESS.inCheck(ch.s) ? ' CHECK!' : '';
+  if (ch.s.turn === ch.me) return 'Your move.' + chk;
+  return (ch.mode === 'bot' ? 'The bot is thinking...' : 'Their move...') + chk;
+}
+function chStatus() {
+  if (!ch.plaque) return;
+  const { g, c, tex } = ch.plaque;
+  g.fillStyle = '#10140f'; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#caa462'; g.lineWidth = 6; g.strokeRect(10, 10, c.width - 20, c.height - 20);
+  g.textAlign = 'center'; g.fillStyle = '#caa462'; g.font = 'bold 56px Georgia, serif'; g.fillText('CHESS', c.width / 2, 78);
+  g.font = '34px Georgia, serif'; g.fillStyle = '#d8d0b8';
+  g.fillText(`You (${ch.me === 'w' ? 'white' : 'black'}) vs ${chOpponentName()}`, c.width / 2, 132);
+  g.font = 'bold 44px Georgia, serif'; g.fillStyle = ch.over ? (ch.over.includes('WIN') ? '#7aff9a' : ch.over.startsWith('Draw') ? '#e8d77a' : '#ff8060') : CHESS.inCheck(ch.s) ? '#ff8060' : '#ffffff';
+  g.fillText(chStatusLine(), c.width / 2, 200);
+  const moves = []; for (let i = 0; i < ch.names.length; i += 2) moves.push(`${i / 2 + 1}. ${ch.names[i]}${ch.names[i + 1] ? ' ' + ch.names[i + 1] : ''}`);
+  g.font = '30px Georgia, serif'; g.fillStyle = '#a8a090'; g.fillText(moves.slice(-4).join('   ') || 'White moves first', c.width / 2, 270);
+  g.font = '24px sans-serif'; g.fillStyle = '#807868'; g.fillText('Grab a piece and put it down on a square (or point and pull the trigger)', c.width / 2, 322);
+  tex.needsUpdate = true;
+}
+function drawChessWrist() {
+  const { g, c, tex } = wrist;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
+  g.font = 'bold 26px sans-serif'; g.fillStyle = ch.over ? '#e8d77a' : ch.s.turn === ch.me ? '#7aff9a' : '#ddd';
+  g.fillText(ch.over ? 'GAME OVER' : ch.waiting ? 'WAITING' : ch.s.turn === ch.me ? 'YOUR MOVE' : 'THEIR MOVE', 10, 34);
+  g.font = 'bold 20px sans-serif'; g.fillStyle = '#ccc'; g.fillText(`vs ${chOpponentName()}`, 10, 70);
+  g.fillStyle = '#9cf'; g.fillText(ch.names.slice(-2).join('  '), 10, 104);
+  tex.needsUpdate = true;
+}
+// ----- the room -----
+function startChess() {
+  if (!ch.built) buildChessRoom();
+  state = 'chess'; resetBody();
+  level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; chessRoom.visible = true;
+  monster.group.position.set(9999, 0, 9999);
+  poolLights.forEach((l, i) => { l.position.copy(ch.lamps[i]); l.intensity = [10, 7, 7, 10][i]; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); });
+  scene.fog.density = 0.01; ambient.intensity = 0.22; flashlightOn = false; flashlight.intensity = 0;
+  ch.mode = 'bot'; ch.waiting = false; chNewGame(ch.me);
+  showMessage(renderer.xr.isPresenting ? 'Chess! Grab a piece with grip or trigger\nand put it down on a square.' : 'Chess! Click a piece, then click its square.\n1/2/3 bot level · C switch sides · O online', 5, '#e8d77a');
+}
+function leaveChess() {
+  chessRoom.visible = false; ch.mode = 'bot'; ch.waiting = false; ch.held = null; ch.gameId++; ch.thinking = false; ch.botReady = null; chEndBotAct();
+  if (ch.lasers) for (const l of Object.values(ch.lasers)) l.visible = false;
+}
+function updateChess(dt) {
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
+  updatePlayer(dt); camera.getWorldPosition(headPos);
+  // pieces sliding and lifting
+  for (let i = ch.anims.length - 1; i >= 0; i--) {
+    const a = ch.anims[i]; a.t += dt / a.dur; const k = Math.min(1, a.t), e = k * k * (3 - 2 * k);
+    a.mesh.position.lerpVectors(a.a, a.b, e); a.mesh.position.y += Math.sin(Math.PI * k) * a.h;
+    if (k >= 1) { ch.anims.splice(i, 1); if (a.sound) play(woodBuf, 0.7, 0.9 + Math.random() * 0.2); }
+  }
+  // a piece in your paw follows it, and the square under it lights up
+  let hoverSq = -1;
+  if (ch.held) { const pp = paws[ch.held.side].position; ch.held.mesh.position.set(pp.x, Math.max(CBY, pp.y - 0.04), pp.z); hoverSq = chPosSq(pp.x, pp.z); }
+  chUpdateBot(dt, t);
+  if (!inVR && !ch.held) { chRay.setFromCamera(CH_CENTER, camera); const hit = chRayTarget(chRay.ray.clone()); hoverSq = hit && !hit.pad ? hit.sq : -1; }
+  // VR: pointers and the pads on the stand
+  for (const sd of ['left', 'right']) {
+    const l = ch.lasers[sd]; l.visible = false;
+    if (!inVR || !paws[sd].visible || ch.held?.side === sd) continue;
+    const r = chControllerRay(sd), hit = r && chRayTarget(r);
+    if (hit && hit.dist > 0.25) { l.visible = true; l.position.copy(r.origin); l.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), r.direction); l.scale.set(1, 1, hit.dist); if (!hit.pad && hoverSq < 0) hoverSq = hit.sq; }
+  }
+  ch.padCd -= dt;
+  if (inVR && ch.padCd <= 0) for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) continue;
+    const lp = ch.panel.worldToLocal(paws[sd].position.clone());
+    if (Math.abs(lp.z) > 0.04) continue;
+    const pad = ch.pads.find(p => Math.abs(lp.x - p.x) < 0.11 && Math.abs(lp.y - p.y) < 0.038);
+    if (pad) { chPad(pad.id); ch.padCd = 0.8; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); break; }
+  }
+  ch.hl.hover.visible = hoverSq >= 0; if (hoverSq >= 0) ch.hl.hover.position.copy(chSqPos(hoverSq, CBY + 0.001));
+  // the fire
+  const fl = 0.8 + Math.sin(t * 11) * 0.08 + Math.sin(t * 23) * 0.06 + Math.random() * 0.08;
+  poolLights[3].intensity = 10 * fl;
+  ch.fire.forEach((s, k) => { const f = fl + Math.sin(t * (7 + k * 3)) * 0.1; s.scale.set(0.5 * f, 0.6 * f + k * 0.1, 1); });
+  if (Math.abs(headPos.x - CDOORX) < 0.75 && CHZ1 - headPos.z < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = `Chess · you are ${ch.me === 'w' ? 'white' : 'black'} vs ${chOpponentName()} · ${chStatusLine()} · click a piece, then a square · 1/2/3 bot level · C switch sides · O online · N new game · R resign`;
+  drawChessWrist();
+}
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -6382,6 +7196,7 @@ function tick() {
   if (state === 'mine') updateMine(dt);
   if (state === 'gun') updateGunGame(dt);
   if (state === 'tag') updateTag(dt);
+  if (state === 'chess') updateChess(dt);
   if (state === 'vote') updateVote(dt);
   if (state === 'hunt' || state === 'huntover') updateHunt(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
@@ -6403,7 +7218,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { ch, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
