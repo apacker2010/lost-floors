@@ -113,6 +113,56 @@ scene.add(ambient);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.12;
 
+// ---------- Sky: a real-looking sky dome for the outdoor maps (gradient, sun, drifting clouds, stars and moon at night) ----------
+const sky = (() => {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0.5, 0.55, 0.3).normalize() }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, cloud: { value: 0.5 }, time: { value: 0 } },
+    vertexShader: `varying vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
+    fragmentShader: `uniform vec3 top, hor, sunCol, sunDir; uniform float night, cloud, time; varying vec3 vD;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      void main() {
+        vec3 d = normalize(vD); float y = max(d.y, 0.0);
+        vec3 c = mix(hor, top, pow(y, 0.45));
+        float s = max(dot(d, normalize(sunDir)), 0.0);
+        c += sunCol * (smoothstep(0.9993, 0.9996, s) * (night > 0.5 ? 1.2 : 6.0) + pow(s, 12.0) * 0.18);
+        if (d.y > 0.0) {
+          vec2 uv = d.xz / (d.y + 0.12) * 1.4 + vec2(time * 0.004, time * 0.002);
+          float cl = n(uv) * 0.55 + n(uv * 2.3 + 7.0) * 0.3 + n(uv * 5.7 + 3.0) * 0.15;
+          cl = smoothstep(1.0 - cloud, 1.05 - cloud * 0.4, cl) * smoothstep(0.0, 0.2, d.y);
+          vec3 cc = night > 0.5 ? hor * 1.6 : mix(vec3(1.0, 0.98, 0.95), hor * 0.85, 0.35) + sunCol * pow(s, 4.0) * 0.4;
+          if (night > 0.5) { vec2 g = floor(d.xz / (d.y + 0.35) * 260.0); c += vec3(step(0.9965, h(g)) * (0.5 + h(g + 1.0))) * (1.0 - cl) * smoothstep(0.05, 0.3, d.y); }
+          c = mix(c, cc, cl * 0.85);
+        } else c = hor * mix(1.0, 0.55, min(-d.y * 5.0, 1.0));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide, depthWrite: false, fog: false,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), mat); m.frustumCulled = false; m.renderOrder = -10; m.visible = false; scene.add(m);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 0); sun.castShadow = false;
+  sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 90 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
+  scene.add(sun, sun.target);
+  return {
+    m, mat, sun,
+    // mode: 'day' | 'night' | null.  cx/cz = middle of the map the sun should light
+    set(mode, cx = 0, cz = 0, shadows = false) {
+      const u = mat.uniforms; m.visible = !!mode; sun.intensity = 0; sun.castShadow = false;
+      if (!mode) return;
+      if (mode === 'day') {
+        u.top.value.set(0x2f62b8); u.hor.value.set(0xc4d6e6); u.sunCol.value.set(0xfff2d8); u.night.value = 0; u.cloud.value = 0.55; u.sunDir.value.set(0.45, 0.62, 0.35).normalize();
+        sun.color.set(0xfff0d8); sun.intensity = 2.6; sun.castShadow = true;
+      } else {
+        u.top.value.set(0x02040b); u.hor.value.set(0x101a2c); u.sunCol.value.set(0xc8d8ff); u.night.value = 1; u.cloud.value = 0.38; u.sunDir.value.set(-0.4, 0.5, -0.5).normalize();   // the "sun" is the moon
+        sun.color.set(0x8aa4d8); sun.intensity = shadows ? 0.7 : 0.35; sun.castShadow = shadows;   // moonlight shadows (open arena only)
+      }
+      sun.target.position.set(cx, 0, cz); sun.position.copy(u.sunDir.value).multiplyScalar(40).add(sun.target.position);
+      scene.background.copy(u.hor.value); scene.fog.color.copy(u.hor.value);
+    },
+  };
+})();
+
 // ---------- Procedural textures ----------
 function canvasTex(w, h, draw, repeat) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -369,14 +419,14 @@ function mergeStatic(group) {
   }
 }
 
-function photo(mat, id, repeat, tint, offset = [0, 0]) {
+function photo(mat, id, repeat, tint, offset = [0, 0], detailOnly = false) {   // detailOnly: keep our painted colors, add the photo's bumps + shine
   const get = (kind, cb) => {
     const key = id + kind;
     const apply = (base) => { const t = base.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.offset.set(...offset); t.anisotropy = 8; t.needsUpdate = true; cb(t); mat.needsUpdate = true; };
     if (photoCache[key]) photoCache[key].then(apply);
     else photoCache[key] = new Promise(res => texLoader.load(PH(id, kind), res, undefined, () => {})).then(t => { apply(t); return t; });
   };
-  get('diff', t => { t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.color.setRGB(...tint); });
+  if (!detailOnly) get('diff', t => { t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.color.setRGB(...tint); });
   get('nor_gl', t => { mat.normalMap = t; mat.normalScale.set(1, 1); });
   get('rough', t => { mat.roughnessMap = t; mat.roughness = 1; });
 }
@@ -801,7 +851,9 @@ function themeKit(id) {
       for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '60,60,70' : '255,255,255'},${Math.random() * 0.25})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
       g.strokeStyle = 'rgba(0,0,0,0.12)'; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, h); g.moveTo(0, i * 64); g.lineTo(w, i * 64); g.stroke(); }
     }, [N * TILE / 1.2, N * TILE / 1.2]), 0.35);
+    photo(floor, 'worn_tile_floor', [N * TILE / 2.4, N * TILE / 2.4], [2.1, 1.95, 1.7]);       // real scuffed hallway tiles
     kit = { walls: [blockWallTex('#e4dcc4', '#2f5a9a', '#c8a020'), blockWallTex('#e4dcc4', '#2f5a9a', '#c8a020', '#b03030'), blockWallTex('#ded6bc', '#2f5a9a', '#c8a020', '#2a8a4a')].map(t => std2(t, 0.7)), floor, ceil: ceilMat, trim: true, lamps: 'ceiling' };
+    kit.walls.forEach((m, i) => photo(m, 'beige_wall_001', [1, 1.25], [1, 1, 1], [i * 0.3, i * 0.2], true));   // real painted-wall bumps
   } else if (id === 'hospital') {
     const floor = std2(canvasTex(256, 256, (g, w, h) => {      // big pale tiles with a mint border every few
       g.fillStyle = '#e6eae4'; g.fillRect(0, 0, w, h);
@@ -809,7 +861,9 @@ function themeKit(id) {
       g.strokeStyle = 'rgba(40,60,50,0.18)'; g.lineWidth = 2; for (let i = 0; i <= 2; i++) { g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, h); g.moveTo(0, i * 128); g.lineTo(w, i * 128); g.stroke(); }
       g.fillStyle = 'rgba(120,80,40,0.12)'; g.beginPath(); g.arc(80 + Math.random() * 100, 80 + Math.random() * 100, 30, 0, 7); g.fill();
     }, [N * TILE / 1.2, N * TILE / 1.2]), 0.3);
+    photo(floor, 'interior_tiles', [N * TILE / 2.4, N * TILE / 2.4], [1.25, 1.3, 1.25]);       // real big ward tiles
     kit = { walls: [blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#c4dcd2', '#e6e8e2', null, '#3a6a9a', '#9a9a94')].map(t => std2(t, 0.6)), floor, ceil: ceilMat, trim: true, lamps: 'ceiling' };
+    kit.walls.forEach((m, i) => photo(m, 'beige_wall_001', [1, 1.25], [1, 1, 1], [i * 0.3, i * 0.2], true));
   } else {                                                    // hedge maze under the night sky
     const leaves = (dark) => canvasTex(256, 320, (g, w, h) => {
       g.fillStyle = dark ? '#14300f' : '#1a3a14'; g.fillRect(0, 0, w, h);
@@ -821,7 +875,9 @@ function themeKit(id) {
       g.fillStyle = '#4a4034'; g.fillRect(0, 0, w, h);
       for (let i = 0; i < 3000; i++) { const v = 50 + Math.random() * 60; g.fillStyle = `rgb(${v},${v * 0.92},${v * 0.8})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 2.5, 0, 7); g.fill(); }
     }, [N * TILE / 2, N * TILE / 2]), 1);
+    photo(floor, 'forrest_ground_01', [N * TILE / 3, N * TILE / 3], [0.9, 0.85, 0.75]);       // real leafy dirt path
     kit = { walls: [leaves(false), leaves(true), leaves(false)].map(t => std2(t, 1, { normalMap: hn })), floor, ceil: null, trim: false, lamps: 'lantern' };
+    kit.walls.forEach((m, i) => photo(m, 'forest_leaves_02', [1.2, 1.5], [0.42 - i * 0.04, 0.85 - i * 0.08, 0.3], [i * 0.37, i * 0.21]));   // real moss + leaves, tinted hedge green
   }
   return themeCache[id] = kit;
 }
@@ -2131,7 +2187,7 @@ function enterLobby(text) {
   if (state === 'gun') leaveGunGame();
   if (state === 'tag') leaveTag();
   if (state === 'hunt' || state === 'huntover' || state === 'vote') leaveHunt();
-  state = 'lobby'; resetBody(); sandbox.visible = false;
+  state = 'lobby'; resetBody(); sky.set(null); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = i === 3 ? 14 : 70; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
@@ -2575,6 +2631,7 @@ function startHunt(mapId) {
   setClaws(true);
   const night = info.id === 'hedge';
   scene.background.set(night ? 0x070b16 : 0x14120a); scene.fog.color.set(night ? 0x070b16 : 0x1a0808); scene.fog.density = night ? 0.05 : 0.06;
+  if (night) { sky.set('night', N * TILE / 2, N * TILE / 2); scene.fog.density = 0.045; }
   ambient.intensity = 0.45; redVeil.material.opacity = 0; blackVeil.material.opacity = 0.93;
 }
 function leaveHunt() {
@@ -2585,7 +2642,7 @@ function leaveHunt() {
   setClaws(false); deskClaw.visible = false;
   if (renderer.xr.isPresenting) vrBody.position.y = -GOPHER_DROP;
   redVeil.material.opacity = 0; blackVeil.material.opacity = 0;
-  scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
+  sky.set(null); scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
 }
 function huntFleePath(b) {
   const p = b.g.position, [bx, bz] = tileOf(p), dB = bfs(bx, bz), dM = hunt.distM;
@@ -2898,7 +2955,7 @@ const courtMat = new THREE.MeshStandardMaterial({ map: woodTex2, roughness: 0.35
 const gymWallMat = new THREE.MeshStandardMaterial({ color: 0xc8c8b8, roughness: 0.9 });
 const benchMat = new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.6 });
 photo(courtMat, 'wood_floor', [8, 4], [1.25, 1.05, 0.8]);
-photo(gymWallMat, 'painted_brick', [12, 3.5], [1.2, 1.0, 0.78]);
+photo(gymWallMat, 'painted_brick', [12, 3.5], [1.3, 0.95, 0.68]);
 photo(benchMat, 'wood_floor_worn', [8, 0.5], [1, 0.95, 0.85]);
 
 function gymBox(w, h, d, mat, x, y, z, solid = true) {
@@ -3023,8 +3080,8 @@ function resetBall() { ball.held = null; ball.mesh.position.set(110, BALL_R, CZ)
 function startBasketball() {
   state = 'gym'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = true; sandbox.visible = false;
-  poolLights.forEach((l, i) => { const p = gymLamps[[0, 2, 3, 5][i]]; l.position.copy(p); l.intensity = 55; l.distance = 0; l.color.set(0xfff4e4); });
-  scene.fog.density = 0.008; ambient.intensity = 0.8; flashlightOn = false;
+  poolLights.forEach((l, i) => { const p = gymLamps[[0, 2, 3, 5][i]]; l.position.copy(p); l.intensity = 60; l.distance = 0; l.color.set(0xfff4e4); });
+  scene.fog.density = 0.008; ambient.intensity = 0.35;   // less flat fill light = real shading on walls flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
   gymScore = gymShots = gymMakes = 0; gymLast = 'FIRST TO 21?'; drawScoreboard(); resetBall();
   camera.getWorldPosition(headPos);
@@ -3359,7 +3416,7 @@ function startSandbox() {
   state = 'sandbox'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = true;
   poolLights.forEach((l, i) => { l.position.copy(sbLamps[i]); l.intensity = 45; l.distance = 0; l.color.set(0xfff4e4); });
-  scene.fog.density = 0.006; ambient.intensity = 0.8; flashlightOn = false;
+  scene.fog.density = 0.006; ambient.intensity = 0.5; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
   if (!props.length) { const n = loadBuild(); if (!n) { spawnProp('crate', new THREE.Vector3(216, 0.3, 6)); spawnProp('crate', new THREE.Vector3(216, 0.9, 6)); spawnProp('barrel', new THREE.Vector3(219, 0.45, 6)); } }
   sbRespawn(); sbDead = 0; sbSafe = 1; redVeil.material.opacity = 0;
@@ -5229,9 +5286,9 @@ function startGunGame() {
   state = 'gun'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; arena.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 140; l.distance = 0; l.color.set(0xfff4e0); });
-  scene.fog.density = 0.012; ambient.intensity = 0.7; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
-  scene.background.set(0x0a0d14); scene.fog.color.set(0x0a0d14);
+  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 75; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
+  scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
+  sky.set('night', ACX, (AZ0 + AZ1) / 2, true); scene.fog.density = 0.01;
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
   showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.' : '1-7 pick gun · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload', 7, '#ffd040');
@@ -5239,7 +5296,7 @@ function startGunGame() {
 function leaveGunGame() {
   endMatch(); arena.visible = false; flashBody.visible = true;
   if (playerGunMesh) playerGunMesh.visible = false; if (deskGunMesh) deskGunMesh.visible = false;
-  scene.background.set(0x14120a); scene.fog.color.set(0x1a160a); camera.fov = 70; camera.updateProjectionMatrix();
+  sky.set(null); scene.background.set(0x14120a); scene.fog.color.set(0x1a160a); camera.fov = 70; camera.updateProjectionMatrix();
 }
 let padCd = 0;
 function updateGunGame(dt) {
@@ -5971,14 +6028,14 @@ function startTag() {
   state = 'tag'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; park.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { l.position.copy(tagLamps[i]); l.intensity = 260; l.distance = 0; l.color.set(0xfff2dc); });
-  scene.fog.density = 0.008; ambient.intensity = 1.1; flashlightOn = false; flashlight.intensity = 0;
-  scene.background.set(0x7a9ac0); scene.fog.color.set(0x7a9ac0);
+  poolLights.forEach((l, i) => { l.position.copy(tagLamps[i]); l.intensity = 0; l.distance = 0; l.color.set(0xfff2dc); });   // daylight: the sun does the work
+  scene.fog.density = 0.008; ambient.intensity = 0.55; flashlightOn = false; flashlight.intensity = 0;
+  sky.set('day', TCX, (TZ0 + TZ1) / 2); scene.fog.density = 0.006;
   refreshTagPads(); tg.round = 0; tagNewRound();
 }
 function leaveTag() {
   park.visible = false; greenVeil.material.opacity = 0; setGreen(paws.left, false); setGreen(paws.right, false);
-  scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
+  sky.set(null); scene.background.set(0x14120a); scene.fog.color.set(0x1a160a);
 }
 let tagPadCd = 0, tagHeartT = 0, tagGrounded = false;
 function updateTag(dt) {
@@ -6108,6 +6165,7 @@ function tick() {
   timer.update();
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed();
+  if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; }
 
   if (state === 'play') {
     roundTime += dt;
@@ -6192,7 +6250,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
