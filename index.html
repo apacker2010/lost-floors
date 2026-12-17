@@ -144,11 +144,17 @@ const sky = (() => {
   const sun = new THREE.DirectionalLight(0xfff0d8, 0); sun.castShadow = false;
   sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 90 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
   scene.add(sun, sun.target);
+  // Sun shadows are baked: only still scenery (layer 7) is drawn into the shadow map, and only for a few
+  // seconds after a map opens (so late-loading models get in). Costs almost nothing per frame on Quest.
+  sun.shadow.autoUpdate = false; sun.shadow.camera.layers.set(7);
+  let shadowT = 0, shadowRoot = null;
+  const markStatic = (o) => { if (o.userData.creature) return; if (o.isMesh && o.castShadow) o.layers.enable(7); for (const c of o.children) markStatic(c); };
   return {
     m, mat, sun,
+    update(dt) { if (shadowT > 0) { shadowT -= dt; if (shadowRoot) markStatic(shadowRoot); sun.shadow.needsUpdate = true; } },
     // mode: 'day' | 'night' | null.  cx/cz = middle of the map the sun should light
-    set(mode, cx = 0, cz = 0, shadows = false) {
-      const u = mat.uniforms; m.visible = !!mode; sun.intensity = 0; sun.castShadow = false;
+    set(mode, cx = 0, cz = 0, shadows = false, root = null) {
+      const u = mat.uniforms; m.visible = !!mode; sun.intensity = 0; sun.castShadow = false; shadowRoot = root; shadowT = 8;
       if (!mode) return;
       if (mode === 'day') {
         u.top.value.set(0x2f62b8); u.hor.value.set(0xc4d6e6); u.sunCol.value.set(0xfff2d8); u.night.value = 0; u.cloud.value = 0.55; u.sunDir.value.set(0.45, 0.62, 0.35).normalize();
@@ -739,6 +745,7 @@ function makeGopher(fur = 0) {
   g.traverse(o => { if (o.isMesh && !shellMats.includes(o.material)) o.castShadow = true; });
   if (fur) refur(g, fur);
   g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
+  g.userData.creature = true;   // moves around: left out of baked sun shadows
   return { group: g, head, armL, armR, legL, legR };
 }
 // Your paw in VR: furry wrist, pink palm, five long digging claws
@@ -5296,7 +5303,7 @@ function startGunGame() {
   monster.group.position.set(9999, 0, 9999);
   poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 75; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
   scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
-  sky.set('night', ACX, (AZ0 + AZ1) / 2, true); scene.fog.density = 0.01;
+  sky.set('night', ACX, (AZ0 + AZ1) / 2, true, arena); scene.fog.density = 0.01;
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
   showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.' : '1-7 pick gun · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload', 7, '#ffd040');
@@ -6053,7 +6060,7 @@ function startTag() {
   monster.group.position.set(9999, 0, 9999);
   poolLights.forEach((l, i) => { l.position.copy(tagLamps[i]); l.intensity = 0; l.distance = 0; l.color.set(0xfff2dc); });   // daylight: the sun does the work
   scene.fog.density = 0.008; ambient.intensity = 0.55; flashlightOn = false; flashlight.intensity = 0;
-  sky.set('day', TCX, (TZ0 + TZ1) / 2); scene.fog.density = 0.006;
+  sky.set('day', TCX, (TZ0 + TZ1) / 2, true, park); scene.fog.density = 0.006;
   refreshTagPads(); tg.round = 0; tagNewRound();
 }
 function leaveTag() {
@@ -6188,7 +6195,7 @@ function tick() {
   timer.update();
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed();
-  if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; }
+  if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
 
   if (state === 'play') {
     roundTime += dt;
