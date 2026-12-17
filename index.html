@@ -46,6 +46,7 @@ import * as CANNON from 'cannon-es';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 // ---------- Settings ----------
 const TILE = 2.4, WALL_H = 3.0, N = 27;           // maze is N x N tiles
@@ -1356,7 +1357,7 @@ addEventListener('mousedown', () => {
   if (state === 'mine') deskSwing();
   if (state === 'hunt' || state === 'huntover') huntGrab();
   if (state === 'vote') voteClick();
-  if (state === 'lobby') lbClick();
+  if (state === 'lobby' && !shopClick()) lbClick();
 });
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== renderer.domElement) return;
@@ -1787,8 +1788,11 @@ function buildLobby() {
   const darkWood = std(0x3a2414, 0.55);
   const concW = std(0xb4b4b2, 0.95); photo(concW, 'concrete_wall_006', [W / 3, LH / 3], [1.25, 1.24, 1.2]);
   const concS = std(0xb4b4b2, 0.95); photo(concS, 'concrete_wall_006', [D / 3, LH / 3], [1.25, 1.24, 1.2]);
-  [[cx, LZ0, W, 0, concW], [cx, LZ1, W, Math.PI, concW], [LX0, cz, D, Math.PI / 2, concS], [LX1, cz, D, -Math.PI / 2, concS]].forEach(([x, z, w, ry, mat]) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH), mat); m.position.set(x, LH / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
+  // the left wall has the doorway into the cosmetics shop (z 9.7 to 13.3, 3.2 m high)
+  const DZ0 = 9.7, DZ1 = 13.3, DH = 3.2;
+  [[cx, LZ0, W, 0, concW], [cx, LZ1, W, Math.PI, concW], [LX0, (LZ0 + DZ0) / 2, DZ0 - LZ0, Math.PI / 2, concS], [LX0, (DZ1 + LZ1) / 2, LZ1 - DZ1, Math.PI / 2, concS], [LX0, (DZ0 + DZ1) / 2, DZ1 - DZ0, Math.PI / 2, concS, DH], [LX1, cz, D, -Math.PI / 2, concS]].forEach(([x, z, w, ry, mat, y0 = 0]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, LH - y0), mat); m.position.set(x, (LH + y0) / 2, z); m.rotation.y = ry; m.receiveShadow = true; lobby.add(m);
+    if (y0) return;
     const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.04), std(0x55534f, 0.8)); base.position.set(x, 0.06, z); base.rotation.y = ry; base.translateZ(0.02); lobby.add(base);
   });
   // concrete ceiling with concrete beams, same as the walls
@@ -1931,7 +1935,7 @@ function buildLobby() {
   plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
   for (let i = 0; i < 6; i++) plant(LX0 + 5.5 + i * 5, LZ0 + 0.7, 0.9, i % 2 === 0);
   plant(fx - 2.75, fz - 0.8, 0.8); plant(fx + 2.75, fz - 0.8, 0.8);
-  plant(LX0 + 1, 13.2, 1, true); plant(LX1 - 1, 13.6, 1, true); plant(LX0 + 1, 18.0, 0.9);
+  plant(LX1 - 1, 13.6, 1, true); plant(LX0 + 1, 18.0, 0.9);
 
   // wooden barrels with iron hoops (shared geometry)
   const BH = 0.9, BR = 0.3, rAt = y => BR * (0.84 + 0.16 * Math.sin(Math.PI * y / BH));
@@ -2001,7 +2005,7 @@ function buildLobby() {
     const hz = Math.abs(Math.sin(alongZ)) > 0.5, bx = hz ? [x - 0.25, x + 0.25, z - 0.9, z + 0.9, 0.5] : [x - 0.9, x + 0.9, z - 0.25, z + 0.25, 0.5]; lobbyBoxes.push(bx);
     real('painted_wooden_bench', lobby, x, 0, z, alongZ, { inst: true, scale: 1.25, hide: [b], box: bx, onLoad: () => { bx[4] = 0.5; } });
   };
-  bench(LX0 + 0.6, 11.5, Math.PI / 2); bench(LX1 - 0.6, 17.9, -Math.PI / 2);
+  bench(LX1 - 0.6, 17.9, -Math.PI / 2);   // (the left-wall bench made way for the shop door)
   { const runTex = canvasTex(128, 512, (g, w, h) => { g.fillStyle = '#3a1a14'; g.fillRect(0, 0, w, h); g.strokeStyle = '#c8a050'; g.lineWidth = 4; g.strokeRect(8, 8, w - 16, h - 16);
       g.fillStyle = '#6a2a1e'; for (let y = 40; y < h - 30; y += 48) { g.beginPath(); g.moveTo(w / 2, y); g.lineTo(w * 0.8, y + 20); g.lineTo(w / 2, y + 40); g.lineTo(w * 0.2, y + 20); g.fill(); } });
     const run = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 7.5), new THREE.MeshStandardMaterial({ map: runTex, roughness: 1 })); run.rotation.x = -Math.PI / 2; run.position.set(cx, 0.011, 4.9); lobby.add(run); }
@@ -2089,8 +2093,17 @@ mergeStatic(lobby);
 rooms.lobby = { x0: LX0, x1: LX1, z0: LZ0, z1: LZ1, h: LH, boxes: lobbyBoxes };
 function collideRoom(room, pos) {
   if (room.cave) { caveCollide(pos); }
-  pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
-  pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
+  if (room.wings) {          // extra floor areas joined on (the lobby's shop): stay inside whichever area is closest
+    let bx = 0, bz = 0, bd = Infinity;
+    for (const [r, front] of [[room, 0.2], ...room.wings.map(w => [w, 0])]) {
+      const x = Math.max(r.x0 + RADIUS, Math.min(r.x1 - RADIUS, pos.x)), z = Math.max(r.z0 + RADIUS + front, Math.min(r.z1 - RADIUS, pos.z));
+      const d = (x - pos.x) ** 2 + (z - pos.z) ** 2; if (d < bd) { bd = d; bx = x; bz = z; }
+    }
+    pos.x = bx; pos.z = bz;
+  } else {
+    pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
+    pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
+  }
   for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {
     if (rig.position.y > top - 0.25 || bottom > 1.9) continue;   // standing on top of it, or it's overhead
     const cx = Math.max(x0, Math.min(pos.x, x1)), cz = Math.max(z0, Math.min(pos.z, z1));
@@ -2853,7 +2866,7 @@ function updateLobby(dt) {
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   updateComputer(dt);
   updateLeaderboard(dt);
-  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
+  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: COSMETICS SHOP through the door on the left (click a price tag) · walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME or TAG door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -3942,6 +3955,8 @@ const fpBody = makeGopher(0); fpBody.head.visible = fpBody.armL.visible = fpBody
 const fpArmGeo = new THREE.CylinderGeometry(0.036, 0.042, 1, 16, 1, true); fpArmGeo.translate(0, 0.5, 0); fpArmGeo.scale(1.1, 1, 0.85);
 const fpArms = { left: new THREE.Mesh(fpArmGeo, furMat), right: new THREE.Mesh(fpArmGeo, furMat) };
 for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; scene.add(a); }
+// your first-person body is on layer 6: you see it, the shop mirrors don't (they show a full gopher of you instead)
+camera.layers.enable(6); for (const o of [fpBody.group, ...Object.values(fpArms)]) o.traverse(c => c.layers.set(6));
 let fpYaw;
 const _fpUp = new THREE.Vector3(0, 1, 0), _fpS = new THREE.Vector3(), _fpE = new THREE.Vector3(), _fpD = new THREE.Vector3();
 function updateFpBody(dt) {
@@ -3967,6 +3982,389 @@ function updateFpBody(dt) {
 }
 const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); refur(fpBody.group, profile.fur); for (const a of Object.values(fpArms)) refur(a, profile.fur); };
 applyMyFur();
+
+// ---------- Cosmetics shop (Andrew, 2026-12-17) ----------
+// A big room through a doorway in the lobby's left wall. 18 cosmetics on pedestals, paid with golf balls
+// (600-1200). Touch a price tag twice to buy. The dressing table lets you wear or take off what you own,
+// and the mirrors show you (a copy of your gopher that only mirrors can see) wearing it.
+const CSX0 = -68, CSX1 = LX0, CSZ0 = 4, CSZ1 = 20, CSH = 4.6;          // shop room bounds
+const CSDZ0 = 9.7, CSDZ1 = 13.3, CSDH = 3.2;                          // doorway in the lobby's left wall
+const COSMETICS = [
+  { id: 'party', name: 'Party Hat', slot: 'head', price: 600 },
+  { id: 'beanie', name: 'Cozy Beanie', slot: 'head', price: 650 },
+  { id: 'tophat', name: 'Top Hat', slot: 'head', price: 800 },
+  { id: 'cowboy', name: 'Cowboy Hat', slot: 'head', price: 900 },
+  { id: 'horns', name: 'Devil Horns', slot: 'head', price: 950 },
+  { id: 'viking', name: 'Viking Helmet', slot: 'head', price: 1000 },
+  { id: 'halo', name: 'Halo', slot: 'head', price: 1100 },
+  { id: 'crown', name: 'Royal Crown', slot: 'head', price: 1200 },
+  { id: 'shades', name: 'Sunglasses', slot: 'face', price: 600 },
+  { id: 'monocle', name: 'Fancy Monocle', slot: 'face', price: 700 },
+  { id: 'gasmask', name: 'Gas Mask', slot: 'face', price: 1000 },
+  { id: 'bonemask', name: 'Bone Mask', slot: 'face', price: 1100 },
+  { id: 'bowtie', name: 'Bow Tie', slot: 'neck', price: 600 },
+  { id: 'scarf', name: 'Striped Scarf', slot: 'neck', price: 700 },
+  { id: 'chain', name: 'Gold Chain', slot: 'neck', price: 1000 },
+  { id: 'cape', name: 'Vampire Cape', slot: 'back', price: 900 },
+  { id: 'jetpack', name: 'Jetpack', slot: 'back', price: 1100 },
+  { id: 'wings', name: 'Bat Wings', slot: 'back', price: 1200 },
+];
+const COS = Object.fromEntries(COSMETICS.map(c => [c.id, c]));
+const SLOTS = ['head', 'face', 'neck', 'back'];
+const SLOT_NAMES = { head: 'HAT', face: 'FACE', neck: 'NECK', back: 'BACK' };
+if (!Array.isArray(profile.owned)) profile.owned = [];
+if (!profile.wear || typeof profile.wear !== 'object') profile.wear = {};
+if (new URLSearchParams(location.search).has('testgolf')) profile.golf = Math.max(profile.golf, 20000);   // testing only
+const wornIds = () => SLOTS.map(s => profile.wear[s]).filter(id => id && COS[id] && profile.owned.includes(id));
+
+let cosMats = null;
+function cosMat() {
+  if (cosMats) return cosMats;
+  const s = (color, rough = 0.6, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+  const stripes = (cols, w = 128, h = 128, diag = true) => canvasTex(w, h, (g) => {
+    const n = cols.length * 3; for (let i = -n; i < n * 2; i++) { g.fillStyle = cols[((i % cols.length) + cols.length) % cols.length]; g.beginPath();
+      const x = i * w / n; if (diag) { g.moveTo(x, 0); g.lineTo(x + w / n, 0); g.lineTo(x + w / n - w * 0.6, h); g.lineTo(x - w * 0.6, h); } else { g.rect(x, 0, w / n, h); } g.fill(); } });
+  cosMats = {
+    gold: s(0xffc33a, 0.25, 1), silver: s(0xd4d9df, 0.25, 1), iron: s(0x8a8e94, 0.4, 0.9), black: s(0x141414, 0.45),
+    felt: s(0x1a1a1e, 0.9), red: s(0xc01a24, 0.5), knit: s(0xb8282e, 0.95), knitDark: s(0x7a161c, 0.95), white: s(0xf0ece2, 0.8),
+    leather: s(0x6a3e1e, 0.75), leatherDark: s(0x3a2412, 0.8), ivory: s(0xe6d8b8, 0.55), rubber: s(0x262a22, 0.85),
+    glass: new THREE.MeshPhysicalMaterial({ color: 0x0a0e14, roughness: 0.05, metalness: 0.2, clearcoat: 1 }),
+    lensGreen: new THREE.MeshPhysicalMaterial({ color: 0x1a3a24, roughness: 0.05, clearcoat: 1 }),
+    clear: new THREE.MeshBasicMaterial({ color: 0xbfe4ff, transparent: true, opacity: 0.3, depthWrite: false }),
+    halo: new THREE.MeshBasicMaterial({ color: 0xffe27a }), flame: new THREE.MeshBasicMaterial({ color: 0xff7a1a }), flameCore: new THREE.MeshBasicMaterial({ color: 0xfff0a0 }),
+    eyeGlow: new THREE.MeshBasicMaterial({ color: 0xff2a1a }), hole: new THREE.MeshBasicMaterial({ color: 0x050505 }),
+    gemR: s(0xc8102a, 0.1, 0.3, { emissive: 0x400008 }), gemB: s(0x1a4ac8, 0.1, 0.3, { emissive: 0x080a40 }),
+    velvet: s(0x5a0a14, 0.9, 0, { side: THREE.DoubleSide }), velvetDark: s(0x140608, 0.9, 0, { side: THREE.DoubleSide }),
+    wing: s(0x1c1216, 0.65, 0, { side: THREE.DoubleSide }), crownGold: s(0xffc33a, 0.25, 1, { side: THREE.DoubleSide }),
+    party: s(0xffffff, 0.6, 0, { map: stripes(['#ff4fa0', '#ffd23a', '#3ac0ff']) }),
+    scarf: s(0xffffff, 0.95, 0, { map: stripes(['#2a6a3a', '#e8e0c8', '#b02a2a'], 64, 64, false) }),
+    plate: s(0x2a2e34, 0.5, 0.6),
+  };
+  return cosMats;
+}
+// Builds one cosmetic. head/face items are in the gopher's head space (skull radius ~0.19, face toward +z);
+// neck/back items are in its body space (neck ~y 0.6, back ~z -0.17).
+function buildCosmetic(id) {
+  const M = cosMat(), g = new THREE.Group(), P = (geo, mat, x, y, z, sx, sy, sz) => { const m = part(geo, mat, x, y, z, sx, sy, sz); g.add(m); return m; };
+  const cyl = (rt, rb, h, n = 24, open = false, ts = 0, tl = Math.PI * 2) => new THREE.CylinderGeometry(rt, rb, h, n, 1, open, ts, tl);
+  switch (id) {
+    case 'party': { const c = P(new THREE.ConeGeometry(0.085, 0.26, 24), M.party, 0.05, 0.27, -0.01); c.rotation.z = -0.3;
+      P(new THREE.SphereGeometry(0.03, 12, 8), M.white, 0.05 + Math.sin(0.3) * 0.13, 0.27 + Math.cos(0.3) * 0.13, -0.01); break; }
+    case 'beanie': P(new THREE.SphereGeometry(0.2, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.knit, 0, 0.06, 0, 1.03, 0.95, 1.12);
+      P(cyl(0.21, 0.21, 0.055, 28), M.knitDark, 0, 0.075, 0, 1, 1, 1.12); P(new THREE.SphereGeometry(0.05, 12, 8), M.white, 0, 0.25, 0); break;
+    case 'tophat': { const h = new THREE.Group(); h.position.set(0, 0.15, -0.01); h.rotation.set(-0.12, 0, 0.08); g.add(h);
+      h.add(part(cyl(0.2, 0.2, 0.012, 28), M.felt, 0, 0, 0), part(cyl(0.115, 0.12, 0.24, 28), M.felt, 0, 0.12, 0), part(cyl(0.123, 0.123, 0.04, 28), M.red, 0, 0.025, 0)); break; }
+    case 'cowboy': { const h = new THREE.Group(); h.position.set(0, 0.13, 0); h.rotation.x = -0.1; g.add(h);
+      h.add(part(cyl(0.3, 0.3, 0.012, 32), M.leather, 0, 0, 0, 1, 1, 0.85));
+      const rim = part(new THREE.TorusGeometry(0.3, 0.014, 6, 40), M.leather, 0, 0.012, 0, 1, 0.85, 1); rim.rotation.x = Math.PI / 2; h.add(rim);
+      h.add(part(cyl(0.115, 0.14, 0.16, 24), M.leather, 0, 0.08, 0, 1, 1, 1.15), part(cyl(0.143, 0.143, 0.03, 24), M.leatherDark, 0, 0.02, 0, 1, 1, 1.15)); break; }
+    case 'horns': for (const sx of [-1, 1]) { const c = P(new THREE.ConeGeometry(0.042, 0.2, 14), M.red, sx * 0.1, 0.2, 0.04); c.rotation.set(-0.25, 0, -sx * 0.45); } break;
+    case 'viking': { P(new THREE.SphereGeometry(0.205, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.iron, 0, 0.05, 0, 1, 0.92, 1.12);
+      const rim = P(new THREE.TorusGeometry(0.205, 0.016, 8, 32), M.silver, 0, 0.055, 0, 1, 1.12, 1); rim.rotation.x = Math.PI / 2;
+      P(new THREE.BoxGeometry(0.03, 0.1, 0.02), M.silver, 0, 0.04, 0.225);
+      const arc = Math.PI * 0.6;
+      const hr = P(new THREE.TorusGeometry(0.11, 0.026, 8, 16, arc), M.ivory, 0.2, 0.17, 0); hr.rotation.z = -Math.PI / 2;
+      const hl = P(new THREE.TorusGeometry(0.11, 0.026, 8, 16, arc), M.ivory, -0.2, 0.17, 0); hl.rotation.z = Math.PI * 1.5 - arc; break; }
+    case 'halo': { const r = P(new THREE.TorusGeometry(0.13, 0.016, 10, 40), M.halo, 0, 0.34, -0.02); r.rotation.x = Math.PI / 2 - 0.2; break; }
+    case 'crown': { P(cyl(0.135, 0.125, 0.07, 28, true), M.crownGold, 0, 0.18, 0, 1, 1, 1.1);
+      for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2, x = Math.sin(a) * 0.132, z = Math.cos(a) * 0.132 * 1.1;
+        P(new THREE.ConeGeometry(0.026, 0.075, 4), M.gold, x, 0.25, z); P(new THREE.SphereGeometry(0.012, 8, 6), M.gold, x, 0.29, z);
+        P(new THREE.SphereGeometry(0.014, 8, 6), k % 2 ? M.gemB : M.gemR, Math.sin(a) * 0.138, 0.18, Math.cos(a) * 0.138 * 1.1); } break; }
+    case 'shades': for (const sx of [-1, 1]) {
+        const l = P(cyl(0.045, 0.045, 0.01, 24), M.glass, sx * 0.095, 0.04, 0.205); l.rotation.x = Math.PI / 2;
+        P(new THREE.TorusGeometry(0.045, 0.007, 6, 24), M.black, sx * 0.095, 0.04, 0.207);
+        const arm = P(new THREE.BoxGeometry(0.012, 0.012, 0.17), M.black, sx * 0.15, 0.05, 0.12); arm.rotation.y = sx * 0.35;
+        if (sx > 0) P(new THREE.BoxGeometry(0.06, 0.012, 0.012), M.black, 0, 0.055, 0.21); } break;
+    case 'monocle': { P(new THREE.TorusGeometry(0.038, 0.005, 8, 24), M.gold, 0.095, 0.035, 0.2);
+      const gl = P(cyl(0.036, 0.036, 0.002, 20), M.clear, 0.095, 0.035, 0.2); gl.rotation.x = Math.PI / 2;
+      const ch = P(cyl(0.002, 0.002, 0.16, 4), M.gold, 0.15, -0.04, 0.17); ch.rotation.z = 0.35; break; }
+    case 'gasmask': { P(new THREE.SphereGeometry(0.13, 20, 14), M.rubber, 0, -0.04, 0.17, 1.1, 0.9, 1);
+      for (const sx of [-1, 1]) { P(new THREE.TorusGeometry(0.042, 0.013, 8, 20), M.rubber, sx * 0.095, 0.045, 0.19);
+        const gl = P(cyl(0.04, 0.04, 0.006, 20), M.lensGreen, sx * 0.095, 0.045, 0.19); gl.rotation.x = Math.PI / 2; }
+      const f = P(cyl(0.05, 0.056, 0.07, 20), M.plate, 0, -0.085, 0.31); f.rotation.x = Math.PI / 2;
+      const fr = P(new THREE.TorusGeometry(0.052, 0.008, 6, 20), M.silver, 0, -0.085, 0.345);
+      const st = P(new THREE.TorusGeometry(0.205, 0.012, 6, 32), M.rubber, 0, 0.05, 0, 1, 1.12, 1); st.rotation.x = Math.PI / 2; break; }
+    case 'bonemask': { P(new THREE.SphereGeometry(0.215, 28, 16, Math.PI / 2 - 1.1, 2.2, 0.55, 1.75), M.ivory, 0, 0, 0, 1, 0.92, 1.1);
+      M.ivory.side = THREE.DoubleSide;
+      for (const sx of [-1, 1]) { const h = P(new THREE.CircleGeometry(0.042, 18), M.hole, sx * 0.095, 0.04, 0.211); h.rotation.y = sx * 0.42;
+        P(new THREE.SphereGeometry(0.011, 8, 6), M.eyeGlow, sx * 0.095, 0.04, 0.214); }
+      for (let k = -2; k <= 2; k++) P(new THREE.BoxGeometry(0.004, 0.05, 0.004), M.hole, k * 0.03, -0.11, 0.205 - Math.abs(k) * 0.012); break; }
+    case 'bowtie': for (const sx of [-1, 1]) { const c = P(new THREE.ConeGeometry(0.045, 0.08, 4), M.red, sx * 0.04, 0.6, 0.155); c.rotation.z = sx * Math.PI / 2; }
+      P(new THREE.SphereGeometry(0.02, 10, 8), M.red, 0, 0.6, 0.16); break;
+    case 'scarf': { const t = P(new THREE.TorusGeometry(0.155, 0.038, 10, 32), M.scarf, 0, 0.63, 0.02, 1, 0.88, 1); t.rotation.x = Math.PI / 2 - 0.15;
+      const a = P(new THREE.BoxGeometry(0.075, 0.22, 0.03), M.scarf, 0.07, 0.5, 0.16); a.rotation.set(0.25, 0, 0.12);
+      const b = P(new THREE.BoxGeometry(0.075, 0.17, 0.03), M.scarf, 0.0, 0.52, 0.17); b.rotation.set(0.2, 0, -0.1); break; }
+    case 'chain': { const t = P(new THREE.TorusGeometry(0.165, 0.011, 8, 36), M.gold, 0, 0.6, 0.03, 1, 0.9, 1); t.rotation.x = Math.PI / 2 - 0.5;
+      const m = P(cyl(0.042, 0.042, 0.012, 24), M.gold, 0, 0.49, 0.175); m.rotation.x = Math.PI / 2 - 0.25;
+      const gem = P(new THREE.SphereGeometry(0.016, 10, 8), M.gemR, 0, 0.49, 0.183); break; }
+    case 'cape': P(cyl(0.2, 0.33, 0.62, 24, true, Math.PI - 1.05, 2.1), M.velvet, 0, 0.33, -0.02, 1, 1, 0.9);
+      P(cyl(0.19, 0.3, 0.6, 24, true, Math.PI - 1.0, 2.0), M.velvetDark, 0, 0.33, -0.01, 1, 1, 0.9);
+      P(cyl(0.17, 0.16, 0.13, 24, true, Math.PI - 1.5, 3.0), M.velvetDark, 0, 0.67, 0.01);
+      for (const sx of [-1, 1]) P(new THREE.SphereGeometry(0.02, 10, 8), M.gold, sx * 0.1, 0.62, 0.12); break;
+    case 'jetpack': P(new THREE.BoxGeometry(0.2, 0.28, 0.03), M.plate, 0, 0.42, -0.19);
+      for (const sx of [-1, 1]) { P(cyl(0.055, 0.055, 0.3, 18), M.silver, sx * 0.065, 0.42, -0.245); P(new THREE.SphereGeometry(0.055, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.red, sx * 0.065, 0.57, -0.245);
+        const n = P(new THREE.ConeGeometry(0.042, 0.06, 14), M.black, sx * 0.065, 0.245, -0.245); n.rotation.x = Math.PI;
+        const f = P(new THREE.ConeGeometry(0.036, 0.13, 12), M.flame, sx * 0.065, 0.15, -0.245); f.rotation.x = Math.PI;
+        const fc = P(new THREE.ConeGeometry(0.02, 0.08, 10), M.flameCore, sx * 0.065, 0.17, -0.245); fc.rotation.x = Math.PI; } break;
+    case 'wings': { const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0.14, 0.13); sh.lineTo(0.32, 0.3); sh.lineTo(0.5, 0.24);
+      sh.quadraticCurveTo(0.43, 0.13, 0.46, 0.02); sh.quadraticCurveTo(0.36, 0.06, 0.32, -0.06); sh.quadraticCurveTo(0.23, 0.0, 0.17, -0.11); sh.quadraticCurveTo(0.1, -0.03, 0, -0.08); sh.lineTo(0, 0);
+      const geo = new THREE.ShapeGeometry(sh, 8);
+      for (const sx of [-1, 1]) { const w = P(geo, M.wing, sx * 0.05, 0.47, -0.17); w.rotation.set(0, sx > 0 ? 0.55 : Math.PI - 0.55, 0.15);
+        const bone = P(cyl(0.008, 0.006, 0.43, 6), M.black, sx * (0.05 + 0.16 * Math.cos(0.55)), 0.62, -0.17 - 0.16 * Math.sin(0.55)); bone.rotation.set(0, sx > 0 ? 0.55 : Math.PI - 0.55, -Math.PI / 2 + 0.85); } break; }
+  }
+  mergeDeep(g); g.userData.cos = id; g.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  return g;
+}
+// Put a list of cosmetics on a gopher (from makeGopher, or a shop bust). Replaces what it wore before.
+function dressGopher(gph, ids) {
+  for (const holder of [gph.head, gph.group]) for (const c of [...holder.children]) if (c.userData.cos) holder.remove(c);
+  for (const id of ids) { const c = COS[id]; if (!c) continue; (c.slot === 'head' || c.slot === 'face' ? gph.head : gph.group).add(buildCosmetic(id)); }
+}
+// A plain grey shop dummy with the same head and body shape as a gopher
+let bustParts = null;
+function makeBust() {
+  if (!bustParts) {
+    const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];
+    const prof = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(24);
+    bustParts = { body: new THREE.LatheGeometry(prof, 24).scale(1, 1, 0.85), skull: new THREE.SphereGeometry(0.19, 20, 14).scale(1, 0.9, 1.1), snout: new THREE.SphereGeometry(0.1, 14, 10).scale(1, 0.85, 1),
+      mat: new THREE.MeshStandardMaterial({ color: 0xb4ada2, roughness: 0.55 }) };
+  }
+  const g = new THREE.Group(), head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15);
+  g.add(new THREE.Mesh(bustParts.body, bustParts.mat), head);
+  head.add(new THREE.Mesh(bustParts.skull, bustParts.mat), part(bustParts.snout, bustParts.mat, 0, -0.045, 0.16));
+  g.scale.setScalar(GOPHER_SCALE);
+  return { group: g, head };
+}
+
+const cshop = { built: false, group: null, tags: [], displays: [], mirrors: [], panel: null, light: null, golfSign: null, selfAv: null, cd: 0, wasTouching: { left: false, right: false }, golfShown: -1 };
+function tagCanvasDraw(t) {
+  const c = t.canvas, g = c.getContext('2d'), w = c.width, h = c.height, it = t.item, own = profile.owned.includes(it.id), worn = profile.wear[it.slot] === it.id;
+  g.fillStyle = '#16110c'; g.fillRect(0, 0, w, h); g.strokeStyle = '#c8a050'; g.lineWidth = 6; g.strokeRect(5, 5, w - 10, h - 10);
+  g.textAlign = 'center'; g.fillStyle = '#f4e6c0'; g.font = 'bold 34px sans-serif'; g.fillText(it.name.toUpperCase(), w / 2, 48);
+  let label, col;
+  if (worn) { label = 'WEARING  (touch: take off)'; col = '#2f8a3e'; }
+  else if (own) { label = 'OWNED  (touch: wear)'; col = '#3a5a9a'; }
+  else if (t.armT > 0) { label = 'TOUCH AGAIN TO BUY'; col = '#d07a10'; }
+  else { label = `${it.price} GOLF BALLS`; col = profile.golf >= it.price ? '#2f8a3e' : '#4a4a50'; }
+  g.fillStyle = col; g.beginPath(); g.roundRect(24, 70, w - 48, 62, 12); g.fill();
+  g.fillStyle = '#fff'; g.font = `bold ${label.length > 20 ? 24 : 32}px sans-serif`; g.fillText(label, w / 2, 112);
+  g.fillStyle = '#9a8a6a'; g.font = '20px sans-serif'; g.fillText(SLOT_NAMES[it.slot], w / 2, 158);
+  t.mesh.material.map.needsUpdate = true; t.drawn = label;
+}
+const PANEL_CW = 1024, PANEL_CH = 640, PANEL_W = 1.3, PANEL_H = 0.8;
+function panelLayout() {      // chips on the dressing table panel
+  const chips = [];
+  SLOTS.forEach((s, r) => {
+    const items = [null, ...COSMETICS.filter(c => c.slot === s && profile.owned.includes(c.id)).map(c => c.id)];
+    const x0 = 170, cw = Math.min(160, (PANEL_CW - x0 - 20) / items.length);
+    items.forEach((id, i) => chips.push({ slot: s, id, x: x0 + i * cw, y: 96 + r * 132, w: cw - 10, h: 112 }));
+  });
+  return chips;
+}
+function drawPanel() {
+  const c = cshop.panel.userData.canvas, g = c.getContext('2d');
+  g.fillStyle = '#1a120c'; g.fillRect(0, 0, PANEL_CW, PANEL_CH);
+  g.fillStyle = '#e8d77a'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText('DRESSING TABLE  ·  touch to wear', PANEL_CW / 2, 60);
+  SLOTS.forEach((s, r) => { g.fillStyle = '#c8a050'; g.font = 'bold 34px sans-serif'; g.textAlign = 'left'; g.fillText(SLOT_NAMES[s], 24, 166 + r * 132); });
+  for (const ch of panelLayout()) {
+    const on = (profile.wear[ch.slot] || null) === ch.id || (!ch.id && !(profile.wear[ch.slot] && profile.owned.includes(profile.wear[ch.slot])));
+    g.fillStyle = on ? '#c89a2a' : '#3a2c20'; g.beginPath(); g.roundRect(ch.x, ch.y, ch.w, ch.h, 12); g.fill();
+    g.fillStyle = on ? '#1a120c' : '#f4e6c0'; g.textAlign = 'center';
+    const words = ch.id ? COS[ch.id].name.split(' ') : ['NONE'];
+    const fs = Math.min(30, Math.floor(ch.w / 5.2)); g.font = `bold ${fs}px sans-serif`;
+    words.forEach((wd, k) => g.fillText(wd, ch.x + ch.w / 2, ch.y + ch.h / 2 + (k - (words.length - 1) / 2) * fs * 1.1 + fs * 0.35));
+  }
+  if (!profile.owned.length) { g.fillStyle = '#bba'; g.font = '30px sans-serif'; g.textAlign = 'center'; g.fillText('Buy cosmetics on the stands, then wear them here!', PANEL_CW / 2, PANEL_CH - 24); }
+  cshop.panel.material.map.needsUpdate = true;
+}
+function drawGolfSign() {
+  const c = cshop.golfSign.userData.canvas, g = c.getContext('2d');
+  g.fillStyle = '#16110c'; g.fillRect(0, 0, c.width, c.height); g.strokeStyle = '#c8a050'; g.lineWidth = 8; g.strokeRect(6, 6, c.width - 12, c.height - 12);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 40px sans-serif'; g.fillText('YOU HAVE', c.width / 2, 70);
+  g.fillStyle = '#ffd25a'; g.font = 'bold 76px sans-serif'; g.fillText(`${profile.golf}`, c.width / 2, 160);
+  g.fillStyle = '#fff'; g.font = 'bold 40px sans-serif'; g.fillText('GOLF BALLS', c.width / 2, 216);
+  g.fillStyle = '#9a8a6a'; g.font = '24px sans-serif'; g.fillText(`+${GOLF_PER_LEVEL} every level up`, c.width / 2, 256);
+  cshop.golfSign.material.map.needsUpdate = true; cshop.golfShown = profile.golf;
+}
+function canvasPlane(cw, ch, w, h) {
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t })); m.userData.canvas = c; return m;
+}
+function buildCosShop(Reflector) {
+  const G = new THREE.Group(); lobby.add(G); cshop.group = G;
+  const statics = new THREE.Group(); G.add(statics);
+  const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const add = (m) => { statics.add(m); return m; };
+  const W = CSX1 - CSX0, D = CSZ1 - CSZ0, cx = (CSX0 + CSX1) / 2, cz = (CSZ0 + CSZ1) / 2;
+  // floor, walls (dark red wallpaper), ceiling, gold trim
+  const floorM = std(0x8a6a4a, 0.8); photo(floorM, 'old_wood_floor', [W / 3, D / 3], [1.1, 1, 0.95]);
+  const fl = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM)); fl.rotation.x = -Math.PI / 2; fl.position.set(cx, 0.002, cz); fl.receiveShadow = true;
+  const wallM = std(0x6a1c1c, 0.9); photo(wallM, 'decrepit_wallpaper', [W / 2.5, CSH / 2.5], [0.95, 0.32, 0.3]);
+  const wallMS = std(0x6a1c1c, 0.9); photo(wallMS, 'decrepit_wallpaper', [D / 2.5, CSH / 2.5], [0.95, 0.32, 0.3]);
+  const trim = std(0xb08a40, 0.35, 0.9), dark = std(0x2a1a10, 0.6);
+  const wall = (w, h, x, y, z, ry, mat) => { const m = add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)); m.position.set(x, y, z); m.rotation.y = ry; m.receiveShadow = true; return m; };
+  wall(W, CSH, cx, CSH / 2, CSZ0, 0, wallM); wall(W, CSH, cx, CSH / 2, CSZ1, Math.PI, wallM); wall(D, CSH, CSX0, CSH / 2, cz, Math.PI / 2, wallMS);
+  // the wall shared with the lobby, seen from inside the shop: two pieces and the part over the doorway
+  wall(CSDZ0 - CSZ0, CSH, CSX1, CSH / 2, (CSZ0 + CSDZ0) / 2, -Math.PI / 2, wallMS); wall(CSZ1 - CSDZ1, CSH, CSX1, CSH / 2, (CSDZ1 + CSZ1) / 2, -Math.PI / 2, wallMS);
+  wall(CSDZ1 - CSDZ0, CSH - CSDH, CSX1, (CSH + CSDH) / 2, (CSDZ0 + CSDZ1) / 2, -Math.PI / 2, wallMS);
+  const ceilM = std(0x2a1c16, 0.9); const ce = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilM)); ce.rotation.x = Math.PI / 2; ce.position.set(cx, CSH, cz);
+  for (const [w, x, z, ry] of [[W, cx, CSZ0 + 0.03, 0], [W, cx, CSZ1 - 0.03, Math.PI], [D, CSX0 + 0.03, cz, Math.PI / 2]]) {
+    const b = add(part(new THREE.BoxGeometry(w, 0.14, 0.05), dark, x, 0.07, z)); b.rotation.y = ry;
+    const t = add(part(new THREE.BoxGeometry(w, 0.06, 0.05), trim, x, CSH - 0.5, z)); t.rotation.y = ry;
+  }
+  // doorway frame (both sides) + sign in the lobby
+  for (const side of [1, -1]) {
+    const x = CSX1 + side * 0.06;
+    add(part(new THREE.BoxGeometry(0.12, CSDH + 0.15, 0.18), trim, x, (CSDH + 0.15) / 2, CSDZ0 - 0.06));
+    add(part(new THREE.BoxGeometry(0.12, CSDH + 0.15, 0.18), trim, x, (CSDH + 0.15) / 2, CSDZ1 + 0.06));
+    add(part(new THREE.BoxGeometry(0.12, 0.18, CSDZ1 - CSDZ0 + 0.3), trim, x, CSDH + 0.08, (CSDZ0 + CSDZ1) / 2));
+  }
+  const sign = textPlane('COSMETICS SHOP', 3.6, 0.6, '#ffd25a', 'rgba(30,12,6,0.92)', 70); sign.position.set(CSX1 + 0.04, CSDH + 0.65, (CSDZ0 + CSDZ1) / 2); sign.rotation.y = Math.PI / 2; G.add(sign);
+  const sign2 = textPlane('GOLF BALL BOUTIQUE', 6, 0.7, '#ffd25a', 'rgba(0,0,0,0)', 70); sign2.position.set(CSX0 + 0.04, CSH - 0.85, cz); sign2.rotation.y = Math.PI / 2; G.add(sign2);
+  // a red runner from the door to the dressing table
+  const run = add(new THREE.Mesh(new THREE.PlaneGeometry(W - 1.4, 2.2), std(0x6a0e12, 1))); run.rotation.x = -Math.PI / 2; run.position.set(cx - 0.2, 0.008, cz);
+  for (const dz of [-1.12, 1.12]) { const e = add(new THREE.Mesh(new THREE.PlaneGeometry(W - 1.4, 0.07), trim)); e.rotation.x = -Math.PI / 2; e.position.set(cx - 0.2, 0.009, cz + dz); }
+  // chandelier-style ring of bulbs + the room's one real light
+  const bulb = new THREE.MeshBasicMaterial({ color: 0xfff0c8 });
+  for (const lx of [cx - 3.5, cx + 3.5]) {
+    add(part(new THREE.CylinderGeometry(0.015, 0.015, 0.8, 6), trim, lx, CSH - 0.4, cz));
+    const ring = add(part(new THREE.TorusGeometry(0.55, 0.035, 8, 24), trim, lx, CSH - 0.85, cz)); ring.rotation.x = Math.PI / 2;
+    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; G.add(part(new THREE.SphereGeometry(0.055, 8, 6), bulb, lx + Math.cos(a) * 0.55, CSH - 0.77, cz + Math.sin(a) * 0.55)); }
+  }
+  cshop.light = new THREE.PointLight(0xffe0b0, 0, 0, 2); cshop.light.position.set(cx, CSH - 1.1, cz); scene.add(cshop.light);
+  // pedestals: 9 along the south wall, 9 along the north wall
+  const pedM = std(0x2a1a10, 0.5), topM = std(0x111111, 0.15, 0.2), glowM = new THREE.MeshBasicMaterial({ color: 0xffe0a0 });
+  COSMETICS.forEach((it, i) => {
+    const north = i >= 9, k = i % 9, x = CSX0 + 1.6 + k * 1.6, z = north ? CSZ1 - 0.9 : CSZ0 + 0.9, face = north ? -1 : 1;
+    add(part(new THREE.BoxGeometry(1.0, 0.45, 0.8), pedM, x, 0.225, z));
+    add(part(new THREE.BoxGeometry(1.06, 0.04, 0.86), topM, x, 0.47, z));
+    add(part(new THREE.BoxGeometry(1.0, 0.02, 0.02), glowM, x, 0.44, z + face * 0.41));
+    lobbyBoxes.push([x - 0.5, x + 0.5, z - 0.4, z + 0.4, 0.49]);
+    const bust = makeBust(); bust.group.scale.setScalar(GOPHER_SCALE * 1.6); bust.group.position.set(x, 0.49, z); bust.group.rotation.y = north ? Math.PI : 0; G.add(bust.group);
+    dressGopher(bust, [it.id]); cshop.displays.push(bust.group);
+    const tag = canvasPlane(512, 176, 0.9, 0.31); tag.position.set(x, 0.24, z + face * 0.405); tag.rotation.y = north ? Math.PI : 0; G.add(tag);
+    const t = { item: it, mesh: tag, canvas: tag.userData.canvas, armT: 0, drawn: '' }; cshop.tags.push(t); tagCanvasDraw(t);
+  });
+  // dressing table against the back wall, with the big mirror over it and a tall mirror on each side
+  const tx = CSX0 + 0.35, tz = cz;
+  const wood = std(0x3a2214, 0.45);
+  add(part(new THREE.BoxGeometry(0.7, 0.06, 2.4), wood, tx, 0.55, tz));
+  for (const dz of [-1.1, 1.1]) add(part(new THREE.BoxGeometry(0.6, 0.52, 0.12), wood, tx, 0.26, tz + dz));
+  add(part(new THREE.BoxGeometry(0.06, 0.4, 2.2), wood, tx - 0.32, 0.3, tz));
+  lobbyBoxes.push([CSX0, tx + 0.36, tz - 1.22, tz + 1.22, 0.58]);
+  cshop.panel = canvasPlane(PANEL_CW, PANEL_CH, PANEL_W, PANEL_H);
+  cshop.panel.position.set(tx + 0.08, 0.68, tz); cshop.panel.rotation.set(0, Math.PI / 2, 0); cshop.panel.rotateX(-0.95); G.add(cshop.panel);
+  drawPanel();
+  const stool = add(part(new THREE.CylinderGeometry(0.22, 0.2, 0.3, 16), std(0x6a0e12, 0.9), tx + 1.3, 0.15, tz + 0.9));
+  const mirror = (w, h, x, y, z) => {
+    for (const [fw, fh, dy] of [[w + 0.16, 0.08, h / 2 + 0.04], [w + 0.16, 0.08, -h / 2 - 0.04]]) add(part(new THREE.BoxGeometry(0.05, fh, fw), trim, x + 0.025, y + dy, z));
+    for (const dz of [w / 2 + 0.04, -w / 2 - 0.04]) add(part(new THREE.BoxGeometry(0.05, h, 0.08), trim, x + 0.025, y, z + dz));
+    const back = part(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.15, metalness: 0.25 }), x + 0.012, y, z); back.rotation.y = Math.PI / 2; G.add(back);
+    let refl = null;
+    if (Reflector) {
+      const tw = 512, th = Math.round(512 * h / w);
+      refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: tw, textureHeight: th, color: 0xc8c8c8, clipBias: 0.003 });
+      refl.position.set(x + 0.018, y, z); refl.rotation.y = Math.PI / 2; refl.visible = false; G.add(refl);
+      const orig = refl.getReflectionCamera.bind(refl);   // mirrors also see layer 5 (your own gopher) but not layer 6 (your first-person body)
+      refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
+    }
+    cshop.mirrors.push({ refl, back, pos: new THREE.Vector3(x, y, z) });
+  };
+  mirror(2.0, 1.25, CSX0, 1.35, tz);
+  mirror(1.2, 2.3, CSX0, 1.25, tz - 3.4);
+  mirror(1.2, 2.3, CSX0, 1.25, tz + 3.4);
+  // golf ball counter by the door
+  cshop.golfSign = canvasPlane(512, 288, 1.4, 0.79); cshop.golfSign.position.set(CSX1 - 0.04, 1.6, CSZ0 + 2.6); cshop.golfSign.rotation.y = -Math.PI / 2; G.add(cshop.golfSign); drawGolfSign();
+  mergeStatic(statics);
+  // walking: the shop and the doorway are extra floor areas joined to the lobby
+  rooms.lobby.wings = [{ x0: CSX1 - 1.6, x1: CSX1 + 1.4, z0: CSDZ0, z1: CSDZ1 }, { x0: CSX0, x1: CSX1, z0: CSZ0, z1: CSZ1 }];
+  // your own gopher, seen only by the mirrors (layer 5)
+  cshop.selfAv = makeGopher(profile.fur); cshop.selfAv.group.visible = false; scene.add(cshop.selfAv.group);
+  dressSelf();
+  cshop.built = true;
+}
+function dressSelf() {
+  if (!cshop.selfAv) return;
+  dressGopher(cshop.selfAv, wornIds());
+  cshop.selfAv.group.traverse(o => { o.layers.set(5); if (o.isMesh) o.castShadow = false; });
+}
+function cosChanged() {
+  saveProfile(); dressSelf(); drawPanel(); for (const t of cshop.tags) tagCanvasDraw(t);
+}
+function wearToggle(it) {
+  if (profile.wear[it.slot] === it.id) { delete profile.wear[it.slot]; showMessage(`Took off: ${it.name}`, 1.5, '#ddd'); }
+  else { profile.wear[it.slot] = it.id; showMessage(`Wearing: ${it.name}`, 1.5, '#ffd25a'); }
+  play(clickBuf, 0.8, 1.3); cosChanged();
+}
+function pressTag(t) {
+  const it = t.item;
+  if (profile.owned.includes(it.id)) { wearToggle(it); return; }
+  if (profile.golf < it.price) { showMessage(`${it.name} costs ${it.price} golf balls\nYou have ${profile.golf}. Level up to get more!`, 2.5, '#ff8060'); play(clickBuf, 0.8, 0.5); return; }
+  if (t.armT <= 0) { for (const o of cshop.tags) if (o.armT > 0) { o.armT = 0; tagCanvasDraw(o); } t.armT = 3; tagCanvasDraw(t); play(clickBuf, 0.8, 1); showMessage(`${it.name}: ${it.price} golf balls\nTouch again to buy`, 2, '#ffb040'); return; }
+  t.armT = 0; profile.golf -= it.price; profile.owned.push(it.id); profile.wear[it.slot] = it.id;
+  play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.1), 150);
+  showMessage(`You bought the ${it.name}!\nYou're wearing it. Look in a mirror!`, 3, '#7aff9a'); cosChanged();
+}
+function panelPress(px, py) {
+  for (const ch of panelLayout()) if (px >= ch.x && px <= ch.x + ch.w && py >= ch.y && py <= ch.y + ch.h) {
+    if (!ch.id) { if (profile.wear[ch.slot]) { delete profile.wear[ch.slot]; play(clickBuf, 0.8, 1.1); showMessage(`${SLOT_NAMES[ch.slot]}: nothing`, 1.2, '#ddd'); cosChanged(); } return; }
+    if (profile.wear[ch.slot] === ch.id) return;
+    wearToggle(COS[ch.id]); return;
+  }
+}
+function shopClick() {
+  if (!cshop.built) return false;
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 5;
+  const hit = ray.intersectObjects([cshop.panel, ...cshop.tags.map(t => t.mesh)])[0];
+  if (!hit) return false;
+  if (hit.object === cshop.panel) panelPress(hit.uv.x * PANEL_CW, (1 - hit.uv.y) * PANEL_CH);
+  else pressTag(cshop.tags.find(t => t.mesh === hit.object));
+  return true;
+}
+const _csp = new THREE.Vector3();
+function pawTouching(mesh, w, h, sd) {
+  _csp.copy(paws[sd].position); mesh.worldToLocal(_csp);
+  return Math.abs(_csp.z) < 0.05 && Math.abs(_csp.x) < w / 2 && Math.abs(_csp.y) < h / 2 ? _csp : null;
+}
+function updateShop(dt, t) {
+  if (!cshop.built) return;
+  const inLobby = state === 'lobby';
+  cshop.light.intensity = inLobby ? 38 : 0;
+  if (!inLobby) { cshop.selfAv.group.visible = false; for (const m of cshop.mirrors) if (m.refl) m.refl.visible = false; return; }
+  camera.getWorldPosition(headPos);
+  const near = headPos.x < CSX1 + 3 && headPos.z > CSZ0 - 2 && headPos.z < CSZ1 + 2;
+  for (const d of cshop.displays) d.rotation.y += dt * 0.5;
+  if (profile.golf !== cshop.golfShown) { drawGolfSign(); for (const tg of cshop.tags) tagCanvasDraw(tg); }
+  for (const tg of cshop.tags) if (tg.armT > 0) { tg.armT -= dt; if (tg.armT <= 0) tagCanvasDraw(tg); }
+  // only the closest mirror really reflects (each one costs a whole extra picture)
+  let best = null, bd = 49;
+  if (near) for (const m of cshop.mirrors) { const d = m.pos.distanceToSquared(headPos); if (m.refl && d < bd) { bd = d; best = m; } }
+  for (const m of cshop.mirrors) if (m.refl) { m.refl.visible = m === best; m.back.visible = m !== best; }
+  // your gopher for the mirrors: stands where you are, turns and looks where you look, arms reach your paws
+  const av = cshop.selfAv; av.group.visible = !!best;
+  if (cshop.avFur !== profile.fur) { refur(av.group, profile.fur); cshop.avFur = profile.fur; }
+  if (best) {
+    camera.getWorldDirection(tmpV); const yw = Math.atan2(tmpV.x, tmpV.z), pt = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
+    av.group.position.set(headPos.x - Math.sin(yw) * 0.06, rig.position.y, headPos.z - Math.cos(yw) * 0.06); av.group.rotation.y = yw;
+    av.head.rotation.x = -pt * 0.6;
+    for (const [sd, arm] of [['left', av.armR], ['right', av.armL]]) {
+      if (paws[sd].visible) reachArm(av.group, arm, paws[sd]);
+      else if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); }
+    }
+  }
+  // VR: touch tags and the dressing table with a paw
+  cshop.cd -= dt;
+  if (!near) return;
+  for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) { cshop.wasTouching[sd] = false; continue; }
+    let touching = false;
+    const pp = pawTouching(cshop.panel, PANEL_W, PANEL_H, sd);
+    if (pp) { touching = true; if (!cshop.wasTouching[sd] && cshop.cd <= 0) { panelPress((pp.x / PANEL_W + 0.5) * PANEL_CW, (0.5 - pp.y / PANEL_H) * PANEL_CH); cshop.cd = 0.4; } }
+    else for (const tg of cshop.tags) if (pawTouching(tg.mesh, 0.9, 0.31, sd)) { touching = true; if (!cshop.wasTouching[sd] && cshop.cd <= 0) { pressTag(tg); cshop.cd = 0.5; } break; }
+    cshop.wasTouching[sd] = touching;
+  }
+}
+buildCosShop(Reflector);
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
   if (profile.level >= MAX_LEVEL) { showMessage('You are already max level!', 2, '#ffd25a'); return; }
@@ -4844,7 +5242,7 @@ function netMessage(m) {
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
   if (m.t === 'host') { net.host = m.id; return; }
-  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0;
+  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0; if ((m.cs || '') !== (p.cs || '')) { p.cs = m.cs || ''; dressGopher(p.gph, p.cs ? p.cs.split(',') : []); }
     p.level = Math.max(1, Math.min(MAX_LEVEL, Number(m.lv) | 0 || 1));
     const ci = Math.abs(Number(m.c) | 0) % PLAYER_COLORS.length; if (ci !== p.colorIdx) { p.colorIdx = ci; if (p.hatMat) p.hatMat.color.set(PLAYER_COLORS[ci][1]); }
     const fu = Math.abs(Number(m.fu) | 0) % FURS.length; if (fu !== p.fur) { p.fur = fu; refur(p.g, fu); refur(p.pawL, fu); refur(p.pawR, fu); } } return; }
@@ -4910,7 +5308,7 @@ function netUpdate(dt, t) {
     camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
     const r2 = (v) => Math.round(v * 100) / 100;
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
-    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur };
+    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(',') };
     if (paws.left.visible) m.l = paws.left.position.toArray().map(r2);
     if (paws.right.visible) m.r = paws.right.position.toArray().map(r2);
     netSend(m);
@@ -5687,6 +6085,7 @@ function tick() {
   if (state === 'hunt' || state === 'huntover') updateHunt(dt);
   if (state === 'dying' || state === 'caught') updateDeath(dt);
   updateDrops(dt);
+  updateShop(dt);
   netUpdate(dt, timer.getElapsed());
   if (restartTimer > 0) { restartTimer -= dt; if (restartTimer <= 0) doRestart(); }
   else if (restartTimer === 0) doRestart();
@@ -5703,7 +6102,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
