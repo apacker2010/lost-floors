@@ -911,7 +911,8 @@ function addThemeProps(theme, faces) {
       g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, h - 8, w, 8);
     });
     const hallFaces = along.filter(([x, z, dx, dz]) => isHall(x + dx, z + dz) && Math.random() < 0.7);
-    const lockers = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.96, 1.85, 0.26), new THREE.MeshStandardMaterial({ map: lockTex, roughness: 0.4, metalness: 0.5 }), Math.max(1, hallFaces.length));
+    const lockMat = new THREE.MeshStandardMaterial({ map: lockTex, roughness: 0.4, metalness: 0.5 }); photo(lockMat, 'rusty_painted_metal', [1, 1], [1, 1, 1], [0, 0], true);   // real dents + scuffs
+    const lockers = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.96, 1.85, 0.26), lockMat, Math.max(1, hallFaces.length));
     lockers.count = hallFaces.length;
     const shades = [0x3a5aa8, 0xa83a3a, 0x3a8a5a, 0xc8a030];
     const shade = shades[Math.floor(Math.random() * shades.length)];
@@ -925,11 +926,14 @@ function addThemeProps(theme, faces) {
     const legs = [[-0.27, -0.19], [0.27, -0.19], [-0.27, 0.19], [0.27, 0.19]].map(([lx, lz]) => { const l = new THREE.BoxGeometry(0.025, 0.72, 0.025); l.translate(lx, 0.36, lz); return l; });
     const seat = new THREE.BoxGeometry(0.42, 0.03, 0.38); seat.translate(0, 0.44, 0.42);
     const back = new THREE.BoxGeometry(0.42, 0.34, 0.03); back.translate(0, 0.65, 0.62);
-    const deskGeo = mergeGeometries([top, ...legs, seat, back]);
+    const deskGeo = mergeGeometries([top, seat, back]), legGeo = mergeGeometries([...legs, ...legs.map(l => l.clone().scale(1, 0.61, 1).translate(0, 0, 0.42))]);   // wood parts + steel legs (chair legs too)
     const spots = [];
     for (const tiles of hallRooms) for (const [x, z] of tiles) for (const ox of [-0.55, 0.55]) if (Math.random() < 0.85) spots.push([(x + 0.5) * TILE + ox, (z + 0.5) * TILE]);
-    const desks = new THREE.InstancedMesh(deskGeo, new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.6 }), spots.length);
-    spots.forEach(([x, z], i) => { q.setFromAxisAngle(up, (Math.random() - 0.5) * 0.25); desks.setMatrixAt(i, m.compose(pos.set(x, 0, z), q, one)); });
+    const deskWood = new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.6 }); photo(deskWood, 'plywood', [0.6, 0.6], [1.05, 0.9, 0.75]);
+    const desks = new THREE.InstancedMesh(deskGeo, deskWood, spots.length);
+    const deskLegs = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ color: 0x5a5e64, roughness: 0.35, metalness: 0.85 }), spots.length);
+    spots.forEach(([x, z], i) => { q.setFromAxisAngle(up, (Math.random() - 0.5) * 0.25); m.compose(pos.set(x, 0, z), q, one); desks.setMatrixAt(i, m); deskLegs.setMatrixAt(i, m); });
+    deskLegs.computeBoundingSphere(); level.add(deskLegs);
     // a chalkboard in each room
     const boards = [];
     for (const tiles of hallRooms) { const inRoom = new Set(tiles.map(([x, z]) => x + ',' + z));
@@ -957,7 +961,8 @@ function addThemeProps(theme, faces) {
       if (side && Math.random() < 0.75) spots.push([(x + 0.5) * TILE + side * 0.62, (z + 0.5) * TILE, side]);
     }
     const beds = new THREE.InstancedMesh(bedGeo, new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.6, roughness: 0.35 }), spots.length);
-    const sheets = new THREE.InstancedMesh(sheetGeo, new THREE.MeshStandardMaterial({ color: 0xe8ece6, roughness: 0.9 }), spots.length);
+    const sheetMat = new THREE.MeshStandardMaterial({ color: 0xe8ece6, roughness: 0.9 }); photo(sheetMat, 'leather_white', [1, 2], [1, 1, 1], [0, 0], true);   // soft creases
+    const sheets = new THREE.InstancedMesh(sheetGeo, sheetMat, spots.length);
     spots.forEach(([x, z, side], i) => { m.compose(pos.set(x, 0, z), q.setFromAxisAngle(up, side < 0 ? Math.PI / 2 : -Math.PI / 2), one);
       beds.setMatrixAt(i, m); sheets.setMatrixAt(i, m); if (GORE && Math.random() < 0.25) sheets.setColorAt(i, col.set(0x8a3a34)); else sheets.setColorAt(i, col.set(0xe8ece6)); });
     [beds, sheets].forEach(o => { o.computeBoundingSphere(); o.castShadow = o.receiveShadow = true; level.add(o); });
