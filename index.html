@@ -1436,6 +1436,9 @@ function begin() {
   Object.assign(vrBtn.style, { left: 'auto', right: '12px', bottom: 'auto', top: '12px', transform: 'none', padding: '8px 16px', fontSize: '14px' });
   startAudio();
   if (state === 'menu') enterLobby('Welcome to the lobby');
+  const look = new URLSearchParams(location.search).get('look');   // testing: ?look=school|hospital|hedge|tag|gun|gym jumps straight there
+  if (look && MAPS.some(m => m.id === look) && look !== 'backrooms') { startHunt(look); hunt.timer = 0.05; }
+  else ({ tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal })[look]?.();
 }
 function toggleFlashlight() { flashlightOn = !flashlightOn; play(stepBuf, 0.6, 3); }
 
