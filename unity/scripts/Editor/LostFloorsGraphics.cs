@@ -93,6 +93,33 @@ public static class LostFloorsGraphics
         Lightmapping.BakeAsync();
     }
 
+    [MenuItem("Lost Floors/Brighter", false, 20)]
+    public static void Brighter() { Brightness(1); }
+
+    [MenuItem("Lost Floors/Darker", false, 21)]
+    public static void Darker() { Brightness(-1); }
+
+    // Instant: no bake needed. Changes the dark fill light, fog and camera exposure.
+    static void Brightness(int dir)
+    {
+        float k = dir > 0 ? 1.6f : 1f / 1.6f;
+        var a = RenderSettings.ambientLight;
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(Mathf.Clamp(a.r * k, 0.01f, 1f), Mathf.Clamp(a.g * k, 0.01f, 1f), Mathf.Clamp(a.b * k, 0.01f, 1f));
+        RenderSettings.fogDensity = Mathf.Clamp(RenderSettings.fogDensity / k, 0.003f, 0.08f);
+        var fc = RenderSettings.fogColor;
+        RenderSettings.fogColor = new Color(Mathf.Clamp01(fc.r * k), Mathf.Clamp01(fc.g * k), Mathf.Clamp01(fc.b * k));
+        var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(Root + "/LostFloorsPost.asset");
+        if (profile != null && profile.TryGet(out ColorAdjustments ca))
+        {
+            ca.postExposure.Override(Mathf.Clamp(ca.postExposure.value + 0.5f * dir, -2f, 3f));
+            EditorUtility.SetDirty(profile);
+        }
+        EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        SceneView.RepaintAll();
+        Debug.Log("Lost Floors: " + (dir > 0 ? "brighter" : "darker") + ". Fill light " + RenderSettings.ambientLight + ", press Ctrl+S to keep it.");
+    }
+
     // ---------- Steps ----------
 
     static void BackupScene()
@@ -196,7 +223,7 @@ public static class LostFloorsGraphics
                 mat.SetColor("_BaseColor", c);
                 mat.SetColor("_EmissionColor", c * (2.5f * s));
                 mat.EnableKeyword("_EMISSION");
-                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmission;
                 mat.SetFloat("_Smoothness", 0.6f);
             }
             else { if (isNew) Object.DestroyImmediate(mat); continue; }
@@ -314,9 +341,9 @@ public static class LostFloorsGraphics
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = new Color(0.025f, 0.025f, 0.03f);
-        RenderSettings.fogDensity = 0.03f;
+        RenderSettings.fogDensity = 0.022f;
         RenderSettings.ambientMode = AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.045f, 0.045f, 0.055f);
+        RenderSettings.ambientLight = new Color(0.09f, 0.09f, 0.1f);
         RenderSettings.skybox = null;
         RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
 
@@ -436,7 +463,7 @@ public static class LostFloorsGraphics
         vig.smoothness.Override(0.45f);
         vig.color.Override(Color.black);
         var ca = Get<ColorAdjustments>(profile);
-        ca.postExposure.Override(0.35f);
+        ca.postExposure.Override(0.6f);
         ca.contrast.Override(18f);
         ca.saturation.Override(-18f);
         ca.colorFilter.Override(new Color(0.92f, 0.96f, 1f));
