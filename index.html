@@ -1568,6 +1568,7 @@ const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
 
 // If point p is inside the world, return where it should be pushed out to; otherwise null
+const _hsHead = new THREE.Vector3();
 function handSurface(p) {
   const q = p.clone(); let hit = false;
   const room = curRoom();
@@ -1575,10 +1576,21 @@ function handSurface(p) {
   if (q.y < HAND_R && !room?.cave) { q.y = HAND_R; hit = true; }
   if (q.y > ceil - HAND_R) { q.y = ceil - HAND_R; hit = true; }
   if (room) {
-    if (q.x < room.x0 + HAND_R) { q.x = room.x0 + HAND_R; hit = true; }
-    if (q.x > room.x1 - HAND_R) { q.x = room.x1 - HAND_R; hit = true; }
-    if (q.z < room.z0 + HAND_R) { q.z = room.z0 + HAND_R; hit = true; }
-    if (q.z > room.z1 - HAND_R) { q.z = room.z1 - HAND_R; hit = true; }
+    // walls: stay inside the closest floor area (the lobby also has the shop and its doorway joined on)
+    // a paw can only go into the area you're standing in, or the doorway (so the wall between lobby and shop still works)
+    let areas = [room];
+    if (room.wings) {
+      camera.getWorldPosition(_hsHead);
+      const inA = (r, p, m) => p.x > r.x0 + m && p.x < r.x1 - m && p.z > r.z0 + m && p.z < r.z1 - m;
+      const all = [room.wings[0], room, ...room.wings.slice(1)];        // doorway first
+      const mine = all.find(r => inA(r, _hsHead, 0));
+      areas = !mine ? all : mine === room.wings[0] ? all : [mine, room.wings[0]];
+      const ok = areas.find(r => inA(r, q, HAND_R));
+      if (ok) areas = [ok];
+      else areas = [mine || room];
+    }
+    const r0 = areas[0], nx = Math.max(r0.x0 + HAND_R, Math.min(r0.x1 - HAND_R, q.x)), nz = Math.max(r0.z0 + HAND_R, Math.min(r0.z1 - HAND_R, q.z));
+    if (nx !== q.x || nz !== q.z) { q.x = nx; q.z = nz; hit = true; }
     for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {   // furniture, bleachers, backboards
       if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R || q.y < bottom - HAND_R) continue;
       const opts = [[top + HAND_R - q.y, 'y', top + HAND_R], [q.x - (x0 - HAND_R), 'x', x0 - HAND_R], [x1 + HAND_R - q.x, 'x', x1 + HAND_R],
