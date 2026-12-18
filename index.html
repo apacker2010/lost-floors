@@ -5511,7 +5511,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag', chess: ch.mode === 'online' ? 'chess' : 'solo' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
@@ -6546,12 +6546,18 @@ const CHESS = chessEngine();
 
 
 // ----- the chess study: room, board, pieces -----
-const CHX0 = 800, CHX1 = 812, CHZ0 = 0, CHZ1 = 12, CHH = 3.4, CBX = 806, CBZ = 6, CSQ = 0.09, CBY = 0.43, CDOORX = 809.5;
+const CHX0 = 800, CHX1 = 812, CHZ0 = 0, CHZ1 = 12, CHH = 3.4, CSQ = 0.09, CBY = 0.43, CDOORX = 809.5;
 const chessRoom = new THREE.Group(); chessRoom.visible = false; scene.add(chessRoom);
 rooms.chess = { x0: CHX0, x1: CHX1, z0: CHZ0, z1: CHZ1, h: CHH, boxes: [] };
 const LEVEL_NAMES = ['Easy', 'Medium', 'Hard'];
-const ch = { s: CHESS.fresh(), mode: 'bot', level: 1, me: 'w', over: null, sel: -1, held: null, thinking: false, botWait: 0, botReady: null, botAct: null, last: null, names: [],
-  gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, built: false, padCd: 0, pads: [], bot: null, lamps: [], started: false };
+// 4 tables, each with its own game. `ch` is the table being worked on; chAt is the one you're standing at.
+let CBX = 806, CBZ = 6;
+const chMake = (level, x, z) => ({ s: CHESS.fresh(), mode: 'bot', level, me: 'w', over: null, sel: -1, held: null, thinking: false, botWait: 0, botReady: null, botAct: null, last: null, names: [],
+  gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, padCd: 0, pads: [], bot: null, started: false, x, z });
+const chTables = [[803.5, 3.6, 0], [808.5, 3.6, 1], [803.5, 8.4, 2], [808.5, 8.4, 1]].map(([x, z, lv]) => chMake(lv, x, z));   // easy, medium, hard, medium
+const chS = { built: false, plaque: null, lasers: null, lamps: [], fire: null, spot: null };
+let ch = chTables[0], chAt = ch, chGameSeq = 0;
+function chUse(t) { ch = t; CBX = t.x; CBZ = t.z; }
 const chSqPos = (i, y = CBY) => new THREE.Vector3(CBX + ((i & 7) - 3.5) * CSQ, y, CBZ + (3.5 - (i >> 3)) * CSQ);
 function chPosSq(x, z) { const f = Math.floor((x - CBX) / CSQ + 4), r = Math.floor(4 - (z - CBZ) / CSQ); return f >= 0 && f < 8 && r >= 0 && r < 8 ? r * 8 + f : -1; }
 const woodBuf = noiseBuffer(0.12, (t, w) => (Math.sin(t * 2 * Math.PI * 1150) * 0.5 + Math.sin(t * 2 * Math.PI * 2300) * 0.2 + w * 0.45) * Math.exp(-t * 55));
@@ -6567,10 +6573,10 @@ try {
 
 // Staunton-style pieces, turned on a lathe (sizes in millimetres)
 const chessGeo = (() => {
-  const mm = 0.001, lathe = (pts) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r) * mm, y * mm)), 20);
+  const mm = 0.001, lathe = (pts) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r) * mm, y * mm)), 18);
   const arc = (cy, R, a0, a1, n = 8) => { const out = []; for (let i = 0; i <= n; i++) { const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; out.push([Math.cos(a) * R, cy + Math.sin(a) * R]); } return out; };
   const base = (R) => [[0, 0], [R, 0], [R, 3], [R - 1.5, 5], [R - 3, 6], [R - 3, 8], [R - 6, 10], [R - 9, 12]];
-  const ball = (r, x, y, z) => new THREE.SphereGeometry(r * mm, 12, 8).translate(x * mm, y * mm, z * mm);
+  const ball = (r, x, y, z) => new THREE.SphereGeometry(r * mm, 8, 6).translate(x * mm, y * mm, z * mm);
   const merge = (gs) => { const m = mergeGeometries(gs.map(g => g.index ? g.toNonIndexed() : g)); m.computeBoundingBox(); return m; };
   const g = {};
   g.p = merge([lathe([...base(23), [10, 22], [13, 24], [13, 26], [8, 28], ...arc(37, 10, -60, 90)])]);
@@ -6600,15 +6606,45 @@ const chMat = {
   w: new THREE.MeshPhysicalMaterial({ map: chGrain('#efd8ae', '140,90,40'), roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.3 }),       // boxwood
   b: new THREE.MeshPhysicalMaterial({ map: chGrain('#2a1912', '120,80,55'), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),         // ebony
 };
+// Every piece on every table is drawn with 12 instanced meshes (one per kind and colour): 12 draw calls instead of 128.
+// A piece itself is just an invisible marker (position, turn, size) that chSyncPieces copies into those meshes.
+const chInst = {};
+for (const t of 'pnbrqk') for (const c of 'wb') {
+  const im = new THREE.InstancedMesh(chessGeo[t], chMat[c], 72); im.count = 0; im.frustumCulled = false; chessRoom.add(im);
+  // a copy on layer 3 with only your table's pieces: the only thing the lamp's shadow map draws
+  const sh = new THREE.InstancedMesh(chessGeo[t], chMat[c], 24); sh.count = 0; sh.castShadow = true; sh.frustumCulled = false; sh.layers.set(3); chessRoom.add(sh);
+  chInst[c === 'w' ? t.toUpperCase() : t] = im; chInst[(c === 'w' ? t.toUpperCase() : t) + 's'] = sh;
+}
 function chMakePiece(p) {
   const white = p < 'a', t = p.toLowerCase();
-  const m = new THREE.Mesh(chessGeo[t], chMat[white ? 'w' : 'b']); m.castShadow = true; m.scale.setScalar(1.3);   // tournament size for these squares
+  const m = new THREE.Object3D(); m.scale.setScalar(1.3);   // tournament size for these squares
   m.rotation.y = t === 'n' ? (white ? Math.PI / 2 : -Math.PI / 2) : Math.random() * 6;
-  m.userData.p = p; chessRoom.add(m); ch.all.push(m); return m;
+  m.userData.p = p; ch.all.push(m); return m;
+}
+function chSyncPieces() {
+  for (const k in chInst) chInst[k].count = 0;
+  for (const tb of chTables) for (const m of tb.all) {
+    const im = chInst[m.userData.p]; m.updateMatrix(); im.setMatrixAt(im.count++, m.matrix);
+    if (tb === chAt) { const sh = chInst[m.userData.p + 's']; if (sh.count < 24) sh.setMatrixAt(sh.count++, m.matrix); }
+  }
+  for (const k in chInst) chInst[k].instanceMatrix.needsUpdate = true;
+}
+// which piece a ray points at: the closest one whose upright shape the ray passes through
+function chPieceRay(ray) {
+  const d = ray.direction, h2 = d.x * d.x + d.z * d.z; if (h2 < 1e-6) return null;
+  let best = -1, bd = 3;
+  for (let i = 0; i < 64; i++) {
+    const m = ch.meshes[i]; if (!m) continue;
+    const t = ((m.position.x - ray.origin.x) * d.x + (m.position.z - ray.origin.z) * d.z) / h2;
+    if (t <= 0 || t >= bd) continue;
+    const px = ray.origin.x + d.x * t - m.position.x, pz = ray.origin.z + d.z * t - m.position.z, py = ray.origin.y + d.y * t - m.position.y;
+    if (px * px + pz * pz < 0.03 * 0.03 && py > -0.01 && py < 0.11) { bd = t; best = i; }
+  }
+  return best < 0 ? null : { sq: best, dist: bd };
 }
 
 function buildChessRoom() {
-  ch.built = true;
+  chS.built = true;
   const R = chessRoom, boxes = rooms.chess.boxes;
   const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const add = (geo, mat, x, y, z, shadow = false) => { const m = part(geo, mat, x, y, z); if (shadow) m.castShadow = m.receiveShadow = true; R.add(m); return m; };
@@ -6664,15 +6700,10 @@ function buildChessRoom() {
     for (const [x, y] of [[90, 80], [w - 90, 80], [90, h - 80], [w - 90, h - 80]]) { g.fillStyle = '#1b2442'; g.beginPath(); g.ellipse(x, y, 26, 18, 0, 0, 7); g.fill(); g.fillStyle = '#c89a4a'; g.beginPath(); g.ellipse(x, y, 10, 7, 0, 0, 7); g.fill(); }
     const img = g.getImageData(0, 0, w, h), d = img.data; for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 26; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(img, 0, 0);
   });
-  const rug = add(new THREE.PlaneGeometry(3.4, 2.6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 }), CBX, 0.006, CBZ); rug.rotation.x = -Math.PI / 2; rug.receiveShadow = true;
+  const rugM = new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1 });
 
-  // the table (mahogany, turned legs) and the board
   const tableM = std(0x5e3a26, 0.45); photo(tableM, 'wood_floor', [1, 1], [0.62, 0.4, 0.28]);
-  add(new THREE.BoxGeometry(1.3, 0.05, 1.0), tableM, CBX, 0.385, CBZ, true);
-  add(new THREE.BoxGeometry(1.18, 0.08, 0.88), railM, CBX, 0.32, CBZ, true);
   const legGeo = new THREE.LatheGeometry([[0.022, 0], [0.03, 0.02], [0.02, 0.05], [0.018, 0.14], [0.032, 0.17], [0.02, 0.2], [0.016, 0.28], [0.026, 0.3], [0.026, 0.36], [0, 0.36]].map(([r, y]) => new THREE.Vector2(r, y)), 16);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(legGeo, railM, CBX + sx * 0.58, 0, CBZ + sz * 0.42, true);
-  boxes.push([CBX - 0.65, CBX + 0.65, CBZ - 0.5, CBZ + 0.5, CBY]);
   const boardTex = canvasTex(1024, 1024, (g, w, h) => {
     const px = w / 0.8, B = 0.04 * px, S = CSQ * px;
     const streaks = (x, y, ww, hh, vertical, rgb, n) => {
@@ -6700,24 +6731,33 @@ function buildChessRoom() {
   });
   boardTex.wrapS = boardTex.wrapT = THREE.ClampToEdgeWrapping; boardTex.anisotropy = 8;
   const boardM = new THREE.MeshPhysicalMaterial({ map: boardTex, roughness: 0.5, clearcoat: 0.8, clearcoatRoughness: 0.18 });
+  const quad = (color, op) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(CSQ, CSQ).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false })); m.visible = false; m.renderOrder = 2; R.add(m); return m; };
+  const brass = std(0xb08a40, 0.35, 0.9);
+  const spot = new THREE.SpotLight(0xffe2b4, 9, 4, 0.75, 0.55, 1.4); chS.spot = spot;
+  spot.castShadow = true; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0004; spot.shadow.normalBias = 0.01; spot.shadow.camera.layers.set(3); spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 2;
+  R.add(spot, spot.target);
+  const buildTable = () => {
+  const rug = add(new THREE.PlaneGeometry(3.0, 2.4), rugM, CBX, 0.006, CBZ); rug.rotation.x = -Math.PI / 2; rug.receiveShadow = true;
+  // the table (mahogany, turned legs) and the board
+  add(new THREE.BoxGeometry(1.3, 0.05, 1.0), tableM, CBX, 0.385, CBZ, true);
+  add(new THREE.BoxGeometry(1.18, 0.08, 0.88), railM, CBX, 0.32, CBZ, true);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(legGeo, railM, CBX + sx * 0.58, 0, CBZ + sz * 0.42, true);
+  boxes.push([CBX - 0.65, CBX + 0.65, CBZ - 0.5, CBZ + 0.5, CBY]);
   const board = add(new THREE.BoxGeometry(0.8, 0.022, 0.8), [railM, railM, boardM, railM, railM, railM], CBX, CBY - 0.011, CBZ); board.receiveShadow = true;
   // square highlights: last move, picked piece, check, where you're pointing, and dots on the squares a piece can go to
-  const quad = (color, op) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(CSQ, CSQ).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false })); m.visible = false; m.renderOrder = 2; R.add(m); return m; };
   ch.hl = { last: [quad(0xe8c040, 0.32), quad(0xe8c040, 0.32)], sel: quad(0x60e060, 0.4), check: quad(0xff2020, 0.5), hover: quad(0xffffff, 0.22) };
   ch.dots = new THREE.InstancedMesh(new THREE.CircleGeometry(0.014, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x40c040, transparent: true, opacity: 0.7, depthWrite: false }), 32);
   ch.dots.count = 0; ch.dots.renderOrder = 3; ch.dots.frustumCulled = false; R.add(ch.dots);
 
   // the green banker's lamp over the board (it casts the pieces' shadows)
-  const brass = std(0xb08a40, 0.35, 0.9);
   add(new THREE.CylinderGeometry(0.01, 0.01, CHH - 1.55, 6), brass, CBX, (CHH + 1.55) / 2, CBZ);
   const shade = add(new THREE.CylinderGeometry(0.07, 0.24, 0.17, 28, 1, true), new THREE.MeshStandardMaterial({ color: 0x1d5a34, roughness: 0.3, metalness: 0.1, side: THREE.DoubleSide, emissive: 0x0a2a14 }), CBX, 1.46, CBZ);
   add(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff1d0 }), CBX, 1.41, CBZ);
-  const spot = new THREE.SpotLight(0xffe2b4, 9, 4, 0.75, 0.55, 1.4); spot.position.set(CBX, 1.42, CBZ); spot.target.position.set(CBX, 0, CBZ);
-  spot.castShadow = true; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0004; spot.shadow.normalBias = 0.01; spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 2;
-  R.add(spot, spot.target);
+
+  };
   // room lights (the shared pool): lamp glow, two wall sconces, the fire
-  ch.lamps = [new THREE.Vector3(CBX, 2.0, CBZ), new THREE.Vector3(CHX0 + 0.4, 2.0, 2.2), new THREE.Vector3(CHX0 + 0.4, 2.0, 9.8), new THREE.Vector3(CHX1 - 0.6, 0.5, cz)];
-  for (const p of ch.lamps.slice(1, 3)) {
+  chS.lamps = [new THREE.Vector3(CBX, 2.0, CBZ), new THREE.Vector3(CHX0 + 0.4, 2.0, 2.2), new THREE.Vector3(CHX0 + 0.4, 2.0, 9.8), new THREE.Vector3(CHX1 - 0.6, 0.5, cz)];
+  for (const p of chS.lamps.slice(1, 3)) {
     add(new THREE.BoxGeometry(0.04, 0.2, 0.12), brass, CHX0 + 0.04, 1.9, p.z);
     add(new THREE.CylinderGeometry(0.06, 0.1, 0.14, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xf0e0c0, emissive: 0xffc070, emissiveIntensity: 0.8, side: THREE.DoubleSide }), CHX0 + 0.16, 2.02, p.z);
   }
@@ -6728,7 +6768,7 @@ function buildChessRoom() {
   add(new THREE.BoxGeometry(0.06, 0.7, 1.2), std(0x0c0806, 1), CHX1 - 0.52, 0.42, cz);
   add(new THREE.BoxGeometry(0.3, 0.06, 1.5), std(0x2a2420, 0.9), CHX1 - 0.4, 0.03, cz);
   for (const dz of [-0.2, 0.15]) { const log = add(new THREE.CylinderGeometry(0.06, 0.07, 0.8, 10), std(0x2a180c, 1), CHX1 - 0.6, 0.12, cz + dz); log.rotation.x = Math.PI / 2; log.rotation.y = dz; }
-  ch.fire = [0, 1, 2].map(k => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: k ? 0xff7a20 : 0xffc060, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })); s.position.set(CHX1 - 0.62, 0.3, cz - 0.25 + k * 0.25); R.add(s); return s; });
+  chS.fire = [0, 1, 2].map(k => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: k ? 0xff7a20 : 0xffc060, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })); s.position.set(CHX1 - 0.62, 0.3, cz - 0.25 + k * 0.25); R.add(s); return s; });
   boxes.push([CHX1 - 0.65, CHX1, cz - 1.25, cz + 1.25, 1.4]);
   // paintings beside the fireplace
   for (const [z, seed] of [[cz - 2.4, 0], [cz + 2.4, 1]]) {
@@ -6760,10 +6800,11 @@ function buildChessRoom() {
 
   // the scoreboard on the far wall
   const sc = document.createElement('canvas'); sc.width = 1024; sc.height = 360;
-  ch.plaque = { c: sc, g: sc.getContext('2d'), tex: new THREE.CanvasTexture(sc) }; ch.plaque.tex.colorSpace = THREE.SRGBColorSpace;
+  chS.plaque = { c: sc, g: sc.getContext('2d'), tex: new THREE.CanvasTexture(sc) }; chS.plaque.tex.colorSpace = THREE.SRGBColorSpace;
   add(new THREE.BoxGeometry(2.5, 0.95, 0.05), railM, cx, 1.95, CHZ0 + 0.03);
-  const plq = add(new THREE.PlaneGeometry(2.36, 0.83), new THREE.MeshBasicMaterial({ map: ch.plaque.tex }), cx, 1.95, CHZ0 + 0.06);
+  const plq = add(new THREE.PlaneGeometry(2.36, 0.83), new THREE.MeshBasicMaterial({ map: chS.plaque.tex }), cx, 1.95, CHZ0 + 0.06);
 
+  const buildStand = () => {
   // the control stand beside the table
   const stand = new THREE.Group(); stand.position.set(CBX + 0.98, 0, CBZ + 0.72); R.add(stand);
   stand.lookAt(CBX, 0, CBZ + 1.05);
@@ -6776,43 +6817,56 @@ function buildChessRoom() {
     ['online', 'PLAY ONLINE', -0.125, -0.04], ['new', 'NEW GAME', 0.125, -0.04], ['resign', 'RESIGN', 0, -0.14]];
   for (const [id, label, x, y] of padDefs) { const mesh = textPlane(label, 0.22, 0.075, '#fff', '#2a3a2a', 60); mesh.position.set(x, y, 0.002); mesh.userData.pad = id; panel.add(mesh); ch.pads.push({ id, label, x, y, mesh }); }
   boxes.push([stand.position.x - 0.12, stand.position.x + 0.12, stand.position.z - 0.12, stand.position.z + 0.12, 1]);
+  };
 
   // the door back to the lobby
   add(new THREE.BoxGeometry(1.3, 2.3, 0.08), std(0x3a2214, 0.6), CDOORX, 1.15, CHZ1 - 0.04);
   add(new THREE.SphereGeometry(0.035, 10, 8), brass, CDOORX - 0.5, 1.0, CHZ1 - 0.1);
   const sign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); sign.position.set(CDOORX, 2.55, CHZ1 - 0.06); sign.rotation.y = Math.PI; R.add(sign);
 
+  const buildBot = () => {
   // your opponent: a gopher on the far side of the table
   ch.bot = makeGopher(Math.random() < 0.5 ? 1 : 0); R.add(ch.bot.group);
   ch.armQ = ch.bot.armR.quaternion.clone(); ch.armS = ch.bot.armR.scale.clone();
   ch.botPaw = new THREE.Object3D(); R.add(ch.botPaw);
+  };
   // VR pointers
-  ch.lasers = {};
+  chS.lasers = {};
   for (const sd of ['left', 'right']) {
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0x9cff9c, transparent: true, opacity: 0.6 }));
-    l.visible = false; l.frustumCulled = false; scene.add(l); ch.lasers[sd] = l;
+    l.visible = false; l.frustumCulled = false; scene.add(l); chS.lasers[sd] = l;
   }
+  for (const t of chTables) { chUse(t); buildTable(); buildStand(); buildBot(); chNewGame('w', false); }
+  chUse(chTables[0]); chAt = ch; chSyncPieces();
 }
 
 // ----- playing -----
 const chMyTurn = () => !ch.over && !ch.waiting && ch.s.turn === ch.me && !ch.botAct;
 const chOnlineLive = () => ch.mode === 'online' && netActive() && net.mode === 'chess' && net.peers.size > 0;
-function chNewGame(me) {
-  ch.gameId++; ch.s = CHESS.fresh(); ch.me = me; ch.over = null; ch.sel = -1; ch.held = null; ch.last = null; ch.names = [];
+function chNewGame(me, place = true) {
+  ch.gameId = ++chGameSeq; ch.s = CHESS.fresh(); ch.me = me; ch.over = null; ch.sel = -1; ch.held = null; ch.last = null; ch.names = [];
   ch.thinking = false; ch.botReady = null; chEndBotAct(); ch.started = false;
   for (const m of ch.all) chessRoom.remove(m); ch.all = []; ch.meshes.fill(null); ch.anims = []; ch.taken = { w: 0, b: 0 };
   for (let i = 0; i < 64; i++) { const p = ch.s.b[i]; if (p !== '.') { const m = chMakePiece(p); m.position.copy(chSqPos(i)); ch.meshes[i] = m; } }
   const side = me === 'w' ? 1 : -1;
   ch.bot.group.visible = ch.mode === 'bot';
   ch.bot.group.position.set(CBX, 0, CBZ - side * 0.8); ch.bot.group.rotation.set(0, me === 'w' ? 0 : Math.PI, 0);
-  // stand at your side of the table, looking at the board
+  if (place) chPlace();
+  chHighlights(); chRefreshPads(); chStatus();
+  if (ch.mode === 'bot' && me === 'b') chAskBot();
+}
+// stand at your side of the table, looking at the board
+function chPlace() {
+  const me = ch.me, side = me === 'w' ? 1 : -1;
+  chAt = ch; chSpotTo(ch);
   resetBody(); camera.getWorldPosition(headPos);
   rig.position.x += CBX - headPos.x; rig.position.z += CBZ + side * 0.86 - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(CBX, 0, CBZ));
   else { rig.rotation.y = me === 'w' ? 0 : Math.PI; yaw = rig.rotation.y; pitch = -0.9; }
-  chHighlights(); chRefreshPads(); chStatus();
-  if (ch.mode === 'bot' && me === 'b') chAskBot();
+  chStatus();
 }
+// the one lamp that casts shadows hangs over the table you're at
+function chSpotTo(t) { if (!chS.spot) return; chS.spot.position.set(t.x, 1.42, t.z); chS.spot.target.position.set(t.x, 0, t.z); chS.spot.target.updateMatrixWorld(); }
 function chTake(mesh) {
   const white = mesh.userData.p < 'a', k = ch.taken[white ? 'w' : 'b']++;
   // pieces you take line up on the table at your right; pieces you lose on the left
@@ -6844,14 +6898,15 @@ function chDoMove(m, by) {
     const winner = st === 'mate' ? mover : null;
     const why = { mate: 'Checkmate', stalemate: 'Stalemate', fifty: '50 moves with no capture', material: 'Not enough pieces to win', repeat: 'Same position 3 times' }[st];
     chEnd(winner, why);
-  } else if (CHESS.inCheck(s)) { play(thumpBuf, 0.5, 1.6); if (s.turn === ch.me) showMessage('Check!', 1.5, '#ff8060'); }
+  } else if (CHESS.inCheck(s)) { play(thumpBuf, 0.5, 1.6); if (s.turn === ch.me && ch === chAt) showMessage('Check!', 1.5, '#ff8060'); }
   chHighlights(); chStatus();
   if (!ch.over && ch.mode === 'bot' && s.turn !== ch.me) chAskBot();
 }
 function chEnd(winner, why) {
   const youWin = winner === ch.me, draw = !winner;
   ch.over = draw ? `Draw: ${why}` : youWin ? `${why}: YOU WIN!` : `${why}: you lose`;
-  if (youWin) {
+  if (ch !== chAt) { }          // a game at a table you walked away from: no fanfare
+  else if (youWin) {
     play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.2), 180);
     const xp = ch.mode === 'online' ? 25 : [5, 15, 40][ch.level];
     if (why !== 'They resigned' && why !== 'They left' || ch.names.length >= 10) { addXP(xp); showMessage(`${ch.over}\n+${xp} XP`, 4, '#7aff9a'); }
@@ -6877,8 +6932,9 @@ function chAskBot() {
   chStatus();
 }
 function chBotReply(d) {
-  if (d.id !== ch.gameId || ch.over || ch.mode !== 'bot' || !d.m) return;
-  ch.botReady = d.m;
+  const t = chTables.find(t => t.gameId === d.id);
+  if (!t || t.over || t.mode !== 'bot' || !d.m) return;
+  t.botReady = d.m;
 }
 function chEndBotAct() {
   ch.botAct = null;
@@ -6923,8 +6979,8 @@ function chRayTarget(ray) {           // what a ray points at: a pad, a piece's 
   chRay.ray.copy(ray); chRay.far = 3;
   const padHit = chRay.intersectObjects(ch.pads.map(p => p.mesh))[0];
   if (padHit) return { pad: padHit.object.userData.pad, dist: padHit.distance };
-  const pieceHit = chRay.intersectObjects(ch.meshes.filter(Boolean))[0];
-  if (pieceHit) return { sq: ch.meshes.indexOf(pieceHit.object), dist: pieceHit.distance };
+  const pieceHit = chPieceRay(ray);
+  if (pieceHit) return pieceHit;
   const t = (CBY - ray.origin.y) / ray.direction.y;
   if (t > 0 && t < 3) { const p = ray.origin.clone().addScaledVector(ray.direction, t), sq = chPosSq(p.x, p.z); if (sq >= 0) return { sq, dist: t }; }
   return null;
@@ -7014,11 +7070,16 @@ function chessKey(code) {
 // ----- online: 2 players per table, the first one is white -----
 function chGoOnline() {
   if (!ONLINE) { showMessage('Online chess turns on when\nthe game is released', 3, '#e8d77a'); return; }
+  chUse(chTables[0]); chAt = ch;          // online games are always at the first table
   ch.mode = 'online'; ch.waiting = true; chNewGame('w');
   showMessage('Looking for another player...', 3, '#9cf');
 }
 function chStartOnline() { ch.waiting = false; chNewGame('w'); netSend({ t: 'ev', k: 'chess', a: 'start' }); showMessage('You are white. Your move!', 3, '#9cf'); play(chimeBuf, 0.6, 1.2); }
 function chessNet(m) {
+  if (chTables[0].mode !== 'online') return;
+  chUse(chTables[0]); chessNetTable(m); chUse(chAt);
+}
+function chessNetTable(m) {
   if (state !== 'chess' || ch.mode !== 'online' || net.mode !== 'chess') return;
   if (m.t === 'welcome') { if (!m.peers.length) { ch.waiting = true; chStatus(); } else showMessage('Found a player! Starting...', 2, '#9cf'); return; }
   if (m.t === 'join') { if (net.host === net.id) chStartOnline(); return; }
@@ -7045,8 +7106,8 @@ function chStatusLine() {
   return (ch.mode === 'bot' ? 'The bot is thinking...' : 'Their move...') + chk;
 }
 function chStatus() {
-  if (!ch.plaque) return;
-  const { g, c, tex } = ch.plaque;
+  if (!chS.plaque || ch !== chAt) return;
+  const { g, c, tex } = chS.plaque;
   g.fillStyle = '#10140f'; g.fillRect(0, 0, c.width, c.height);
   g.strokeStyle = '#caa462'; g.lineWidth = 6; g.strokeRect(10, 10, c.width - 20, c.height - 20);
   g.textAlign = 'center'; g.fillStyle = '#caa462'; g.font = 'bold 56px Georgia, serif'; g.fillText('CHESS', c.width / 2, 78);
@@ -7070,36 +7131,56 @@ function drawChessWrist() {
 }
 // ----- the room -----
 function startChess() {
-  if (!ch.built) buildChessRoom();
+  if (!chS.built) buildChessRoom();
   state = 'chess'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; chessRoom.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { l.position.copy(ch.lamps[i]); l.intensity = [10, 7, 7, 10][i]; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); });
+  poolLights.forEach((l, i) => { l.position.copy(chS.lamps[3]); l.intensity = i === 3 ? 10 : 8; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); });
+  chLampsNear();
   scene.fog.density = 0.01; ambient.intensity = 0.22; flashlightOn = false; flashlight.intensity = 0;
-  ch.mode = 'bot'; ch.waiting = false; chNewGame(ch.me);
-  showMessage(renderer.xr.isPresenting ? 'Chess! Grab a piece with grip or trigger\nand put it down on a square.' : 'Chess! Click a piece, then click its square.\n1/2/3 bot level · C switch sides · O online', 5, '#e8d77a');
+  chUse(chTables[0]); chPlace(); chRefreshPads();
+  showMessage(renderer.xr.isPresenting ? '4 chess tables! Walk up to one to play.\nGrab a piece with grip or trigger and put it down on a square.' : '4 chess tables! Walk up to one to play.\nClick a piece, then click its square. 1/2/3 bot level · C switch sides · O online', 6, '#e8d77a');
 }
 function leaveChess() {
-  chessRoom.visible = false; ch.mode = 'bot'; ch.waiting = false; ch.held = null; ch.gameId++; ch.thinking = false; ch.botReady = null; chEndBotAct();
-  if (ch.lasers) for (const l of Object.values(ch.lasers)) l.visible = false;
+  chessRoom.visible = false;
+  for (const t of chTables) { chUse(t); if (t.held) { chAnimate(t.held.mesh, chSqPos(t.held.from), 0.1, 0); t.held = null; } if (t.mode === 'online') { t.mode = 'bot'; t.waiting = false; chNewGame(t.me, false); } }
+  chUse(chAt);
+  if (chS.lasers) for (const l of Object.values(chS.lasers)) l.visible = false;
+}
+// the 3 room lights go to the table lamps nearest you (the 4th is the fire)
+function chLampsNear() {
+  camera.getWorldPosition(headPos);
+  const near = [...chTables].sort((a, b) => Math.hypot(a.x - headPos.x, a.z - headPos.z) - Math.hypot(b.x - headPos.x, b.z - headPos.z));
+  for (let i = 0; i < 3; i++) poolLights[i].position.set(near[i].x, 2.0, near[i].z);
 }
 function updateChess(dt) {
   const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
   updatePlayer(dt); camera.getWorldPosition(headPos);
-  // pieces sliding and lifting
-  for (let i = ch.anims.length - 1; i >= 0; i--) {
-    const a = ch.anims[i]; a.t += dt / a.dur; const k = Math.min(1, a.t), e = k * k * (3 - 2 * k);
-    a.mesh.position.lerpVectors(a.a, a.b, e); a.mesh.position.y += Math.sin(Math.PI * k) * a.h;
-    if (k >= 1) { ch.anims.splice(i, 1); if (a.sound) play(woodBuf, 0.7, 0.9 + Math.random() * 0.2); }
+  // walk up to a table to play at it
+  if (!chAt.held) {
+    let best = chAt, bd = Math.hypot(chAt.x - headPos.x, chAt.z - headPos.z);
+    for (const tb of chTables) { const d = Math.hypot(tb.x - headPos.x, tb.z - headPos.z); if (d < bd - 0.3 && d < 1.8) { best = tb; bd = d; } }
+    if (best !== chAt) { chAt.hl.hover.visible = false; chAt.sel = -1; chUse(chAt); chHighlights(); chUse(best); chAt = best; chSpotTo(best); chLampsNear(); chHighlights(); chRefreshPads(); chStatus(); }
   }
+  // every table's pieces slide and lift, and every bot plays its move, even at tables you walked away from
+  for (const tb of chTables) {
+    chUse(tb);
+    for (let i = ch.anims.length - 1; i >= 0; i--) {
+      const a = ch.anims[i]; a.t += dt / a.dur; const k = Math.min(1, a.t), e = k * k * (3 - 2 * k);
+      a.mesh.position.lerpVectors(a.a, a.b, e); a.mesh.position.y += Math.sin(Math.PI * k) * a.h;
+      if (k >= 1) { ch.anims.splice(i, 1); if (a.sound && tb === chAt) play(woodBuf, 0.7, 0.9 + Math.random() * 0.2); }
+    }
+    chUpdateBot(dt, t);
+  }
+  chUse(chAt);
   // a piece in your paw follows it, and the square under it lights up
   let hoverSq = -1;
   if (ch.held) { const pp = paws[ch.held.side].position; ch.held.mesh.position.set(pp.x, Math.max(CBY, pp.y - 0.04), pp.z); hoverSq = chPosSq(pp.x, pp.z); }
-  chUpdateBot(dt, t);
+  chSyncPieces();
   if (!inVR && !ch.held) { chRay.setFromCamera(CH_CENTER, camera); const hit = chRayTarget(chRay.ray.clone()); hoverSq = hit && !hit.pad ? hit.sq : -1; }
   // VR: pointers and the pads on the stand
   for (const sd of ['left', 'right']) {
-    const l = ch.lasers[sd]; l.visible = false;
+    const l = chS.lasers[sd]; l.visible = false;
     if (!inVR || !paws[sd].visible || ch.held?.side === sd) continue;
     const r = chControllerRay(sd), hit = r && chRayTarget(r);
     if (hit && hit.dist > 0.25) { l.visible = true; l.position.copy(r.origin); l.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), r.direction); l.scale.set(1, 1, hit.dist); if (!hit.pad && hoverSq < 0) hoverSq = hit.sq; }
@@ -7116,7 +7197,7 @@ function updateChess(dt) {
   // the fire
   const fl = 0.8 + Math.sin(t * 11) * 0.08 + Math.sin(t * 23) * 0.06 + Math.random() * 0.08;
   poolLights[3].intensity = 10 * fl;
-  ch.fire.forEach((s, k) => { const f = fl + Math.sin(t * (7 + k * 3)) * 0.1; s.scale.set(0.5 * f, 0.6 * f + k * 0.1, 1); });
+  chS.fire.forEach((s, k) => { const f = fl + Math.sin(t * (7 + k * 3)) * 0.1; s.scale.set(0.5 * f, 0.6 * f + k * 0.1, 1); });
   if (Math.abs(headPos.x - CDOORX) < 0.75 && CHZ1 - headPos.z < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
   desktopHud.textContent = `Chess · you are ${ch.me === 'w' ? 'white' : 'black'} vs ${chOpponentName()} · ${chStatusLine()} · click a piece, then a square · 1/2/3 bot level · C switch sides · O online · N new game · R resign`;
   drawChessWrist();
@@ -7218,7 +7299,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { ch, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
