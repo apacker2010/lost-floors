@@ -8172,6 +8172,8 @@ function drawGolfWrist(who, dist) {
   tex.needsUpdate = true;
 }
 
+queueMicrotask(() => Object.assign(window.__game, { gf, startGolf, GF_HOLES, gfLie, gfStep, gfLaunchVel, gfMyShot, gfNewGame, gfPad, gfBotPlan, gfSpeedFor, gfHazards, gfTrees }));   // golf test hooks
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -8270,7 +8272,6 @@ addEventListener('resize', () => {
 buildLevel();
 enterLobby(); state = 'menu';
 window.__game = { get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
-Object.assign(window.__game, { gf, startGolf, GF_HOLES, gfLie, gfStep, gfLaunchVel, gfMyShot, gfNewGame, gfPad, gfBotPlan, gfSpeedFor, gfHazards, gfTrees });   // golf test hooks
 </script>
 </body>
 </html>
