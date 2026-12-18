@@ -6554,7 +6554,7 @@ const LEVEL_NAMES = ['Easy', 'Medium', 'Hard'];
 let CBX = 806, CBZ = 6;
 const chMake = (level, x, z) => ({ s: CHESS.fresh(), mode: 'bot', level, me: 'w', over: null, sel: -1, held: null, thinking: false, botWait: 0, botReady: null, botAct: null, last: null, names: [],
   gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, padCd: 0, pads: [], bot: null, started: false, x, z });
-const chTables = [[803.5, 3.6, 0], [808.5, 3.6, 1], [803.5, 8.4, 2], [808.5, 8.4, 1]].map(([x, z, lv]) => chMake(lv, x, z));   // easy, medium, hard, medium
+const chTables = [[803.5, 3.6, 0], [808.5, 3.6, 1], [803.5, 8.4, 2], [808.5, 8.4, 1], [806, 6, 1]].map(([x, z, lv]) => chMake(lv, x, z));   // easy, medium, hard, medium, and medium in the very middle
 const chS = { built: false, plaque: null, lasers: null, lamps: [], fire: null, spot: null };
 let ch = chTables[0], chAt = ch, chGameSeq = 0;
 function chUse(t) { ch = t; CBX = t.x; CBZ = t.z; }
@@ -7139,7 +7139,7 @@ function startChess() {
   chLampsNear();
   scene.fog.density = 0.01; ambient.intensity = 0.22; flashlightOn = false; flashlight.intensity = 0;
   chUse(chTables[0]); chPlace(); chRefreshPads();
-  showMessage(renderer.xr.isPresenting ? '4 chess tables! Walk up to one to play.\nGrab a piece with grip or trigger and put it down on a square.' : '4 chess tables! Walk up to one to play.\nClick a piece, then click its square. 1/2/3 bot level · C switch sides · O online', 6, '#e8d77a');
+  showMessage(renderer.xr.isPresenting ? '5 chess tables! Walk up to one to play.\nGrab a piece with grip or trigger and put it down on a square.' : '5 chess tables! Walk up to one to play.\nClick a piece, then click its square. 1/2/3 bot level · C switch sides · O online', 6, '#e8d77a');
 }
 function leaveChess() {
   chessRoom.visible = false;
