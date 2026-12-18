@@ -1747,9 +1747,12 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 6, GRAVITY = 17, AIR_DRAG = 0.7, MAX_JUMP_UP = 6;   // springy: push off the floor to run and jump (about 1 m high), still not floaty
-const body = { vel: new THREE.Vector3(), hist: [], airborne: false };
-const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0 } };
+const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 6, GRAVITY = 17, AIR_DRAG = 0.7, MAX_JUMP_UP = 12;   // springy: push off the floor to run and jump, still not floaty
+// Jumps: the higher you lift your arms before slamming them down on the floor, and the faster you bring them down, the higher you go
+// (a small hop for a little push, up to about 4 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
+const SWING_HEIGHT_K = 5, SWING_SPEED_K = 0.55, STILL_SPEED = 0.3;
+const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
+const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
 // If point p is inside the world, return where it should be pushed out to; otherwise null
 const _hsHead = new THREE.Vector3();
@@ -1814,19 +1817,28 @@ function updateArmMovement(dt) {
     paws[side].visible = !!c;
     if (!c) { h.touch = false; continue; }
     c.getWorldPosition(h.raw);
-    h.tapCd -= dt;
+    h.tapCd -= dt; h.push.set(0, 0, 0);
+    // how high the paw is above your feet, how high it's been lately, and how fast it's coming down
+    const yRel = h.raw.y - rig.position.y;
+    if (h.prevY !== null) h.vy += ((yRel - h.prevY) / Math.max(dt, 1e-3) - h.vy) * 0.5;
+    h.prevY = yRel; h.peak = Math.max(h.peak - dt * 0.6, yRel);
     if (h.touch) {
       // stuck to the surface: the paw stays where it landed until you pull it away
       const d = h.raw.clone().sub(h.anchor);
-      if (d.dot(h.normal) > 0.02 || d.length() > 0.35) h.touch = false;
-      else { push.add(h.anchor.clone().sub(h.raw)); touching++; h.vis.copy(h.anchor); }
+      if (d.dot(h.normal) > 0.02 || d.length() > 0.35) {
+        h.touch = false;
+        // leaving the floor after a swing: the bigger the swing, the bigger the jump
+        if (h.swing) { body.jump = Math.max(body.jump, Math.min(MAX_JUMP_UP, SWING_SPEED_K * h.swing.impact + SWING_HEIGHT_K * Math.max(0, h.swing.peak - 0.15))); h.swing = null; }
+      }
+      else { h.push.copy(h.anchor).sub(h.raw); push.add(h.push); touching++; h.vis.copy(h.anchor); }
     }
     if (!h.touch) {
       const s = handSurface(h.raw);
       if (s) {
         const n = s.clone().sub(h.raw); if (n.lengthSq() < 1e-8) n.set(0, 1, 0); n.normalize();
         h.anchor = s; h.normal = n; h.touch = true;
-        push.add(s.clone().sub(h.raw)); touching++; h.vis.copy(s);
+        h.swing = n.y > 0.7 ? { peak: h.peak, impact: Math.max(0, -h.vy) } : null;     // slapped the floor: remember the swing
+        h.push.copy(s).sub(h.raw); push.add(h.push); touching++; h.vis.copy(s);
         if (h.tapCd <= 0) {                                // a fresh slap on a surface
           const hitSpeed = body.vel.length();
           play(stepBuf, 0.25 + Math.min(0.8, hitSpeed * 0.15), 1.4 + Math.random() * 0.4);
@@ -1838,24 +1850,32 @@ function updateArmMovement(dt) {
   }
   if (touching) {
     push.divideScalar(touching);
+    // standing still with a paw resting on something: little wobbles and tracking jitter don't move you
+    const onGround = rig.position.y <= groundAt(rig.position.x, rig.position.z, rig.position.y) + 0.02;
+    if (onGround && push.length() / Math.max(dt, 1e-3) < STILL_SPEED && body.vel.length() < STILL_SPEED) {
+      for (const side of ['left', 'right']) { const h = handState[side]; if (h.touch) { h.anchor.sub(h.push); h.vis.copy(h.anchor); } }
+      push.set(0, 0, 0);
+    }
     rig.position.add(push);
     body.hist.push(push.clone().divideScalar(Math.max(dt, 1e-3)));
     if (body.hist.length > 3) body.hist.shift();
     body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length).multiplyScalar(LAUNCH);
   } else {
     body.hist.length = 0;
+    // both paws just left the floor while pushing up: launch as high as the swing earned
+    if (body.jump > 0) { if (body.vel.y > 0.3) body.vel.y = Math.max(body.vel.y, body.jump); body.jump = 0; }
     body.vel.y -= GRAVITY * dt;                      // heavy: falls fast
     const drag = Math.max(0, 1 - AIR_DRAG * dt); body.vel.x *= drag; body.vel.z *= drag;
     rig.position.addScaledVector(body.vel, dt);
   }
-  if (body.vel.length() > MAX_SPEED) body.vel.setLength(MAX_SPEED);
+  { const hs = Math.hypot(body.vel.x, body.vel.z); if (hs > MAX_SPEED) { body.vel.x *= MAX_SPEED / hs; body.vel.z *= MAX_SPEED / hs; } }   // the speed limit is for running; jumps have their own
   if (body.vel.y > MAX_JUMP_UP) body.vel.y = MAX_JUMP_UP;
   // feet on the floor (or on top of furniture / bleachers)
   camera.getWorldPosition(headPos);
   const gy = groundAt(headPos.x, headPos.z, rig.position.y);
   if (rig.position.y <= gy) {
     rig.position.y = gy; if (body.vel.y < 0) body.vel.y = 0;
-    if (!touching) { const k = Math.max(0, 1 - GROUND_FRICTION * dt); body.vel.x *= k; body.vel.z *= k; }
+    if (!touching) { const k = Math.max(0, 1 - GROUND_FRICTION * dt); body.vel.x *= k; body.vel.z *= k; if (Math.hypot(body.vel.x, body.vel.z) < STILL_SPEED) body.vel.x = body.vel.z = 0; }
     if (body.airborne) { play(stepBuf, 0.7, 0.6); body.airborne = false; }
   } else if (!touching) body.airborne = true;
   // head against the ceiling
@@ -1900,7 +1920,7 @@ function updatePlayer(dt) {
   }
 
   const mag = Math.min(1, Math.hypot(mx, mz));
-  if (mag < 0.15) { mx = mz = 0; }
+  if (mag < (inVR ? 0.25 : 0.15)) { mx = mz = 0; }     // a bigger dead zone in VR so a worn stick doesn't walk you around
   if (stamina < 5) exhausted = true;
   if (exhausted && stamina > 35) exhausted = false;
   running = running && !exhausted && mag > 0.15;
