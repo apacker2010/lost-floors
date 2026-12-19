@@ -671,7 +671,7 @@ const FUR_SHADE_FRAG = `
     diffuseColor.rgb *= mix(1.0, 0.38, back);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * furPale, under * 0.55);
     // a soft white patch of fur around each eye (Andrew). Only the head has fur at this spot, so nothing else changes.
-    float eyeW = 1.0 - smoothstep(0.011, 0.029, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.074, 0.042, 0.178)));
+    float eyeW = 1.0 - smoothstep(0.02, 0.04, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.076, 0.044, 0.176)));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.79, 0.74), eyeW * 0.8); }`;
 function furShade(sh, pale) {
   sh.uniforms.furPale = { value: pale };
@@ -942,8 +942,8 @@ function makeGopher(fur = 0) {
   for (const sx of [-1, 1]) {
     // small, black, beady eyes set into the fur (a real gopher's eyes are tiny), wet and glossy
     // the eye: a glossy ball with the iris and pupil painted on its front, half-hidden by soft lids so it's almond-shaped, not a round button
-    const eg = new THREE.Group(); eg.position.set(sx * 0.074, 0.04, 0.176); eg.rotation.y = sx * 0.3;   // eyes set close together (Andrew)
-    eg.scale.set(1, 0.82, 0.8); head.add(eg);
+    const eg = new THREE.Group(); eg.position.set(sx * 0.076, 0.042, 0.172); eg.rotation.y = sx * 0.3;   // eyes set close together (Andrew)
+    eg.scale.set(1.4, 1.4 * 0.82, 1.4 * 0.8); head.add(eg);   // bigger eyes (Andrew)
     eg.add(new THREE.Mesh(GOPHER_EYE_GEO, eye));
     const lidUp = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeLid); lidUp.rotation.x = 0.24; eg.add(lidUp);                 // upper lid: a skin cap over the top of the ball
     const lidLo = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeWet); lidLo.rotation.x = Math.PI - 0.1; lidLo.scale.setScalar(0.99); eg.add(lidLo);   // thin wet lower lid
