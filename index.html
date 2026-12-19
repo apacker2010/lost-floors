@@ -103,7 +103,8 @@ camera.position.y = 1.6;
 // In VR you're gopher-sized: your view and hands sit GOPHER_DROP lower than in real life,
 // so your hands reach the ground for arm-swing movement without crouching.
 const GOPHER_DROP = 0.75;
-const GOPHER_SCALE = 0.75;   // whole gopher model size (bots, other players, statue)
+const GOPHER_SCALE = 0.75;
+const ARM_REACH = 1.04;   // shoulder joint to paw, before GOPHER_SCALE   // whole gopher model size (bots, other players, statue)
 const vrBody = new THREE.Group(); rig.add(vrBody);
 vrBody.add(camera);
 
@@ -943,12 +944,13 @@ function makeGopher(fur = 0) {
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
   const makeArm = (sx) => {                       // long arms, longer than the body: the hands reach the floor
-    const pivot = new THREE.Group(); pivot.position.set(sx * 0.17, 0.55, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
+    // the shoulder joint sits INSIDE the body, so the top of the arm is buried in it and there's never a gap (Andrew)
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.608, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
-    const armGeo = new THREE.CapsuleGeometry(0.068, 0.84, 8, 18); armGeo.translate(0, -0.46, 0); armGeo.scale(1.1, 1, 0.85);
+    const armGeo = new THREE.CapsuleGeometry(0.068, 0.93, 8, 18); armGeo.translate(0, -0.505, 0); armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
     for (let k = 0; k < 5; k++) {
-      const cl = part(GOPHER_CLAW_GEO, clawMat, (k - 2) * 0.021, -0.925, 0.035, 1 - Math.abs(k - 2) * 0.12, 1 - Math.abs(k - 2) * 0.14, 1);
+      const cl = part(GOPHER_CLAW_GEO, clawMat, (k - 2) * 0.021, -1.015, 0.035, 1 - Math.abs(k - 2) * 0.12, 1 - Math.abs(k - 2) * 0.14, 1);
       cl.rotation.x = Math.PI * 0.82; cl.rotation.z = (k - 2) * 0.06; pivot.add(cl);
     }
     return pivot;
@@ -5012,7 +5014,7 @@ function updateFpBody(dt) {
     const a = fpArms[side], paw = paws[side];
     a.visible = paw.visible; if (!a.visible) continue;
     // shoulder on the same side as the paw
-    _fpE.set(sx * 0.17 * sc, 0.56 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);
+    _fpE.set(sx * 0.1 * sc, 0.608 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);   // same shoulder joint as makeGopher: inside the body, no gap
     _fpD.set(0, 0, 0.1); paw.localToWorld(_fpD);            // the back end of the paw
     _fpD.sub(_fpE); const len = _fpD.length(); if (len < 1e-3) { a.visible = false; continue; }
     a.quaternion.setFromUnitVectors(_fpUp, _fpD.divideScalar(len)); a.scale.set(1, len, 1);
@@ -7167,7 +7169,7 @@ function reachArm(root, arm, paw) {
   paw.updateMatrixWorld(true); _raT.set(0, 0, 0.1); paw.localToWorld(_raT);
   _raT.sub(_raS); const len = _raT.length(); if (len < 1e-3) return;
   root.getWorldQuaternion(_raQ).invert(); _raT.applyQuaternion(_raQ).normalize();
-  arm.quaternion.setFromUnitVectors(_raDown, _raT); arm.scale.set(1, len / (0.95 * GOPHER_SCALE), 1); arm.userData.reached = true;
+  arm.quaternion.setFromUnitVectors(_raDown, _raT); arm.scale.set(1, len / (ARM_REACH * GOPHER_SCALE), 1); arm.userData.reached = true;
 }
 const peerFeet = (p) => new THREE.Vector3(p.cur.h.x, p.cur.feet, p.cur.h.z);
 function updatePeers(dt, t) {
