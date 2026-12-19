@@ -2675,15 +2675,14 @@ function makeMonsterStatue(i) {
   m.head.rotation.set(-0.25, [0.2, -0.15, 0.25, -0.2, 0][i], [0.55, -0.35, 0.8, -0.25, 0.1][i]);
   [m.legL, m.legR].forEach((leg, k) => { leg.rotation.x = k ? -0.05 : -0.35; leg.userData.knee.rotation.x = k ? 0.35 : 0.6; leg.userData.foot.rotation.x = -(leg.rotation.x + leg.userData.knee.rotation.x) + 0.1; });
   for (const [arm, s] of [[m.armL, 1], [m.armR, -1]]) { arm.rotation.x = -0.5 - 0.25 - (s > 0 ? 0.15 : 0); arm.rotation.z = s * -0.18; arm.userData.elbow.rotation.x = -0.3; arm.userData.hand.rotation.x = 0.2; }
-  if (id !== 'reaper') {   // no legs (Andrew's ask): a thick, lumpy trunk of flesh grows down from the hips and spreads out on the floor
+  if (id !== 'reaper') {   // no lower half (Andrew's ask): just a body, arms and head hanging in the air, torn off at the waist
     for (const leg of [m.legL, m.legR]) leg.traverse(o => { if (o.isMesh) o.visible = false; });
-    const tp = []; for (let k = 0; k <= 26; k++) { const y = k / 26 * 1.28; tp.push([y < 0.18 ? 0.34 - y * 0.75 + Math.sin(y * 40) * 0.01 : 0.205 - (y - 0.18) * 0.085 + 0.012 * Math.sin(y * 13), y]); }
-    const trunk = latheOf(tp, 22), P = trunk.attributes.position;
-    for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k), z = P.getZ(k), a = Math.atan2(x, z);
-      const s = 1 + 0.08 * Math.sin(a * 3 + y * 7) + 0.05 * Math.sin(a * 7 - y * 11) + (y < 0.1 ? 0.12 * Math.sin(a * 5) : 0);   // lumpy, with fleshy folds where it meets the floor
-      P.setXYZ(k, x * s, y, z * s * 0.82 + (y > 0.9 ? (y - 0.9) * 0.1 : 0)); }
-    trunk.computeVertexNormals(); g.add(new THREE.Mesh(trunk, m.skin));
-    for (let k = 0; k < 6; k++) { const a = Math.random() * 6.28; g.add(part(new THREE.SphereGeometry(0.06 + Math.random() * 0.06, 8, 5), bloodM, Math.sin(a) * 0.3, 0.005, Math.cos(a) * 0.28, 1.6, 0.08, 1.3)); }   // a wet smear around the base
+    const st = makeStump(0.12, -1); st.scale.set(1.05, 1.6, 0.75); st.position.y = 0.015; m.spine.add(st);
+    for (let k = 0; k < 4; k++) { const pts = [new THREE.Vector3((Math.random() - 0.5) * 0.12, 0, (Math.random() - 0.5) * 0.06)];        // guts dangling out of it
+      for (let j = 1; j < 6; j++) pts.push(pts[j - 1].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.06, -0.05 - Math.random() * 0.04, (Math.random() - 0.5) * 0.05)));
+      m.spine.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.012 + Math.random() * 0.01, 6), fleshMat)); }
+    for (let k = 0; k < 5; k++) drip(m.spine, (Math.random() - 0.5) * 0.15, -0.12 - Math.random() * 0.2, (Math.random() - 0.5) * 0.08, 1.4);
+    for (let k = 0; k < 6; k++) { const a = Math.random() * 6.28, r = Math.random() * 0.3; g.add(part(new THREE.SphereGeometry(0.04 + Math.random() * 0.05, 8, 5), bloodM, Math.sin(a) * r, 0.005, 0.15 + Math.cos(a) * r, 1.6, 0.08, 1.3)); }   // it drips onto the floor
   }
   const spine = m.spine, onChest = (o, y, z = 0.16) => { o.position.y += y; o.position.z += z; spine.add(o); return o; };
   if (id === 'stalker') { for (const arm of [m.armL, m.armR]) arm.userData.hand.scale.setScalar(1.35); }        // even longer fingers
