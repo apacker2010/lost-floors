@@ -663,17 +663,20 @@ const furNormal = normalFrom(512, (g, w, h) => furStrokes(g, w, h, () => `rgba($
 // soft, plush fur: a velvety sheen and gentle bumps
 // Real animals are "countershaded": darker along the back and top of the head, paler under the chin, throat and arms.
 // furShade() adds that to a fur shader, using the surface direction (so it works on every part with no seams).
-const FUR_SHADE_VERT = (vs) => vs.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvFurN = objectNormal;');
+const FUR_SHADE_VERT = (vs) => vs.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;\nvarying vec3 vFurP;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvFurN = objectNormal;\nvFurP = position;');
 const FUR_SHADE_FRAG = `
   { vec3 fn = normalize(vFurN);
     float back = smoothstep(-0.35, 0.75, fn.y * 0.6 - fn.z * 0.6);        // top and back: darker
     float under = smoothstep(0.15, 0.85, -fn.y) * smoothstep(-0.35, 0.35, fn.z + 0.2);   // under the chin and arms: paler
     diffuseColor.rgb *= mix(1.0, 0.38, back);
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * furPale, under * 0.55); }`;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * furPale, under * 0.55);
+    // a soft white patch of fur around each eye (Andrew). Only the head has fur at this spot, so nothing else changes.
+    float eyeW = 1.0 - smoothstep(0.011, 0.029, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.1, 0.042, 0.156)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.79, 0.74), eyeW * 0.8); }`;
 function furShade(sh, pale) {
   sh.uniforms.furPale = { value: pale };
   sh.vertexShader = FUR_SHADE_VERT(sh.vertexShader);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;\nuniform vec3 furPale;')
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;\nvarying vec3 vFurP;\nuniform vec3 furPale;')
     .replace('#include <color_fragment>', '#include <color_fragment>' + FUR_SHADE_FRAG);
 }
 const FUR_PALE = new THREE.Color(1.55, 1.4, 1.25);
@@ -866,7 +869,16 @@ function refur(root, to) {
 const skinPink = new THREE.MeshStandardMaterial({ color: 0x9a706a, roughness: 0.6 });
 const tailSkin = new THREE.MeshStandardMaterial({ color: 0x7c645c, roughness: 0.55 });
 const GOPHER_FACE = {
-  eye: new THREE.MeshPhysicalMaterial({ color: 0x1a0c06, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.02 }),
+  eye: new THREE.MeshPhysicalMaterial({ roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.0, ior: 1.38,     // a wet eye: dark brown iris, black pupil, darker rim
+    map: canvasTex(128, 128, (g, w, h) => { const c = w / 2;
+      g.fillStyle = '#0a0503'; g.fillRect(0, 0, w, h);
+      const gr = g.createRadialGradient(c, c, 0, c, c, c); gr.addColorStop(0, '#000'); gr.addColorStop(0.3, '#000'); gr.addColorStop(0.36, '#26130a'); gr.addColorStop(0.62, '#1d0e06'); gr.addColorStop(0.82, '#0f0603'); gr.addColorStop(1, '#070302');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 160; i++) { const a = Math.random() * 6.283, r0 = c * (0.34 + Math.random() * 0.1), r1 = c * (0.55 + Math.random() * 0.3);   // fibres in the iris
+        g.strokeStyle = `rgba(${70 + Math.random() * 40},${36 + Math.random() * 20},${14 + Math.random() * 10},0.3)`; g.lineWidth = 0.8;
+        g.beginPath(); g.moveTo(c + Math.cos(a) * r0, c + Math.sin(a) * r0); g.lineTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1); g.stroke(); } }) }),
+  eyeLid: new THREE.MeshStandardMaterial({ color: 0x2e1d14, roughness: 0.85 }),
+  eyeWet: new THREE.MeshPhysicalMaterial({ color: 0x5a3430, roughness: 0.15, clearcoat: 1 }),   // the moist pink-brown rim of the lower lid
   glint: new THREE.MeshBasicMaterial({ color: 0xffffff }),
   lid: new THREE.MeshStandardMaterial({ color: 0x24170f, roughness: 0.8 }),
   noseM: new THREE.MeshPhysicalMaterial({ color: 0x3e2a27, roughness: 0.6, clearcoat: 0.35, clearcoatRoughness: 0.4 }),
@@ -896,6 +908,10 @@ const GOPHER_HEAD_GEO = (() => {
   }
   geo.computeVertexNormals(); return geo;
 })();
+// eyeball with the iris mapped flat onto its front (so the pupil looks straight out)
+const GOPHER_EYE_GEO = (() => { const geo = new THREE.SphereGeometry(0.018, 28, 20), P = geo.attributes.position, U = geo.attributes.uv;
+  for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / 0.036 + 0.5, P.getY(i) / 0.036 + 0.5); return geo; })();
+const GOPHER_LID_GEO = new THREE.SphereGeometry(0.0193, 28, 8, 0, Math.PI * 2, 0, 0.95);   // a cap that hugs the eyeball
 // thick, curved digging claws (pale horn colour), bent so they curl under like a real gopher's
 const GOPHER_CLAW_GEO = (() => {
   const geo = new THREE.ConeGeometry(0.0095, 0.075, 7, 6); geo.translate(0, 0.0375, 0); geo.scale(1, 1, 0.75);
@@ -925,8 +941,11 @@ function makeGopher(fur = 0) {
   const { eye, glint, lid, noseM, whiskM, whiskPale, lipM } = GOPHER_FACE;
   for (const sx of [-1, 1]) {
     // small, black, beady eyes set into the fur (a real gopher's eyes are tiny), wet and glossy
-    const e = part(S(0.018), eye, sx * 0.1, 0.04, 0.16, 1, 0.8, 0.75); e.rotation.y = sx * 0.35; head.add(e);
-    const ring = part(new THREE.TorusGeometry(0.018, 0.003, 6, 18), lid, sx * 0.1, 0.04, 0.163, 1, 0.85, 1); ring.rotation.y = sx * 0.45; head.add(ring);   // dark bare skin round the eye
+    // the eye: a glossy ball with the iris and pupil painted on its front, half-hidden by soft lids so it's almond-shaped, not a round button
+    const eg = new THREE.Group(); eg.position.set(sx * 0.1, 0.04, 0.152); eg.rotation.y = sx * 0.4; eg.scale.set(1, 0.82, 0.8); head.add(eg);
+    eg.add(new THREE.Mesh(GOPHER_EYE_GEO, eye));
+    const lidUp = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeLid); lidUp.rotation.x = 0.24; eg.add(lidUp);                 // upper lid: a skin cap over the top of the ball
+    const lidLo = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeWet); lidLo.rotation.x = Math.PI - 0.1; lidLo.scale.setScalar(0.99); eg.add(lidLo);   // thin wet lower lid
     const ear = part(S(0.026), skinPink, sx * 0.152, 0.08, -0.03, 0.7, 0.9, 0.4); ear.rotation.y = sx * 0.5; head.add(ear);   // tiny ears, mostly hidden in fur
     head.add(part(S(0.017), lid, sx * 0.154, 0.08, -0.022, 0.55, 0.75, 0.3));                    // dark inner ear
     for (let k = 0; k < 5; k++) {                                                                // whiskers: thin, a few pale ones
