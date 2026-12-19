@@ -915,7 +915,7 @@ function bleed(at, dir, count, speed, spread = 1) {
   if (!GORE) return;
   for (let i = 0; i < count; i++) {
     const d = dropData[dropNext]; dropNext = (dropNext + 1) % MAX_DROPS;
-    d.p.copy(at); d.live = true; d.s = 0.6 + Math.random() * Math.random() * 1.9;      // mostly fine spray, a few fat drops
+    d.p.copy(at); d.live = true; d.wall = null; d.s = 0.6 + Math.random() * Math.random() * 1.9;      // mostly fine spray, a few fat drops
     d.v.set(dir.x + (Math.random() - 0.5) * spread, dir.y + (Math.random() - 0.5) * spread, dir.z + (Math.random() - 0.5) * spread).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
   }
   if (count >= 25) for (let i = 0; i < Math.min(12, count / 10); i++) {               // big wounds throw out bits of meat too
@@ -930,10 +930,13 @@ function updateDrops(dt) {
     const d = dropData[i];
     if (d.live) {
       d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt);
-      if (d.p.y <= 0.01) { d.p.y = 0.004 + Math.random() * 0.002; d.live = false; d.yaw = Math.random() * 6.28;   // splats flat: the faster it hit, the more it spreads
+      if (MAZE_STATES.has(state) && d.p.y < WALL_H && isWall(Math.floor(d.p.x / TILE), Math.floor(d.p.z / TILE))) stickToWall(d, dt);
+      else if (d.p.y <= 0.01) { d.p.y = 0.004 + Math.random() * 0.002; d.live = false; d.yaw = Math.random() * 6.28;   // splats flat: the faster it hit, the more it spreads
         const sp = Math.min(3.5, 1.3 + d.v.length() * 0.35); d.fx = sp * (0.8 + Math.random() * 0.4); d.fz = sp * (0.6 + Math.random() * 0.4); }
     }
-    if (d.live) { const v = d.v.length(); dropDir.copy(d.v).divideScalar(Math.max(v, 1e-4)); dropQ.setFromUnitVectors(dropUp, dropDir); dropS.set(d.s, d.s * (1 + Math.min(3, v * 0.35)), d.s); }   // stretched along its flight
+    if (d.wall) { if (d.run > 0) { const r = Math.min(d.run, dt * 0.06); d.p.y = Math.max(0.01, d.p.y - r); d.run -= r; }   // a fat drop slowly runs down the wall
+      dropQ.setFromUnitVectors(dropUp, d.wall); dropS.set(d.s * d.fx, d.s * 0.12, d.s * d.fz); }
+    else if (d.live) { const v = d.v.length(); dropDir.copy(d.v).divideScalar(Math.max(v, 1e-4)); dropQ.setFromUnitVectors(dropUp, dropDir); dropS.set(d.s, d.s * (1 + Math.min(3, v * 0.35)), d.s); }   // stretched along its flight
     else if (d.p.y > -1) { dropQ.setFromAxisAngle(dropUp, d.yaw); dropS.set(d.s * d.fx, d.s * 0.12, d.s * d.fz); }
     else dropS.set(1, 1, 1);
     dropM.compose(d.p, dropQ, dropS); drops.setMatrixAt(i, dropM);
@@ -947,12 +950,60 @@ function updateDrops(dt) {
     dropS.set(c.s, c.s, c.s); dropM.compose(c.p, c.q, dropS); chunks.setMatrixAt(i, dropM);
   }
   chunks.instanceMatrix.needsUpdate = true;
+  updateScreenSplats(dt); if (hunt.corpses.length) updateCorpses(dt);
   for (let i = growingPools.length - 1; i >= 0; i--) { const gp = growingPools[i]; gp.t += dt; const k = Math.min(1, gp.t / gp.dur); gp.m.scale.setScalar(gp.size * (0.15 + 0.85 * (1 - (1 - k) ** 2))); if (k >= 1) growingPools.splice(i, 1); }
 }
 // a pool of blood that slowly spreads out under a body
 const growingPools = [];
+const MAZE_STATES = new Set(['play', 'dying', 'caught', 'escaped', 'hunt', 'huntover']);
+// blood that hits a wall sticks there; fast hits sometimes leave a splatter with runs
+const wallSplats = [], wallSplatGeo = new THREE.PlaneGeometry(1, 1); let wallSplatNext = 0;
+function stickToWall(d, dt) {
+  const px = d.p.x - d.v.x * dt, pz = d.p.z - d.v.z * dt, tx = Math.floor(d.p.x / TILE), tz = Math.floor(d.p.z / TILE);
+  const n = Math.floor(px / TILE) !== tx ? new THREE.Vector3(-Math.sign(d.v.x), 0, 0) : new THREE.Vector3(0, 0, -Math.sign(d.v.z) || 1);
+  if (n.x) d.p.x = (n.x < 0 ? tx : tx + 1) * TILE + n.x * 0.004; else d.p.z = (n.z < 0 ? tz : tz + 1) * TILE + n.z * 0.004;
+  const sp = d.v.length(); d.live = false; d.wall = n; d.fx = Math.min(3, 1.2 + sp * 0.3); d.fz = d.fx * (0.7 + Math.random() * 0.5); d.run = d.s > 1.3 ? Math.random() * 0.4 : 0;
+  if (sp > 2 && Math.random() < 0.06) {
+    let m = wallSplats[wallSplatNext]; if (!m) { m = new THREE.Mesh(wallSplatGeo, smearMat); wallSplats.push(m); scene.add(m); } wallSplatNext = (wallSplatNext + 1) % 30;
+    m.visible = true; m.position.copy(d.p).addScaledVector(n, 0.002); m.lookAt(m.position.clone().add(n)); m.scale.setScalar(0.25 + Math.random() * 0.35);
+  }
+}
+// arterial bleeding comes in spurts with the heartbeat, not a steady stream
+function spurt(at, dir, count, speed) {
+  const p = Math.max(0, Math.sin(timer.getElapsed() * Math.PI * 2 * 1.4)) ** 2;
+  if (p > 0.05) bleed(at, dir, Math.round(count * 2.2 * p), speed * (0.45 + p), 0.5);
+}
+// blood splashed onto your eyes: droplets that slide down and fade
+const screenSplatTex = [3, 9, 21].map(s => canvasTex(256, 256, (g, w, h) => {   // scattered droplets with short runs (no big pool), so you can still see
+  const R = seeded(s); g.clearRect(0, 0, w, h);
+  for (let i = 0; i < 26; i++) { const x = w * (0.1 + R() * 0.8), y = h * (0.1 + R() * 0.6), r = 2 + R() * R() * 16, a = 0.55 + R() * 0.35;
+    const c = `rgba(${55 + R() * 35},0,0,${a})`; g.fillStyle = c; g.beginPath(); g.ellipse(x, y, r, r * (0.8 + R() * 0.4), R() * 3, 0, 7); g.fill();
+    if (r > 7 && R() < 0.5) { const len = r * (1.5 + R() * 3), wd = r * 0.35; g.beginPath(); g.moveTo(x - wd, y); g.lineTo(x + wd, y); g.lineTo(x + wd * 0.5, y + len); g.lineTo(x - wd * 0.5, y + len); g.fill(); g.beginPath(); g.arc(x, y + len, wd * 0.6, 0, 7); g.fill(); }   // a short tapering run
+    g.fillStyle = 'rgba(40,0,0,0.5)'; g.beginPath(); g.ellipse(x, y, r * 1.02, r * 0.95, 0, 0, 7); g.lineWidth = 1; g.strokeStyle = 'rgba(30,0,0,0.5)'; g.stroke(); }   // darker rim, like drying blood
+}));
+const screenSplats = [0, 1, 2, 3].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: screenSplatTex[0], transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false })); m.renderOrder = 997; m.visible = false; camera.add(m); return { m, t: 9 }; });
+function screenSplash(strength = 1) {
+  if (!GORE) return;
+  const s = screenSplats.reduce((a, b) => b.t > a.t ? b : a); s.t = 0; s.k = strength;
+  s.m.material.map = screenSplatTex[Math.floor(Math.random() * 3)]; s.m.visible = true;
+  s.m.position.set((Math.random() - 0.5) * 0.26, (Math.random() - 0.3) * 0.16, -0.22); s.m.rotation.z = Math.random() * 0.6 - 0.3; s.m.scale.setScalar((0.13 + Math.random() * 0.08) * (0.7 + strength * 0.4));
+}
+function updateScreenSplats(dt) {
+  for (const s of screenSplats) { if (s.t > 6) continue; s.t += dt;
+    s.m.material.opacity = s.t < 1 ? 0.9 : Math.max(0, 0.9 - (s.t - 1) / 1.8); s.m.position.y -= dt * 0.006 * Math.min(1, s.t);
+    if (s.m.material.opacity <= 0) s.m.visible = false; }
+}
+// fresh bodies keep twitching for a few seconds
+function addCorpse(gph) { hunt.corpses.push({ g: gph, t: 0, next: 0.2 }); }
+function updateCorpses(dt) {
+  for (let i = hunt.corpses.length - 1; i >= 0; i--) { const c = hunt.corpses[i]; c.t += dt; c.next -= dt;
+    const fade = Math.max(0, 1 - c.t / 6);
+    if (c.next <= 0) { c.next = 0.08 + Math.random() * 0.5 / Math.max(0.2, fade); c.ax = (Math.random() - 0.5) * 1.2 * fade; c.bx = (Math.random() - 0.5) * 1.2 * fade; }
+    for (const [arm, tgt] of [[c.g.armL, c.ax], [c.g.armR, c.bx]]) if (arm) arm.rotation.x += ((tgt || 0) - 0.2 - arm.rotation.x) * Math.min(1, dt * 25);
+    if (fade <= 0) hunt.corpses.splice(i, 1); }
+}
 function growPool(m, size, dur = 4) { m.scale.setScalar(size * 0.15); growingPools.push({ m, size, t: 0, dur }); return m; }
-function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; } for (const c of chunkData) { c.p.set(0, -10, 0); c.live = false; } growingPools.length = 0; }
+function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; d.wall = null; } for (const w of wallSplats) w.visible = false; hunt.corpses.length = 0; for (const c of chunkData) { c.p.set(0, -10, 0); c.live = false; } growingPools.length = 0; }
 
 function addGoreDecor() {
   if (!GORE) return;
@@ -1814,7 +1865,7 @@ function updateDeath(dt) {
     monster.armL.rotation.x = monster.armR.rotation.x = -1.7 * k;
     redVeil.material.opacity = 0.45 * k;
   } else if (d.stage === 0) {                        // 2. bite: blood across your view, then black
-    d.stage = 1; play(splatBuf, 2.5, 0.8); play(squealBuf, 1.2, 1);
+    d.stage = 1; play(splatBuf, 2.5, 0.8); play(squealBuf, 1.2, 1); screenSplash(1.4); screenSplash(1);
     bleed(new THREE.Vector3(d.at.x, d.headY, d.at.z).addScaledVector(d.fromDir, 0.15), new THREE.Vector3(-d.fromDir.x, 0.6, -d.fromDir.z), 90, 4, 1.6);
     redVeil.material.opacity = 0.85;
   } else if (d.t < 1.1) {
@@ -1865,7 +1916,7 @@ function updateDeath(dt) {
     }
     if (GORE && d.stage >= 4 && d.t < 4.2) {         // fountain from the neck
       const neck = new THREE.Vector3(0, 0.67, 0); g.group.localToWorld(neck);
-      bleed(neck, new THREE.Vector3(0, 1, 0), 4, 3.2, 0.9);
+      spurt(neck, new THREE.Vector3(0, 1, 0), 4, 3.4);
     }
     if (GORE && d.stage === 4 && d.t > 3.1) {        // 6. then an arm
       d.stage = 5; play(splatBuf, 2.5, 1);
@@ -2588,7 +2639,7 @@ function startNormal() {
 // Our own twists: the Howl (shows every gopher through the walls for a moment, but scares the close ones),
 // tired gophers slow down, and you can hear a gopher's heartbeat when you're close.
 const HUNT_TIME = 150, HUNT_HEADSTART = 8, HOWL_CD = 18, HOWL_SHOW = 4, HUNT_GOPHERS = 5;
-const hunt = { bots: [], gibs: [], phase: 'idle', timer: 0, howlCd: 0, howlT: 0, caught: 0, distM: null, distT: 0, killing: null, lastSec: -1, heartT: 0, swipeT: 0, btnPrev: false,
+const hunt = { corpses: [], bots: [], gibs: [], phase: 'idle', timer: 0, howlCd: 0, howlT: 0, caught: 0, distM: null, distT: 0, killing: null, lastSec: -1, heartT: 0, swipeT: 0, btnPrev: false,
   votes: [0, 0, 0, 0], myVote: -1, voteT: 0, botVotesLeft: 0, botVoteT: 0, winner: -1, goT: 0, board: null, cards: [], title: null, titleSec: -1, map: 'backrooms', prevBodyY: 0 };
 
 // the monster's hands: a starved, veiny forearm, long jointed fingers that curl, black hooked nails
@@ -3177,6 +3228,7 @@ function huntKill(b) {
   b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
   hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: GORE ? { stalker: 'rake', butcher: 'slice', impaler: 'skewer', reaper: 'pierce', crusher: 'crush' }[curMonster().id] : null, s0: b.g.scale.x };
   play(squealBuf, 1.3, 1.1); play(growlBuf, 2, 1.2);
+  if (GORE) for (const h of [huntClaws.left, huntClaws.right]) for (let i = 0; i < 4; i++) h.add(part(new THREE.SphereGeometry(0.012 + Math.random() * 0.012, 6, 4), bloodWetM, (Math.random() - 0.5) * 0.08, -0.01 + Math.random() * 0.03, -0.02 - Math.random() * 0.16, 1.4, 0.35, 2.2));   // your hands get bloodier with every kill
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.8, 120);
 }
 function huntDetach(obj, vel) {
@@ -3200,14 +3252,14 @@ function updateHuntKill(dt) {
     g.legL.rotation.x = Math.sin(t * 22) * 0.9; g.legR.rotation.x = -Math.sin(t * 22) * 0.9;
     g.armL.rotation.x = -1 + Math.sin(t * 18) * 0.6; g.armR.rotation.x = -1 - Math.sin(t * 18) * 0.6;
     const chest = grp.localToWorld(new THREE.Vector3(0, 0.45, 0.2));
-    if (k.stage === 0 && k.t > 0.3) { k.stage = 1; play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
+    if (k.stage === 0 && k.t > 0.3) { k.stage = 1; screenSplash(0.8); play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
     if (GORE && k.stage === 1 && k.t > 0.95) {
       k.stage = 2; play(splatBuf, 3, 0.7); play(squealBuf, 1.4, 1.3);
       const side = new THREE.Vector3(-tmpV.z, 0, tmpV.x).multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6);
       huntDetach(g.head, new THREE.Vector3(side.x, 3, side.z));
       neckStump(grp);
     }
-    if (GORE && k.stage >= 2) bleed(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
+    if (GORE && k.stage >= 2) spurt(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3.2);
     if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.17, 0.55, 0.02); grp.add(st); }
   } else huntDrop(k, dt);
 }
@@ -3222,7 +3274,7 @@ function huntDrop(k, dt) {
       grp.position.y = 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
       g.legL.rotation.x = g.legR.rotation.x = 0;
       if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); growPool(pool, 2.2); level.add(pool); }
-      spillGuts(level, grp.position.clone().add(new THREE.Vector3(tmpV.x * 0.5, 0, tmpV.z * 0.5)), tmpV);
+      spillGuts(level, grp.position.clone().add(new THREE.Vector3(tmpV.x * 0.5, 0, tmpV.z * 0.5)), tmpV); addCorpse(g);
       k.b.mark.visible = false; hunt.killing = null;
       const left = hunt.bots.filter(b => b.alive).length;
       if (left === 0) endHunt(true);
@@ -3273,7 +3325,7 @@ function updateWeaponKill(k, dt) {
     if (!renderer.xr.isPresenting && k.t < 1.6) { pitch += (-0.62 - pitch) * Math.min(1, dt * 7); camera.rotation.set(pitch, 0, 0, 'YXZ'); }   // look down at it on the computer
     if (k.t > 0.42 && !k.swung) { k.swung = true; hunt.swipeT = 0.25; }   // the hammer comes down
     if (k.t < 0.6) { const a = Math.min(1, k.t / 0.3); grp.position.lerpVectors(k.from, floor, a); grp.position.y = Math.sin(a * Math.PI) * 0.5; grp.rotation.set(0, face, Math.sin(t * 30) * 0.25); wriggle(1); return; }
-    if (k.stage === 0) { k.stage = 1; play(crunchBuf, 3, 0.8); play(thumpBuf, 3, 0.6); play(crackBuf, 2, 0.7); play(splatBuf, 3, 0.6); pulse(1, 250);
+    if (k.stage === 0) { k.stage = 1; screenSplash(1.2); play(crunchBuf, 3, 0.8); play(thumpBuf, 3, 0.6); play(crackBuf, 2, 0.7); play(splatBuf, 3, 0.6); pulse(1, 250);
       for (let i = 0; i < 10; i++) { const a = i / 10 * 6.28; bleed(grp.position.clone().setY(0.1), new THREE.Vector3(Math.cos(a), 0.35, Math.sin(a)), 14, 3.5, 0.6); }
       const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); growPool(pool, 2.8, 2.5); level.add(pool);
       spillGuts(level, grp.position.clone().addScaledVector(side, 0.35), side); spillGuts(level, grp.position.clone().addScaledVector(side, -0.35), side.clone().negate()); }
@@ -3282,7 +3334,7 @@ function updateWeaponKill(k, dt) {
     grp.scale.set(k.s0 * (1 + 0.8 * a), k.s0 * (1 - 0.84 * a), k.s0 * (1 + 0.8 * a));
     g.legL.rotation.x = g.legR.rotation.x = 0; g.armL.rotation.x = g.armR.rotation.x = -1.4; g.armL.rotation.z = 1.2; g.armR.rotation.z = -1.2;
     if (k.t < 1.4) bleed(grp.position.clone().setY(0.05).addScaledVector(side, (Math.random() - 0.5) * 0.6), new THREE.Vector3(Math.random() - 0.5, 0.3, Math.random() - 0.5), 1, 1.2, 0.8);
-    if (k.t > 1.6) huntKillDone(k);
+    if (k.t > 1.6) { addCorpse(g); huntKillDone(k); }
     return;
   }
   // slice and pierce: lifted up to your face first
@@ -3293,7 +3345,7 @@ function updateWeaponKill(k, dt) {
   grp.rotation.set(0, face, Math.sin(t * 28) * 0.3 * lift * (k.stage ? 0.3 : 1));
   wriggle(k.stage ? 0.35 : 1);
   if (k.style === 'rake') {   // the Stalker: two claw rakes open its front, its guts fall out, then the head comes off
-    const rake = (n, ang) => { play(slashBuf, 2.2, 1.2 + n * 0.15); play(splatBuf, 2, 1.1); pulse(0.9, 100);
+    const rake = (n, ang) => { screenSplash(0.8); play(slashBuf, 2.2, 1.2 + n * 0.15); play(splatBuf, 2, 1.1); pulse(0.9, 100);
       for (let i = -1; i <= 1; i++) { const gs = new THREE.Group(); gs.position.set(i * 0.05 + n * 0.02, 0.42 - n * 0.12, 0.168); gs.rotation.z = ang; grp.add(gs);
         gs.add(part(new THREE.BoxGeometry(0.02, 0.26, 0.02), bloodWetM, 0, 0, 0)); gs.add(part(new THREE.BoxGeometry(0.009, 0.23, 0.024), mawM2, 0, 0, 0.001)); gs.add(part(new THREE.BoxGeometry(0.004, 0.2, 0.026), fleshMat, 0.004, 0, 0.001)); }
       bleed(grp.localToWorld(new THREE.Vector3(0, 0.38, 0.2)), new THREE.Vector3(-tmpV.x + side.x * (n ? 1 : -1), 0.4, -tmpV.z + side.z * (n ? 1 : -1)), 45, 3, 1); };
@@ -3305,12 +3357,12 @@ function updateWeaponKill(k, dt) {
       grp.add(part(new THREE.SphereGeometry(0.07, 12, 8), mawM2, 0, 0.28, 0.14, 1.3, 0.8, 0.4)); }
     if (k.stage >= 3) bleed(grp.localToWorld(new THREE.Vector3(0, 0.2, 0.2)), new THREE.Vector3(0, -1, 0), 2, 1, 0.5);
     if (k.stage === 3 && k.t > 1.45) { k.stage = 3.5; play(splatBuf, 3, 0.7); play(crackBuf, 2, 0.9); huntDetach(g.head, side.clone().multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6).setY(3)); neckStump(grp); }
-    if (k.stage === 3.5) bleed(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
+    if (k.stage === 3.5) spurt(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3.2);
     return;
   }
   if (k.style === 'skewer') {   // the Impaler: rusty spikes burst out through its body, it's held up high on them, then pulled off
     const C = new THREE.Vector3(0, 0.36, 0);
-    if (k.stage === 0 && k.t > 0.4) { k.stage = 1; play(slashBuf, 2.4, 0.5); play(crunchBuf, 2, 1.4); play(splatBuf, 3, 1); play(squealBuf, 1.7, 1.45); pulse(1, 220);
+    if (k.stage === 0 && k.t > 0.4) { k.stage = 1; screenSplash(1); play(slashBuf, 2.4, 0.5); play(crunchBuf, 2, 1.4); play(splatBuf, 3, 1); play(squealBuf, 1.7, 1.45); pulse(1, 220);
       k.spikes = [];
       for (const d of [[0, 0.25, 1], [0.35, 0.5, 0.8], [-0.4, 0.3, 0.85], [0.1, 1, 0.15], [-0.2, 0.4, -1], [0.45, -0.1, 0.9]]) {
         const dir = new THREE.Vector3(...d).normalize(), sp = new THREE.Group(); sp.position.copy(C); sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); grp.add(sp);
@@ -3333,7 +3385,7 @@ function updateWeaponKill(k, dt) {
   }
   if (k.style === 'slice') {
     if (k.stage === 0 && k.t > 0.55) {                              // one slash and the top half slides off
-      k.stage = 1; play(slashBuf, 2.5, 1); play(splatBuf, 3, 0.8); play(squealBuf, 1.5, 1.35); pulse(1, 150);
+      k.stage = 1; screenSplash(1.2); play(slashBuf, 2.5, 1); play(splatBuf, 3, 0.8); play(squealBuf, 1.5, 1.35); pulse(1, 150);
       k.upper = sliceGopher(g, 0.4); k.uvel = side.clone().multiplyScalar(Math.random() < 0.5 ? -1.7 : 1.7).add(new THREE.Vector3(0, 1.6, 0)).addScaledVector(tmpV, 0.4); k.uspin = (Math.random() < 0.5 ? -1 : 1) * 4;
       bleed(grp.localToWorld(new THREE.Vector3(0, 0.4, 0)), new THREE.Vector3(0, 1, 0), 60, 3, 1.2);
     }
@@ -3342,7 +3394,7 @@ function updateWeaponKill(k, dt) {
       if (!k.ulanded) { k.uvel.y -= 9.8 * dt; u.position.addScaledVector(k.uvel, dt); u.rotation.z += k.uspin * dt;
         if (u.position.y < 0.15) { u.position.y = 0.15; k.ulanded = true; play(thumpBuf, 1.5, 0.9); } }
       else u.rotation.z += (Math.sign(k.uspin || 1) * 1.45 - u.rotation.z) * Math.min(1, dt * 8);   // flops over onto its side
-      bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, 0)), new THREE.Vector3(0, 1, 0), 2, 2.6, 0.7);
+      spurt(grp.localToWorld(new THREE.Vector3(0, 0.42, 0)), new THREE.Vector3(0, 1, 0), 2, 2.8);
       if (Math.random() < 0.5) bleed(u.localToWorld(new THREE.Vector3(0, 0.4, 0)), new THREE.Vector3(0, -1, 0), 1, 1, 0.5);
     }
     return;
@@ -3355,7 +3407,7 @@ function updateWeaponKill(k, dt) {
     k.blade.add(new THREE.Mesh(bg, bladeM)); k.blade.add(part(new THREE.BoxGeometry(0.012, 0.03, 0.4), bloodM, 0, 0, 0.1));
   }
   if (k.blade) {
-    if (k.stage === 1) { k.blade.position.z = Math.min(0.1, -0.5 + (k.t - 0.45) * 6); if (k.blade.position.z >= 0.1) { k.stage = 2; bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, 0.45)), new THREE.Vector3(tmpV.x * -1, 0.3, tmpV.z * -1), 70, 3.5, 1); bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, -0.2)), new THREE.Vector3(tmpV.x, 0.3, tmpV.z), 40, 2.5, 1); } }
+    if (k.stage === 1) { k.blade.position.z = Math.min(0.1, -0.5 + (k.t - 0.45) * 6); if (k.blade.position.z >= 0.1) { k.stage = 2; screenSplash(1.1); bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, 0.45)), new THREE.Vector3(tmpV.x * -1, 0.3, tmpV.z * -1), 70, 3.5, 1); bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, -0.2)), new THREE.Vector3(tmpV.x, 0.3, tmpV.z), 40, 2.5, 1); } }
     if (k.stage === 2) { grp.position.y += Math.sin(t * 40) * 0.01; bleed(grp.localToWorld(new THREE.Vector3(0, 0.38, 0.2)), new THREE.Vector3(0, -1, 0), 2, 1.2, 0.6); }
     if (k.stage === 2 && k.t > 1.55) {                              // pulled out: a hole straight through
       k.stage = 3; grp.remove(k.blade); k.blade = null; play(splatBuf, 2.5, 1.3);
