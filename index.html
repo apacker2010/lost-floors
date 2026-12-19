@@ -984,11 +984,14 @@ const screenSplatTex = [3, 9, 21].map(s => canvasTex(256, 256, (g, w, h) => {   
 const screenSplats = [0, 1, 2, 3].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: screenSplatTex[0], transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false })); m.renderOrder = 997; m.visible = false; camera.add(m); return { m, t: 9 }; });
 function screenSplash(strength = 1) {
   if (!GORE) return;
+  if (state === 'hunt' || state === 'huntover') redVeil.material.opacity = Math.max(redVeil.material.opacity, 0.22 * strength);   // a red flash
   const s = screenSplats.reduce((a, b) => b.t > a.t ? b : a); s.t = 0; s.k = strength;
   s.m.material.map = screenSplatTex[Math.floor(Math.random() * 3)]; s.m.visible = true;
   s.m.position.set((Math.random() - 0.5) * 0.26, (Math.random() - 0.3) * 0.16, -0.22); s.m.rotation.z = Math.random() * 0.6 - 0.3; s.m.scale.setScalar((0.13 + Math.random() * 0.08) * (0.7 + strength * 0.4));
 }
 function updateScreenSplats(dt) {
+  if ((state === 'hunt' || state === 'huntover') && redVeil.material.opacity > 0) redVeil.material.opacity = Math.max(0, redVeil.material.opacity - dt * 0.35);
+  if (streaks.length) updateStreaks(dt);
   for (const s of screenSplats) { if (s.t > 6) continue; s.t += dt;
     s.m.material.opacity = s.t < 1 ? 0.9 : Math.max(0, 0.9 - (s.t - 1) / 1.8); s.m.position.y -= dt * 0.006 * Math.min(1, s.t);
     if (s.m.material.opacity <= 0) s.m.visible = false; }
@@ -1003,7 +1006,7 @@ function updateCorpses(dt) {
     if (fade <= 0) hunt.corpses.splice(i, 1); }
 }
 function growPool(m, size, dur = 4) { m.scale.setScalar(size * 0.15); growingPools.push({ m, size, t: 0, dur }); return m; }
-function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; d.wall = null; } for (const w of wallSplats) w.visible = false; hunt.corpses.length = 0; for (const c of chunkData) { c.p.set(0, -10, 0); c.live = false; } growingPools.length = 0; }
+function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; d.wall = null; } for (const w of wallSplats) w.visible = false; hunt.corpses.length = 0; streaks.length = 0; for (const c of chunkData) { c.p.set(0, -10, 0); c.live = false; } growingPools.length = 0; }
 
 function addGoreDecor() {
   if (!GORE) return;
@@ -3252,7 +3255,7 @@ function updateHuntKill(dt) {
     g.legL.rotation.x = Math.sin(t * 22) * 0.9; g.legR.rotation.x = -Math.sin(t * 22) * 0.9;
     g.armL.rotation.x = -1 + Math.sin(t * 18) * 0.6; g.armR.rotation.x = -1 - Math.sin(t * 18) * 0.6;
     const chest = grp.localToWorld(new THREE.Vector3(0, 0.45, 0.2));
-    if (k.stage === 0 && k.t > 0.3) { k.stage = 1; screenSplash(0.8); play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
+    if (k.stage === 0 && k.t > 0.3) { k.stage = 1; screenSplash(0.8); woundAt(grp, new THREE.Vector3(0.02, 0.45, 0.165), new THREE.Vector3(0, 0, 1), 0.05, 0.06, 0.4, 2); play(splatBuf, 2, 0.9); bleed(chest, new THREE.Vector3(-tmpV.x, 0.5, -tmpV.z), 60, 3.5, 1.5); }
     if (GORE && k.stage === 1 && k.t > 0.95) {
       k.stage = 2; play(splatBuf, 3, 0.7); play(squealBuf, 1.4, 1.3);
       const side = new THREE.Vector3(-tmpV.z, 0, tmpV.x).multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6);
@@ -3346,15 +3349,15 @@ function updateWeaponKill(k, dt) {
   wriggle(k.stage ? 0.35 : 1);
   if (k.style === 'rake') {   // the Stalker: two claw rakes open its front, its guts fall out, then the head comes off
     const rake = (n, ang) => { screenSplash(0.8); play(slashBuf, 2.2, 1.2 + n * 0.15); play(splatBuf, 2, 1.1); pulse(0.9, 100);
-      for (let i = -1; i <= 1; i++) { const gs = new THREE.Group(); gs.position.set(i * 0.05 + n * 0.02, 0.42 - n * 0.12, 0.168); gs.rotation.z = ang; grp.add(gs);
-        gs.add(part(new THREE.BoxGeometry(0.02, 0.26, 0.02), bloodWetM, 0, 0, 0)); gs.add(part(new THREE.BoxGeometry(0.009, 0.23, 0.024), mawM2, 0, 0, 0.001)); gs.add(part(new THREE.BoxGeometry(0.004, 0.2, 0.026), fleshMat, 0.004, 0, 0.001)); }
+      for (let i = -1; i <= 1; i++) { woundAt(grp, new THREE.Vector3(i * 0.05 + n * 0.02, 0.42 - n * 0.12, 0.17), new THREE.Vector3(i * 0.25, 0, 1), 0.011, 0.115, ang, 1); if (0) { const gs = new THREE.Group();
+        gs.add(part(new THREE.BoxGeometry(0.02, 0.26, 0.02), bloodWetM, 0, 0, 0)); gs.add(part(new THREE.BoxGeometry(0.009, 0.23, 0.024), mawM2, 0, 0, 0.001)); gs.add(part(new THREE.BoxGeometry(0.004, 0.2, 0.026), fleshMat, 0.004, 0, 0.001)); } }
       bleed(grp.localToWorld(new THREE.Vector3(0, 0.38, 0.2)), new THREE.Vector3(-tmpV.x + side.x * (n ? 1 : -1), 0.4, -tmpV.z + side.z * (n ? 1 : -1)), 45, 3, 1); };
     if (k.stage === 0 && k.t > 0.4) { k.stage = 1; rake(0, 0.5); }
     if (k.stage === 1 && k.t > 0.75) { k.stage = 2; rake(1, 0.3); play(squealBuf, 1.5, 1.3); }
     if (k.stage === 2 && k.t > 1.1) { k.stage = 3; play(splatBuf, 2.6, 0.7);           // the belly splits and the guts slide out and hang
       for (let s = 0; s < 2; s++) { const pts = [new THREE.Vector3((s - 0.5) * 0.07, 0.27, 0.16)]; for (let j = 1; j < 11; j++) pts.push(pts[j - 1].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.1, -0.075, 0.035 + (Math.random() - 0.5) * 0.04)));
         grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 50, 0.032 - s * 0.006, 8), gutMat)); }
-      grp.add(part(new THREE.SphereGeometry(0.07, 12, 8), mawM2, 0, 0.28, 0.14, 1.3, 0.8, 0.4)); }
+      woundAt(grp, new THREE.Vector3(0, 0.27, 0.17), new THREE.Vector3(0, -0.2, 1), 0.075, 0.05, 0, 3); }
     if (k.stage >= 3) bleed(grp.localToWorld(new THREE.Vector3(0, 0.2, 0.2)), new THREE.Vector3(0, -1, 0), 2, 1, 0.5);
     if (k.stage === 3 && k.t > 1.45) { k.stage = 3.5; play(splatBuf, 3, 0.7); play(crackBuf, 2, 0.9); huntDetach(g.head, side.clone().multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6).setY(3)); neckStump(grp); }
     if (k.stage === 3.5) spurt(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3.2);
@@ -3378,7 +3381,7 @@ function updateWeaponKill(k, dt) {
       if (k.stage === 1 && grow >= 1) k.stage = 2;
       if (k.stage === 2) { grp.position.y += Math.min(0.22, (k.t - 0.5) * 0.8); grp.rotation.z = Math.sin(t * 45) * 0.08; }   // lifted high, jerking
       if (k.stage === 2 && k.t > 1.65) { k.stage = 3; play(splatBuf, 2.5, 1.2);         // pulled off the spikes: holes all the way through
-        for (const s of k.spikes) { grp.remove(s.sp); const h = part(new THREE.CircleGeometry(0.03, 10), mawM2, 0, 0, 0); h.position.copy(C).addScaledVector(s.dir, 0.19); h.lookAt(grp.localToWorld(C.clone().addScaledVector(s.dir, 1))); grp.add(h); }
+        for (const s of k.spikes) { grp.remove(s.sp); woundAt(grp, C.clone().addScaledVector(s.dir, 0.185), s.dir, 0.024, 0.024, 0, 1); }
         k.spikes = null; }
     }
     return;
@@ -3411,13 +3414,33 @@ function updateWeaponKill(k, dt) {
     if (k.stage === 2) { grp.position.y += Math.sin(t * 40) * 0.01; bleed(grp.localToWorld(new THREE.Vector3(0, 0.38, 0.2)), new THREE.Vector3(0, -1, 0), 2, 1.2, 0.6); }
     if (k.stage === 2 && k.t > 1.55) {                              // pulled out: a hole straight through
       k.stage = 3; grp.remove(k.blade); k.blade = null; play(splatBuf, 2.5, 1.3);
-      for (const z of [0.2, -0.19]) { const h = part(new THREE.CircleGeometry(0.035, 12), mawM2, 0, 0.42, z * 0.85); if (z < 0) h.rotation.y = Math.PI; grp.add(h); }
+      for (const z of [1, -1]) woundAt(grp, new THREE.Vector3(0, 0.42, z * 0.168), new THREE.Vector3(0, 0, z), 0.04, 0.05, 0, 2);
       bleed(grp.localToWorld(new THREE.Vector3(0, 0.42, 0.2)), new THREE.Vector3(-tmpV.x, 0, -tmpV.z), 40, 2.5, 0.7);
     }
   }
 }
 const bladeM = new THREE.MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.22, metalness: 0.35 });
 const mawM2 = new THREE.MeshBasicMaterial({ color: 0x1a0000, side: THREE.DoubleSide });
+// a real-looking wound on a body (local coords): a wet bloody rim, raw meat inside, a black deep middle, and blood that runs down the fur
+const rawMeatTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#8a1a1a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '200,80,80' : '60,0,0'},${0.3 + Math.random() * 0.4})`; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 2 + Math.random() * 9, 1 + Math.random() * 4, Math.random() * 3, 0, 7); g.fill(); }
+  g.strokeStyle = 'rgba(240,210,190,0.5)'; for (let i = 0; i < 8; i++) { g.lineWidth = 1 + Math.random() * 2; g.beginPath(); g.moveTo(Math.random() * w, Math.random() * h); g.lineTo(Math.random() * w, Math.random() * h); g.stroke(); } });   // fat and gristle
+const rawMeatM = new THREE.MeshPhysicalMaterial({ map: rawMeatTex, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
+const streaks = [], streakGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, -0.5, 0);
+const squelchBuf = noiseBuffer(0.55, (t, w, brown) => (brown * 9 * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * (38 + Math.sin(t * 29) * 14))) + w * 0.25 * Math.exp(-t * 30)) * Math.exp(-t * 5.5));
+function woundAt(grp, pos, normal, w, h, rot = 0, runs = 2) {
+  if (!GORE) return;
+  const wd = new THREE.Group(); wd.position.copy(pos); wd.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal.clone().normalize()); wd.rotateZ(rot); grp.add(wd);
+  wd.add(part(new THREE.SphereGeometry(1, 12, 8), bloodWetM, 0, 0, -0.004, w * 1.5, h * 1.25, 0.012));
+  wd.add(part(new THREE.SphereGeometry(1, 12, 8), rawMeatM, 0, 0, -0.002, w * 1.05, h * 0.98, 0.012));
+  wd.add(part(new THREE.SphereGeometry(1, 10, 6), mawM2, 0, 0, 0.002, w * 0.5, h * 0.75, 0.008));
+  for (let i = 0; i < 2; i++) { const fl = part(new THREE.SphereGeometry(1, 6, 4), rawMeatM, (i ? 1 : -1) * w * 0.9, (Math.random() - 0.5) * h, 0.004, w * 0.35, h * 0.45, 0.006); fl.rotation.z = (Math.random() - 0.5); wd.add(fl); }   // torn flaps
+  wd.updateMatrix(); const bottom = new THREE.Vector3(0, -h, 0.004).applyMatrix4(wd.matrix);
+  for (let i = 0; i < runs; i++) { const s = new THREE.Mesh(streakGeo, bloodWetM); s.position.copy(bottom).add(new THREE.Vector3((Math.random() - 0.5) * w * 2, 0, 0)).addScaledVector(normal, 0.003); s.scale.set(0.006 + Math.random() * 0.008, 0.001, 0.004); grp.add(s);
+    streaks.push({ s, L: 0.08 + Math.random() * 0.14, t: 0, dur: 1.2 + Math.random() * 2 }); }
+  play(squelchBuf, 1.6, 0.8 + Math.random() * 0.5);
+}
+function updateStreaks(dt) { for (let i = streaks.length - 1; i >= 0; i--) { const s = streaks[i]; s.t += dt; s.s.scale.y = s.L * Math.min(1, s.t / s.dur) ** 0.6; if (s.t >= s.dur) streaks.splice(i, 1); } }
 function updateHuntGibs(dt) {
   for (const gib of hunt.gibs) {
     if (gib.held) { if (GORE && Math.random() < 0.3) bleed(gib.obj.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, -1, 0), 1, 0.6, 0.4); continue; }
