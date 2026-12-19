@@ -1236,87 +1236,169 @@ function buildLevel(theme = 'backrooms') {
   monster.mode = 'wander'; monster.path = []; monster.lastSeen = null; monster.lostTimer = 0; monster.target = null;
   level.add(monster.group);
 
-  keysHave = 0; stamina = 100; battery = 100; flashlightOn = true; exhausted = false; roundTime = 0;
+  keysHave = 0; stamina = 100; battery = 100; flashlightOn = true; exhausted = false; roundTime = 0; monster.shriekAt = 0;
 }
 
-// ---------- Monster ("The Hum"): a far-too-tall, starved human figure ----------
-const MONSTER_SKIN = 0x5e5952;   // ashen grey
-const skinTex = canvasTex(256, 256, (g, w, h) => {
-  g.fillStyle = '#a49e92'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '120,110,100' : '170,160,150'},0.18)`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, rnd(8, 30), 0, 7); g.fill(); }
-  g.strokeStyle = 'rgba(70,80,110,0.35)'; g.lineWidth = 1.2;            // veins
-  for (let i = 0; i < 18; i++) { let x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 8; k++) { x += rnd(-14, 14); y += rnd(6, 18); g.lineTo(x, y); } g.stroke(); }
-  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(60,50,45,${Math.random() * 0.12})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+// ---------- Monster ("The Hum"): a far-too-tall, starved, hunched thing with an unhinged jaw ----------
+const MONSTER_SKIN = 0x8e887c;   // tint over the flesh texture (pale, bloodless)
+// flesh: pale grey-green skin, blue and purple veins, bruises, raw sores and grime
+const skinTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#a8a596'; g.fillRect(0, 0, w, h);
+  const blob = (x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
+  for (let i = 0; i < 120; i++) blob(Math.random() * w, Math.random() * h, rnd(15, 60), `rgba(${Math.random() < 0.5 ? '130,128,108' : '178,170,152'},0.35)`);   // mottling
+  for (let i = 0; i < 18; i++) blob(Math.random() * w, Math.random() * h, rnd(14, 38), `rgba(${Math.random() < 0.5 ? '92,70,96' : '120,96,70'},0.45)`);    // bruises
+  const vein = (x, y, a, len, wd, depth) => { if (depth > 5 || len < 4) return; g.lineWidth = wd; g.beginPath(); g.moveTo(x, y);
+    let px = x, py = y; for (let k = 0; k < 6; k++) { a += rnd(-0.35, 0.35); px += Math.cos(a) * len / 6; py += Math.sin(a) * len / 6; g.lineTo(px, py); } g.stroke();
+    vein(px, py, a + rnd(-0.6, 0.6), len * 0.7, wd * 0.7, depth + 1); if (Math.random() < 0.5) vein(px, py, a + (Math.random() < 0.5 ? 1 : -1) * rnd(0.5, 1.1), len * 0.55, wd * 0.6, depth + 1); };
+  g.lineCap = 'round';
+  for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(${Math.random() < 0.6 ? '58,70,120' : '96,52,90'},${rnd(0.35, 0.6)})`; vein(Math.random() * w, Math.random() * h, rnd(0, 6.28), rnd(40, 110), rnd(1.4, 3), 0); }
+  for (let i = 0; i < 9; i++) { const x = Math.random() * w, y = Math.random() * h, r = rnd(4, 11);                                               // raw sores
+    blob(x, y, r * 2.4, 'rgba(120,40,36,0.5)'); g.fillStyle = 'rgba(96,14,12,0.9)'; g.beginPath(); g.ellipse(x, y, r, r * rnd(0.5, 1), rnd(0, 3), 0, 7); g.fill();
+    g.fillStyle = 'rgba(200,180,120,0.5)'; g.beginPath(); g.arc(x + r * 0.3, y - r * 0.2, r * 0.35, 0, 7); g.fill(); }
+  for (let i = 0; i < 6000; i++) { g.fillStyle = `rgba(50,44,36,${Math.random() * 0.14})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }   // pores and grime
 });
-const skinNormal = normalFrom(256, (g, w, h) => { for (let i = 0; i < 9000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},0.35)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, null, 2);
+const skinNormal = normalFrom(512, (g, w, h) => {
+  g.lineCap = 'round';
+  for (let i = 0; i < 70; i++) { let x = Math.random() * w, y = Math.random() * h, a = Math.random() * 6.28; g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = rnd(1.5, 3.5); g.beginPath(); g.moveTo(x, y);   // raised veins
+    for (let k = 0; k < 7; k++) { a += rnd(-0.4, 0.4); x += Math.cos(a) * 12; y += Math.sin(a) * 12; g.lineTo(x, y); } g.stroke(); }
+  for (let i = 0; i < 260; i++) { const x = Math.random() * w, y = Math.random() * h; g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + rnd(-8, 8), y + rnd(4, 10), x + rnd(-6, 6), y + rnd(12, 26)); g.stroke(); }   // wrinkles
+  for (let i = 0; i < 14000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},0.12)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+}, null, 2.4);
+const monsterTeethM = new THREE.MeshStandardMaterial({ color: 0xa89668, roughness: 0.4 });
+const monsterGumM = new THREE.MeshStandardMaterial({ color: 0x2e0806, roughness: 0.25 });
+const monsterNailM = new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.15 });
+const monsterEyeM = new THREE.MeshBasicMaterial({ color: 0xb8bc8a, fog: false });
+// a lathe from [[radius, y], ...] (bottom to top)
+const latheOf = (pts, segs = 16) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r), y)), segs);
+// a tapered, bony limb hanging down from 0 to -len: knobby joint at the top and bottom, a thin stringy middle
+function boneLimb(len, rTop, rBot, segs = 12) {
+  const pts = [];
+  for (let i = 0; i <= 14; i++) { const t = i / 14, y = -len + t * len, u = 1 - t;   // u = 0 at the top
+    let r = rTop + (rBot - rTop) * u;
+    r *= 0.82 + 0.35 * Math.exp(-((u - 0.05) ** 2) / 0.004) + 0.3 * Math.exp(-((u - 0.95) ** 2) / 0.004) + 0.12 * Math.exp(-((u - 0.3) ** 2) / 0.02);   // joints + a little sinew
+    if (i === 0 || i === 14) r *= 0.5;
+    pts.push([r, y]); }
+  return latheOf(pts, segs);
+}
+// merge a group's own meshes (not its child groups) into one mesh per material
+function mergeOwn(g) {
+  const byMat = new Map();
+  for (const o of g.children) { if (!o.isMesh) continue; o.updateMatrix();
+    const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrix);
+    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+    if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+    if (!byMat.has(o.material)) byMat.set(o.material, []); byMat.get(o.material).push([o, geo]); }
+  for (const [mat, list] of byMat) { if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map(l => l[1])); if (!merged) continue;
+    list.forEach(([o]) => g.remove(o)); g.add(new THREE.Mesh(merged, mat)); }
+}
 function makeMonster() {
   const group = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45, metalness: 0 }); // clammy
+  const skin = new THREE.MeshPhysicalMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.45 });   // clammy, wet
   const dark = new THREE.MeshBasicMaterial({ color: 0x050303 });
-  const cap = (r, len, segs = 10) => new THREE.CapsuleGeometry(r, len, 4, segs);
-  const limbPart = (r0, len) => { const geo = cap(r0, len); geo.translate(0, -len / 2 - r0 * 0.5, 0); return geo; };
-  // torso: narrow chest with ribs showing, sunken belly, bony pelvis
-  const chest = part(cap(0.17, 0.42, 12), skin, 0, 1.86, 0, 1, 1, 0.68);
-  const belly = part(cap(0.12, 0.3, 10), skin, 0, 1.48, -0.01, 1, 1, 0.75);
-  const pelvis = part(new THREE.SphereGeometry(0.16, 12, 8), skin, 0, 1.25, 0, 1.05, 0.7, 0.75);
-  group.add(chest, belly, pelvis);
-  for (let k = 0; k < 5; k++) {               // ribs
-    const rib = part(new THREE.TorusGeometry(0.148 - k * 0.006, 0.006, 4, 14, Math.PI * 0.8), skin, 0, 1.98 - k * 0.07, 0.01, 1, 1, 0.75);
-    rib.rotation.set(Math.PI / 2, 0, Math.PI * 0.05); group.add(rib);
+  // ---- torso: starved, ribs and spine showing, sunken belly, hunched forward from the hips ----
+  const hips = new THREE.Group(); hips.position.set(0, 1.2, 0); group.add(hips);
+  const spine = new THREE.Group(); spine.rotation.x = 0.42; hips.add(spine);                     // the hunch
+  const tp = []; for (let i = 0; i <= 40; i++) { const y = i / 40 * 1.05;
+    const r = y < 0.12 ? 0.105 + y * 0.3 : y < 0.35 ? 0.141 - (y - 0.12) * 0.24 : y < 0.75 ? 0.086 + (y - 0.35) * 0.29 : y < 0.92 ? 0.2 - (y - 0.75) * 0.15 : 0.175 - (y - 0.92) * 0.95;
+    tp.push([r, y]); }
+  const torso = latheOf(tp, 28), P = torso.attributes.position;
+  for (let k = 0; k < P.count; k++) {
+    const x = P.getX(k), y = P.getY(k), z = P.getZ(k), a = Math.atan2(x, z);   // a = 0 at the front
+    let s = 1;
+    if (y > 0.45 && y < 0.9) s += 0.07 * Math.pow(0.5 + 0.5 * Math.cos((y - 0.45) / 0.068 * Math.PI * 2), 6) * (Math.abs(a) < 2.4 ? 1 : 0.2);   // ribs
+    if (y > 0.18 && y < 0.45 && Math.abs(a) < 1.2) s -= 0.18 * Math.sin((y - 0.18) / 0.27 * Math.PI);   // sunken belly
+    if (Math.abs(Math.abs(a) - Math.PI) < 0.22) s += 0.12 * (0.5 + 0.5 * Math.cos(y / 0.055 * Math.PI * 2));   // spine knobs
+    if (y > 0.88 && Math.abs(Math.abs(a) - 1.57) < 0.5) s += 0.18;     // jutting collarbones / shoulder blades
+    P.setXYZ(k, x * s, y, z * s * 0.66);
   }
-  for (const sx of [-1, 1]) group.add(part(new THREE.SphereGeometry(0.06, 8, 6), skin, sx * 0.24, 2.1, 0, 1.4, 0.8, 1)); // bony shoulders
-  // neck and long skull
-  const neck = part(cap(0.05, 0.16, 8), skin, 0, 2.2, 0.02); neck.rotation.x = 0.25; group.add(neck);
-  const head = new THREE.Group(); head.position.set(0, 2.42, 0.04);
-  head.add(part(new THREE.SphereGeometry(0.15, 16, 12), skin, 0, 0.02, 0, 0.92, 1.3, 1.05));    // cranium
-  head.add(part(new THREE.SphereGeometry(0.09, 12, 8), skin, 0, -0.12, 0.05, 0.85, 0.9, 1));     // jaw
-  head.add(part(new THREE.SphereGeometry(0.045, 10, 8), dark, -0.055, 0.03, 0.115, 1, 1.2, 0.6), // sunken eye sockets
-           part(new THREE.SphereGeometry(0.045, 10, 8), dark, 0.055, 0.03, 0.115, 1, 1.2, 0.6));
-  const pupil = new THREE.MeshBasicMaterial({ color: 0xfff6e0, fog: false });
-  head.add(part(new THREE.SphereGeometry(0.009, 6, 4), pupil, -0.055, 0.03, 0.14), part(new THREE.SphereGeometry(0.009, 6, 4), pupil, 0.055, 0.03, 0.14));
-  head.add(part(new THREE.ConeGeometry(0.018, 0.06, 6), skin, 0, -0.03, 0.14));                  // nose ridge
-  head.add(part(new THREE.BoxGeometry(0.07, 0.006, 0.01), dark, 0, -0.12, 0.13));               // thin lipless mouth
-  for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.03, 8, 6), skin, sx * 0.135, 0, 0, 0.5, 1.2, 0.9)); // ears
-  group.add(head);
-  // arms: shoulder pivot -> upper arm -> elbow -> forearm -> hand with long fingers, hanging past the knees
+  torso.computeVertexNormals();
+  spine.add(new THREE.Mesh(torso, skin));
+  // ---- neck and head: long stringy neck, head pushed forward and low ----
+  const neckP = new THREE.Group(); neckP.position.set(0, 1.02, 0.02); neckP.rotation.x = -0.15; spine.add(neckP);
+  neckP.add(new THREE.Mesh(latheOf([[0.07, 0], [0.05, 0.05], [0.042, 0.12], [0.046, 0.2], [0.04, 0.24]], 12), skin));
+  for (const sx of [-1, 1]) { const t = part(new THREE.CylinderGeometry(0.011, 0.016, 0.24, 6), skin, sx * 0.03, 0.11, 0.025); t.rotation.z = sx * 0.12; neckP.add(t); }   // tendons
+  const head = new THREE.Group(); head.position.set(0, 0.28, 0.06); neckP.add(head);
+  const skull = new THREE.SphereGeometry(0.15, 44, 32), S = skull.attributes.position;
+  for (let k = 0; k < S.count; k++) {
+    let x = S.getX(k), y = S.getY(k), z = S.getZ(k);
+    y *= 1.3; z *= 1.12; x *= 0.92;
+    if (z > 0.05 && y > 0.02 && y < 0.09) z += 0.02 * Math.exp(-((y - 0.055) ** 2) / 0.0006);                     // heavy brow
+    if (z > 0 && y < -0.02 && y > -0.13 && Math.abs(x) > 0.05) { x *= 0.86; z *= 0.94; }                         // hollow cheeks
+    if (y < -0.1) { x *= 0.8; z *= 1.06; }                                                                        // narrow, long face
+    if (z > 0.04) { for (const sx of [-1, 1]) z -= 0.032 * Math.exp(-((x - sx * 0.05) ** 2 + (y - 0.014) ** 2 * 1.3) / 0.0008);   // eye sockets sunk deep into the skull
+      z -= 0.012 * Math.exp(-(x * x * 0.6 + (y + 0.04) ** 2) / 0.0003);                                         // the nose has rotted away
+      if (y > -0.06 && y < 0.0 && Math.abs(x) > 0.06) x *= 1 + 0.07 * Math.exp(-((y + 0.03) ** 2) / 0.0004); }   // sharp cheekbones
+    if (Math.abs(x) > 0.1 && y > 0.02 && y < 0.12) x *= 0.93;                                                   // sunken temples
+    S.setXYZ(k, x, y, z);
+  }
+  skull.computeVertexNormals();
+  head.add(new THREE.Mesh(skull, skin));
+  for (const sx of [-1, 1]) {
+    head.add(part(new THREE.SphereGeometry(0.03, 12, 8), dark, sx * 0.05, 0.014, 0.117, 1.0, 1.05, 0.75));           // deep sockets
+    head.add(part(new THREE.SphereGeometry(0.0065, 10, 8), monsterEyeM, sx * 0.05, 0.012, 0.133));                   // milky eyes that glow
+    head.add(part(new THREE.SphereGeometry(0.005, 6, 4), dark, sx * 0.009, -0.04, 0.153, 0.7, 2.2, 0.5));                      // no nose, just slits
+  }
+  // upper jaw: a mouth that runs ear to ear, gums pulled back over needle teeth
+  for (let i = 0; i < 22; i++) { const a = (i / 21 - 0.5) * 2.8, f = part(new THREE.ConeGeometry(0.0045, 0.035 + Math.random() * 0.035, 5), monsterTeethM, Math.sin(a) * 0.086, -0.1, 0.07 + Math.cos(a) * 0.08); f.rotation.set(Math.PI + 0.15 + rnd(-0.15, 0.15), 0, rnd(-0.2, 0.2)); head.add(f); }
+  head.add(part(new THREE.SphereGeometry(0.088, 14, 10), dark, 0, -0.12, 0.05, 1.02, 0.6, 1));               // the inside of the mouth
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.08, -0.02); head.add(jaw);
+  const jg = new THREE.SphereGeometry(0.1, 18, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55); jg.scale(0.85, 0.7, 1.15);
+  jaw.add(part(jg, skin, 0, -0.01, 0.05));
+  for (let i = 0; i < 14; i++) { const a = (i / 13 - 0.5) * 2.6, f = part(new THREE.ConeGeometry(0.005, 0.035 + Math.random() * 0.02, 5), monsterTeethM, Math.sin(a) * 0.075, -0.015, 0.06 + Math.cos(a) * 0.07); jaw.add(f); }
+  jaw.add(part(new THREE.SphereGeometry(0.03, 8, 6), monsterGumM, 0, -0.03, 0.06, 1, 0.4, 2));                   // tongue
+  // thin, greasy strands of hair hanging off a mostly bald scalp
+  { const hs = []; for (let i = 0; i < 46; i++) { const a = rnd(-2.4, 2.4) + Math.PI, up = rnd(0.25, 1.2), r0 = new THREE.Vector3(Math.sin(a) * Math.cos(up) * 0.138, Math.sin(up) * 0.19, Math.cos(a) * Math.cos(up) * 0.165);
+      const out = r0.clone().setY(0).normalize(), L = rnd(0.12, 0.4), pts = [r0];
+      for (let k = 1; k <= 4; k++) pts.push(r0.clone().addScaledVector(out, 0.012 * k + (k === 1 ? 0.01 : 0)).add(new THREE.Vector3(rnd(-0.01, 0.01), -L * k / 4, rnd(-0.01, 0.01))));
+      hs.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 6, rnd(0.0012, 0.0022), 3)); }
+    head.add(new THREE.Mesh(mergeGeometries(hs), new THREE.MeshStandardMaterial({ color: 0x15120e, roughness: 0.55 }))); }
+  head.userData.jaw = jaw;
+  // ---- arms: shoulder -> upper arm -> elbow -> forearm -> long hand; they hang past the knees ----
+  const makeHand = (sx) => {
+    const h = new THREE.Group();
+    h.add(part(new THREE.SphereGeometry(0.045, 12, 8), skin, 0, -0.04, 0, 0.95, 1.3, 0.42));                      // narrow palm
+    for (let f = 0; f < 4; f++) {
+      let x = (f - 1.5) * 0.022, y = -0.09, z = 0, ang = 0.15; const seg = [0.1, 0.085, 0.07];                   // three long joints per finger, curling in
+      for (let j = 0; j < 3; j++) { ang += 0.25 + f * 0.03; const L = seg[j] * (1 - Math.abs(f - 1.5) * 0.07);
+        const c = part(new THREE.CylinderGeometry(0.0065 - j * 0.0012, 0.008 - j * 0.0012, L, 6), skin, x, y - Math.cos(ang) * L / 2, z + Math.sin(ang) * L / 2); c.rotation.x = -ang; h.add(c);
+        h.add(part(new THREE.SphereGeometry(0.0085 - j * 0.0012, 6, 5), skin, x, y, z));                          // knuckle
+        y -= Math.cos(ang) * L; z += Math.sin(ang) * L; }
+      const n = part(new THREE.ConeGeometry(0.006, 0.05, 6), monsterNailM, x, y - Math.cos(ang + 0.3) * 0.022, z + Math.sin(ang + 0.3) * 0.022); n.rotation.x = Math.PI - (ang + 0.3); h.add(n);
+    }
+    const th = part(new THREE.CylinderGeometry(0.006, 0.008, 0.09, 6), skin, sx * -0.04, -0.06, 0.02); th.rotation.set(0.5, 0, sx * 0.5); h.add(th);
+    mergeDeep(h); return h;
+  };
   const makeArm = (sx) => {
-    const shoulder = new THREE.Group(); shoulder.position.set(sx * 0.27, 2.08, 0); shoulder.rotation.z = sx * 0.1;
-    shoulder.add(new THREE.Mesh(limbPart(0.04, 0.5), skin));
-    const elbow = new THREE.Group(); elbow.position.y = -0.6; shoulder.add(elbow);
-    elbow.add(part(new THREE.SphereGeometry(0.045, 8, 6), skin, 0, 0, 0));
-    elbow.add(new THREE.Mesh(limbPart(0.032, 0.52), skin));
-    const hand = new THREE.Group(); hand.position.y = -0.62; elbow.add(hand);
-    hand.add(part(new THREE.BoxGeometry(0.07, 0.1, 0.025), skin, 0, -0.04, 0));
-    for (let f = 0; f < 4; f++) { const fg = part(limbPart(0.008, 0.16), skin, -0.027 + f * 0.018, -0.09, 0); fg.rotation.x = 0.25; hand.add(fg); }
-    const thumb = part(limbPart(0.009, 0.08), skin, sx * -0.04, -0.05, 0.015); thumb.rotation.z = sx * 0.6; hand.add(thumb);
-    group.add(shoulder);
-    shoulder.userData.elbow = elbow;
+    const shoulder = new THREE.Group(); shoulder.position.set(sx * 0.21, 0.93, 0); shoulder.rotation.z = sx * 0.12; spine.add(shoulder);
+    shoulder.add(part(new THREE.SphereGeometry(0.05, 10, 8), skin, 0, 0, 0));
+    shoulder.add(new THREE.Mesh(boneLimb(0.64, 0.042, 0.034), skin));
+    const elbow = new THREE.Group(); elbow.position.y = -0.64; shoulder.add(elbow);
+    elbow.add(new THREE.Mesh(boneLimb(0.62, 0.036, 0.026), skin));
+    const hand = new THREE.Group(); hand.position.y = -0.62; hand.add(makeHand(sx)); elbow.add(hand);
+    shoulder.userData.elbow = elbow; shoulder.userData.hand = hand;
     return shoulder;
   };
   const armL = makeArm(-1), armR = makeArm(1);
-  // legs: hip pivot -> thigh -> knee -> shin -> foot
+  // ---- legs: bony, knees always a little bent; long feet with gripping toes ----
   const makeLeg = (sx) => {
-    const hip = new THREE.Group(); hip.position.set(sx * 0.11, 1.2, 0);
-    hip.add(new THREE.Mesh(limbPart(0.055, 0.5), skin));
-    const knee = new THREE.Group(); knee.position.y = -0.6; hip.add(knee);
-    knee.add(part(new THREE.SphereGeometry(0.055, 8, 6), skin, 0, 0, 0.01));
-    knee.add(new THREE.Mesh(limbPart(0.042, 0.48), skin));
-    knee.add(part(new THREE.BoxGeometry(0.08, 0.05, 0.24), skin, 0, -0.57, 0.06));
-    group.add(hip); hip.userData.knee = knee;
+    const hip = new THREE.Group(); hip.position.set(sx * 0.1, 1.2, 0); group.add(hip);
+    hip.add(new THREE.Mesh(boneLimb(0.62, 0.06, 0.042), skin));
+    const knee = new THREE.Group(); knee.position.y = -0.62; hip.add(knee);
+    knee.add(new THREE.Mesh(boneLimb(0.56, 0.046, 0.03), skin));
+    const foot = new THREE.Group(); foot.position.y = -0.56; knee.add(foot);
+    foot.add(part(new THREE.SphereGeometry(0.05, 10, 8), skin, 0, -0.01, 0.07, 0.8, 0.45, 2.2));
+    for (let t = 0; t < 4; t++) { const c = part(new THREE.CylinderGeometry(0.008, 0.01, 0.07, 6), skin, (t - 1.5) * 0.02, -0.025, 0.2); c.rotation.x = 1.75; foot.add(c);
+      const n = part(new THREE.ConeGeometry(0.006, 0.03, 5), monsterNailM, (t - 1.5) * 0.02, -0.03, 0.245); n.rotation.x = 1.9; foot.add(n); }
+    hip.userData.knee = knee; hip.userData.foot = foot;
     return hip;
   };
   const legL = makeLeg(-1), legR = makeLeg(1);
-  // a mouth that splits open when it attacks
-  const maw = new THREE.Group(); maw.position.set(0, 2.33, 0.16); maw.visible = false;
-  maw.add(part(new THREE.SphereGeometry(0.13, 12, 8), new THREE.MeshBasicMaterial({ color: 0x300000 }), 0, 0, 0, 1, 1.3, 0.5));
-  const fang = new THREE.ConeGeometry(0.012, 0.07, 5), fangMat = new THREE.MeshBasicMaterial({ color: 0xe6dcc0 });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2, f = part(fang, fangMat, Math.cos(a) * 0.1, Math.sin(a) * 0.14, 0.03);
-    f.rotation.z = a + Math.PI / 2; maw.add(f);
-  }
-  group.add(maw);
-  group.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  return { group, head, maw, skin, armL, armR, legL, legR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0 };
+  // compatibility: "maw" visible = jaw unhinged wide (attacks / kills)
+  const maw = new THREE.Group(); maw.visible = false; head.add(maw);
+  const groups = []; group.traverse(o => { if (!o.isMesh) groups.push(o); }); groups.forEach(mergeOwn);   // one mesh per material per moving part (Quest draw calls)
+  group.traverse(o => { if (o.isMesh && o.material === skin) o.castShadow = true; });   // only the body casts shadows (cheaper)
+  return { group, head, jaw, maw, skin, spine, armL, armR, legL, legR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0, twitchT: 2, twitch: 0, twitchRot: new THREE.Euler() };
 }
 const monster = makeMonster();
 
@@ -1356,6 +1438,7 @@ function updateMonster(dt, head, noise) {
   const seesPlayer = los && (dist < 6.5 || (flashlightOn && battery > 0 && dist < 15));
   const hearsPlayer = noise > 0 && dist < noise;
 
+  if (seesPlayer && monster.mode !== 'chase' && roundTime > (monster.shriekAt || 0)) { playAt(shriekBuf, mpos.clone().setY(2.2), 2.4, rnd(0.88, 1.08)); monster.shriekAt = roundTime + 12; monster.twitch = 0.5; monster.twitchRot.set(-0.5, 0, 0.9); }
   if (seesPlayer) { monster.mode = 'chase'; monster.lastSeen = head.clone(); monster.lostTimer = 0; }
   else if (hearsPlayer && monster.mode !== 'chase') { monster.mode = 'investigate'; monster.target = head.clone(); monster.path = pathTo(monster.target); }
 
@@ -1392,19 +1475,54 @@ function updateMonster(dt, head, noise) {
   return dist;
 }
 
-function animateMonster(dt, speed) {
-  monster.phase += dt * (1 + speed * 2.2);
-  monster.armL.rotation.x = Math.sin(monster.phase) * 0.35 * Math.min(1, speed);
-  monster.armR.rotation.x = -Math.sin(monster.phase) * 0.35 * Math.min(1, speed);
-  monster.head.rotation.z = Math.sin(monster.phase * 0.37) * 0.25;
-  if (state === 'play') monster.head.rotation.x = 0.3;          // head hangs forward
-  const stride = Math.min(1, speed / 2);
-  monster.legL.rotation.x = Math.sin(monster.phase) * 0.5 * stride; monster.legR.rotation.x = -Math.sin(monster.phase) * 0.5 * stride;
-  monster.legL.userData.knee.rotation.x = Math.max(0, -Math.sin(monster.phase)) * 0.8 * stride;
-  monster.legR.userData.knee.rotation.x = Math.max(0, Math.sin(monster.phase)) * 0.8 * stride;
-  monster.armL.userData.elbow.rotation.x = -0.15 - Math.max(0, Math.sin(monster.phase)) * 0.3 * stride;
-  monster.armR.userData.elbow.rotation.x = -0.15 - Math.max(0, -Math.sin(monster.phase)) * 0.3 * stride;
-  monster.group.position.y = Math.abs(Math.sin(monster.phase)) * 0.05;
+// the jaw hangs open; it unhinges wide when it attacks (maw.visible)
+function monsterJaw(dt, m = monster) {
+  const want = m.maw.visible ? 1.15 : m.mode === 'chase' ? 0.55 + Math.sin(m.phase * 3.1) * 0.12 : 0.12 + Math.max(0, Math.sin(m.phase * 0.23)) * 0.15;
+  m.jaw.rotation.x += (want - m.jaw.rotation.x) * Math.min(1, dt * 10);
+}
+function animateMonster(dt, speed, m = monster) {
+  const chase = m.mode === 'chase' && speed > 0;
+  m.phase += dt * (1 + speed * 2.0);
+  const p = m.phase, stride = Math.min(1, speed / 2.2), sp = Math.sin(p);
+  // sudden twitches: the head snaps to a new angle, holds, then jerks back
+  m.twitchT -= dt;
+  if (m.twitchT <= 0) {
+    m.twitchT = chase ? rnd(0.4, 1.4) : rnd(1.2, 4.5);
+    m.twitch = rnd(0.12, 0.35);
+    m.twitchRot.set(rnd(-0.35, 0.25), rnd(-0.6, 0.6), (Math.random() < 0.5 ? -1 : 1) * rnd(0.3, Math.random() < 0.25 ? 1.4 : 0.7));
+    if (m === monster && state === 'play' && Math.random() < 0.6) playAt(crackBuf, m.group.position.clone().setY(2.3), 0.9, rnd(0.8, 1.3));
+  }
+  let tx = 0, ty = 0, tz = Math.sin(p * 0.37) * 0.15;
+  if (m.twitch > 0) { m.twitch -= dt; tx = m.twitchRot.x; ty = m.twitchRot.y; tz = m.twitchRot.z; }
+  const snap = m.twitch > 0 ? 1 : Math.min(1, dt * 3);          // twitches are instant, the way back is slow
+  if (state === 'play') tx += chase ? -0.45 : -0.1;               // stares up at you from its hunch
+  m.head.rotation.x += (tx - m.head.rotation.x) * snap;
+  m.head.rotation.y += (ty - m.head.rotation.y) * snap;
+  m.head.rotation.z += (tz + Math.sin(p * 23) * 0.015 - m.head.rotation.z) * snap;
+  monsterJaw(dt, m);
+  // the spine: hunched, deeper when it runs, slow ragged breathing
+  m.spine.rotation.x = 0.42 + (chase ? 0.28 : 0) + Math.sin(p * 0.6 + 1) * 0.03;
+  m.spine.rotation.y = sp * 0.12 * stride;
+  // arms: dangle and swing when walking, reach for you when it chases, fingers never still
+  for (const [arm, s] of [[m.armL, 1], [m.armR, -1]]) {
+    const hang = -m.spine.rotation.x;                             // straight down whatever the hunch
+    const want = chase ? hang - 0.95 + Math.sin(p * 1.7 + s) * 0.15 : hang + s * sp * 0.4 * stride;
+    arm.rotation.x += (want - arm.rotation.x) * Math.min(1, dt * 6);
+    arm.rotation.z = s * -0.12 + (chase ? s * 0.16 : 0);
+    arm.userData.elbow.rotation.x = chase ? -0.35 - Math.max(0, Math.sin(p * 1.7 + s)) * 0.4 : -0.12 - Math.max(0, s * sp) * 0.3 * stride;
+    arm.userData.hand.rotation.x = Math.sin(p * 4.3 + s * 2) * 0.12 + (chase ? 0.5 : 0);
+    arm.userData.hand.rotation.z = Math.sin(p * 7.1 + s) * 0.08;
+  }
+  // legs: knees never straighten, a lurching, uneven gait (one leg drags)
+  const legSwing = [sp, -sp];
+  [m.legL, m.legR].forEach((leg, i) => {
+    const s = legSwing[i] * (i ? 0.75 : 1);
+    leg.rotation.x = -0.22 + s * 0.55 * stride;
+    leg.userData.knee.rotation.x = 0.42 + Math.max(0, -s) * 0.85 * stride;
+    leg.userData.foot.rotation.x = -(leg.rotation.x + leg.userData.knee.rotation.x) + 0.1;
+  });
+  m.group.position.y = -0.055 + Math.abs(sp) * 0.06 * stride;
+  m.group.rotation.z = Math.sin(p) * (0.05 + 0.04 * stride);      // sways side to side
 }
 
 // ---------- Flashlight ----------
@@ -1495,6 +1613,15 @@ function noiseBuffer(seconds, fn) {
   return b;
 }
 const growlBuf = noiseBuffer(4, (t, w, brown) => (brown * 6 + Math.sin(t * 2 * Math.PI * 48 + Math.sin(t * 3) * 4) * 0.35) * (0.6 + 0.4 * Math.sin(t * Math.PI * 1.5)));
+// a ragged scream when it spots you: detuned, distorted voices sliding up then cracking down, with breath noise
+const shriekBuf = noiseBuffer(1.7, (t, w) => {
+  const env = Math.min(1, t * 14) * Math.max(0, 1 - t / 1.7) ** 1.4;
+  const f0 = 420 + 900 * Math.sin(Math.min(1, t / 0.35) * Math.PI / 2) - 520 * Math.max(0, t - 0.6) + Math.sin(t * 47) * 40;
+  let v = 0; for (const [k, d] of [[1, 0], [1.013, 1.3], [0.497, 2.1], [2.02, 0.7]]) v += Math.sin(2 * Math.PI * f0 * k * t + d + Math.sin(t * 31 * k) * 2) / (k > 1.5 ? 3 : 1);
+  return Math.tanh((v * 0.9 + w * 0.6) * 2.2) * 0.5 * env;
+});
+// bones popping (its joints crack when it twitches)
+const crackBuf = noiseBuffer(0.25, (t, w) => { let v = 0; for (const c of [0, 0.045, 0.11]) if (t > c) v += w * Math.exp(-(t - c) * 260) * (c ? 0.6 : 1); return Math.tanh(v * 3) * 0.7; });
 const humBuf = noiseBuffer(2, (t, w) => Math.sin(t * 2 * Math.PI * 120) * 0.06 + Math.sin(t * 2 * Math.PI * 240) * 0.03 + w * 0.01);
 const stepBuf = noiseBuffer(0.12, (t, w, brown) => brown * 9 * Math.exp(-t * 40));
 const thumpBuf = noiseBuffer(0.25, (t) => Math.sin(t * 2 * Math.PI * 50) * Math.exp(-t * 18) * 0.9);
@@ -1620,6 +1747,7 @@ function updateDeath(dt) {
   const d = death; if (!d) return;
   d.t += dt;
   const m = monster.group, g = d.gopher;
+  monster.phase += dt * 3; monsterJaw(dt); monster.spine.rotation.x += (0.3 - monster.spine.rotation.x) * Math.min(1, dt * 5); monster.group.rotation.z *= 0.9;
   const inVR = renderer.xr.isPresenting;
   if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
 
@@ -2408,27 +2536,34 @@ const HUNT_TIME = 150, HUNT_HEADSTART = 8, HOWL_CD = 18, HOWL_SHOW = 4, HUNT_GOP
 const hunt = { bots: [], gibs: [], phase: 'idle', timer: 0, howlCd: 0, howlT: 0, caught: 0, distM: null, distT: 0, killing: null, lastSec: -1, heartT: 0, swipeT: 0, btnPrev: false,
   votes: [0, 0, 0, 0], myVote: -1, voteT: 0, botVotesLeft: 0, botVoteT: 0, winner: -1, goT: 0, board: null, cards: [], title: null, titleSec: -1, map: 'backrooms', prevBodyY: 0 };
 
-// the monster's hands: long grey fingers with black hooked claws
+// the monster's hands: a starved, veiny forearm, long jointed fingers that curl, black hooked nails
 function makeClaw() {
   const g = new THREE.Group();
-  const m = new THREE.MeshStandardMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, roughness: 0.45 });
-  const nail = new THREE.MeshStandardMaterial({ color: 0x15100c, roughness: 0.15 });
-  g.add(part(new THREE.SphereGeometry(0.045, 12, 8), m, 0, 0, 0.01, 1.05, 0.45, 1.1));                // palm
-  g.add(part(new THREE.CapsuleGeometry(0.03, 0.08, 4, 8), m, 0, 0.005, 0.1, 1, 1, 1).rotateX(Math.PI / 2)); // wrist
+  const m = new THREE.MeshPhysicalMaterial({ color: MONSTER_SKIN, map: skinTex, normalMap: skinNormal, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.5, clearcoat: 0.4, clearcoatRoughness: 0.35 });
+  g.add(part(new THREE.SphereGeometry(0.046, 14, 10), m, 0, 0, 0.012, 1.0, 0.42, 1.15));                       // narrow bony palm
+  const arm = boneLimb(0.3, 0.022, 0.028, 12); arm.rotateX(-Math.PI / 2); arm.translate(0, 0.004, 0.05);         // forearm back toward your elbow
+  g.add(new THREE.Mesh(arm, m));
+  const nail = new THREE.MeshStandardMaterial({ color: 0x120d0a, roughness: 0.12 });
   for (let k = 0; k < 4; k++) {
-    const x = (k - 1.5) * 0.024, len = 0.14 - Math.abs(k - 1.5) * 0.015;
-    const f = part(new THREE.CylinderGeometry(0.006, 0.01, len, 6), m, x, -0.008, -0.03 - len / 2); f.rotation.x = Math.PI / 2; g.add(f);
-    for (const kn of [0.35, 0.7]) g.add(part(new THREE.SphereGeometry(0.0095, 6, 4), m, x, -0.006, -0.03 - len * kn));   // bony knuckles
-    const c = part(new THREE.ConeGeometry(0.008, 0.075, 6), nail, x, -0.026, -0.055 - len); c.rotation.x = -Math.PI / 2 - 0.6; g.add(c);
+    let x = (k - 1.5) * 0.023, y = -0.004, z = -0.035, ang = 0.12;
+    const L = 0.165 - Math.abs(k - 1.5) * 0.02, seg = [0.42, 0.33, 0.25];
+    for (let j = 0; j < 3; j++) {
+      const len = L * seg[j], r = 0.0085 - j * 0.0015;
+      g.add(part(new THREE.SphereGeometry(r * 1.25, 7, 5), m, x, y, z));                                      // knuckle
+      const c = part(new THREE.CylinderGeometry(r * 0.8, r, len, 7), m, x, y - Math.sin(ang) * len / 2, z - Math.cos(ang) * len / 2); c.rotation.x = -Math.PI / 2 - ang; g.add(c);
+      y -= Math.sin(ang) * len; z -= Math.cos(ang) * len; ang += 0.28 + k * 0.02;
+    }
+    const c = part(new THREE.ConeGeometry(0.0065, 0.06, 6), nail, x, y - Math.sin(ang) * 0.026, z - Math.cos(ang) * 0.026); c.rotation.x = -Math.PI / 2 - ang; g.add(c);
   }
-  const th = part(new THREE.CylinderGeometry(0.007, 0.009, 0.06, 6), m, 0.05, -0.005, -0.01); th.rotation.set(Math.PI / 2, 0, -0.8); g.add(th);
-  const tc = part(new THREE.ConeGeometry(0.006, 0.04, 6), nail, 0.075, -0.012, -0.035); tc.rotation.set(-Math.PI / 2 - 0.4, 0, -0.8); g.add(tc);
+  let x = 0.048, y = -0.006, z = 0.0, ang = 0.4;                                                              // the thumb, angled in
+  for (let j = 0; j < 2; j++) { const len = 0.05; const c = part(new THREE.CylinderGeometry(0.006, 0.008, len, 6), m, x + 0.012, y - Math.sin(ang) * len / 2, z - Math.cos(ang) * len / 2); c.rotation.set(-Math.PI / 2 - ang, 0, 0); g.add(c); g.add(part(new THREE.SphereGeometry(0.009, 6, 5), m, x + 0.012, y, z)); y -= Math.sin(ang) * len; z -= Math.cos(ang) * len; ang += 0.3; x -= 0.006; }
+  const tc = part(new THREE.ConeGeometry(0.0055, 0.045, 6), nail, x + 0.012, y - Math.sin(ang) * 0.02, z - Math.cos(ang) * 0.02); tc.rotation.x = -Math.PI / 2 - ang; g.add(tc);
   mergeDeep(g);
   return g;
 }
 const huntClaws = { left: new THREE.Group(), right: new THREE.Group() }; huntClaws.left.add(makeClaw()); huntClaws.right.add(makeClaw());   // containers: setMonsterHands swaps what's inside
 paws.left.add(huntClaws.left); paws.right.add(huntClaws.right); huntClaws.left.visible = huntClaws.right.visible = false;
-const deskClaw = new THREE.Group(); deskClaw.add(makeClaw()); deskClaw.scale.setScalar(1.7); deskClaw.position.set(0.24, -0.24, -0.45); deskClaw.rotation.x = -0.35; deskClaw.visible = false; camera.add(deskClaw);
+const deskClaw = new THREE.Group(); deskClaw.add(makeClaw()); deskClaw.scale.setScalar(1.7); deskClaw.position.set(0.26, -0.3, -0.5); deskClaw.rotation.x = -0.15; deskClaw.visible = false; camera.add(deskClaw);
 function setClaws(on) {
   huntClaws.left.visible = huntClaws.right.visible = on;
   if (paws.left.children[0]) paws.left.children[0].visible = !on;
@@ -2536,22 +2671,29 @@ const mawM = new THREE.MeshBasicMaterial({ color: 0x250202 }), fangM = new THREE
 const STATUE_SCALE = 2.5;   // ~2.4 m tall
 function makeMonsterGopher(id) {
   const G = makeGopher(1), g = G.group; g.scale.setScalar(STATUE_SCALE);
-  const torso = g.children[0], { head, armL, armR } = G;
+  const torso = g.children[0], { head, armL, armR } = G, eyes = [];
   g.traverse(o => {
     if (!o.isMesh) return; const m = o.material, hex = m.color?.getHex?.();
     if (allShellMats.has(m)) { o.visible = false; return; }
     if (FURS.some(F => F.fur === m)) o.material = mangyFur;
     else if (FURS.some(F => F.body === m)) o.material = mangyBody;
     else if (FURS.some(F => F.belly === m)) o.material = rotSkinM;
-    else if (hex === 0x1a0c06 || (m.isMeshBasicMaterial && hex === 0xffffff)) o.material = redEyeM;   // red eyes
+    else if (m === GOPHER_FACE.noseM) o.material = mawM;                                              // the nose has rotted off
+    else if (hex === 0x1a0c06 || (m.isMeshBasicMaterial && hex === 0xffffff)) { o.material = redEyeM; eyes.push(o); }   // red eyes
   });
+  for (const e of eyes) { if (e.material !== redEyeM || e.scale.x < 0.5) continue;                     // shrink them into deep black sockets
+    const s = part(e.geometry, mawM, e.position.x, e.position.y, e.position.z - 0.004, e.scale.x * 1.5, e.scale.y * 1.5, e.scale.z * 0.25); e.parent.add(s); e.scale.multiplyScalar(0.6); }
   { const k = shellOwners.findIndex(o => o.group === g); if (k >= 0) shellOwners.splice(k, 1); }   // no soft fuzz on the mangy monster
   torso.scale.set(1.45, 1.12, 1.45);                       // swollen, thick body
   head.position.set(0, 0.9, 0.1); head.scale.set(1.25, 1.5, 1.4); head.rotation.set(0.3, 0, 0.32);   // stretched skull, cocked to one side
-  // a jaw that hangs open, full of fangs, and long yellow incisors
-  head.add(part(new THREE.SphereGeometry(0.085, 14, 10), mawM, 0, -0.14, 0.16, 1.25, 0.9, 0.7));
-  for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2, f = part(new THREE.ConeGeometry(0.009, 0.05, 5), fangM, Math.cos(a) * 0.085, -0.14 + Math.sin(a) * 0.065, 0.2); f.rotation.z = a + Math.PI / 2; head.add(f); }
-  for (const sx of [-1, 1]) head.add(part(new THREE.BoxGeometry(0.028, 0.15, 0.014), fangM, sx * 0.016, -0.2, 0.225));
+  // the jaw is unhinged: it hangs far too low, gums pulled back over rows of needle teeth, a long tongue lolling out
+  head.add(part(new THREE.SphereGeometry(0.085, 16, 12), mawM, 0, -0.17, 0.15, 1.2, 1.35, 0.75));
+  for (const [yy, n, up] of [[-0.11, 15, -1], [-0.235, 13, 1]]) {
+    for (let k = 0; k < n; k++) { const t = k / (n - 1), a2 = (t - 0.5) * 2.6, f = part(new THREE.ConeGeometry(0.0065, 0.04 + Math.random() * 0.035, 5), fangM, Math.sin(a2) * 0.092, yy + up * 0.018, 0.17 + Math.cos(a2) * 0.06);
+      f.rotation.x = up < 0 ? Math.PI + rnd(-0.2, 0.2) : rnd(-0.2, 0.2); f.rotation.z = rnd(-0.25, 0.25); head.add(f); }
+  }
+  for (const sx of [-1, 1]) head.add(part(new THREE.BoxGeometry(0.028, 0.15, 0.014), fangM, sx * 0.016, -0.18, 0.235));   // long yellow incisors (it was a gopher once)
+  { const tg = new THREE.CapsuleGeometry(0.03, 0.16, 4, 8); tg.translate(0, -0.08, 0); const t = new THREE.Mesh(tg, monsterGumM); t.position.set(0.02, -0.23, 0.2); t.rotation.set(0.5, 0, 0.25); t.scale.set(1.2, 1, 0.45); head.add(t); }
   // ribs showing through the rotten belly, blood, and a ridge of bone spikes down the back
   for (let k = 0; k < 4; k++) { const r = part(new THREE.TorusGeometry(0.15 - k * 0.012, 0.008, 5, 16, Math.PI * 0.7), boneMat, 0, 0.5 - k * 0.07, 0.04, 1, 1, 0.8); r.rotation.set(Math.PI / 2, 0, Math.PI * 0.15); torso.add(r); }
   for (let k = 0; k < 6; k++) torso.add(part(new THREE.SphereGeometry(0.02 + Math.random() * 0.02, 6, 4), bloodM, (Math.random() - 0.5) * 0.22, 0.2 + Math.random() * 0.4, 0.2, 1, 1.6, 0.12));
@@ -2575,7 +2717,7 @@ function makeMonsterStatue(i) {
   if (id === 'crusher') { armWeapon(G.armL, makeClaw, 1.2); armWeapon(G.armR, makeHammerHand, 1.15); g.scale.multiplyScalar(1.08); for (const sx of [-1, 1]) torso.add(part(new THREE.BoxGeometry(0.12, 0.03, 0.14), ironM, sx * 0.13, 0.66, 0)); head.add(part(new THREE.BoxGeometry(0.22, 0.04, 0.03), ironM, 0, 0.06, 0.17)); }
   if (id === 'reaper') {
     // a gopher skull in a torn black robe, holding a scythe
-    head.traverse(o => { if (!o.isMesh) return; if (o.material === redEyeM) o.material = mawM; else if (o.material !== mawM && o.material !== fangM) o.material = boneMat; });   // empty eye sockets
+    head.traverse(o => { if (!o.isMesh) return; if (o.material === redEyeM) o.material = mawM; else if (o.material !== mawM && o.material !== fangM && o.material !== monsterGumM) o.material = boneMat; });   // empty eye sockets
     for (const sx of [-1, 1]) head.add(part(new THREE.SphereGeometry(0.012, 6, 4), redEyeM, sx * 0.095, 0.035, 0.185));   // tiny red lights deep inside
     torso.visible = false;
     const pts = [[0.36, 0], [0.34, 0.15], [0.3, 0.4], [0.26, 0.62], [0.22, 0.74], [0.12, 0.8], [0.001, 0.82]].map(([r, y]) => new THREE.Vector2(r, y));
@@ -3110,7 +3252,7 @@ function updateHunt(dt) {
   // desktop claw swipe
   hunt.swipeT = Math.max(0, hunt.swipeT - dt);
   const sw = hunt.swipeT > 0 ? Math.sin((1 - hunt.swipeT / 0.25) * Math.PI) : 0;
-  deskClaw.position.set(0.24 - sw * 0.3, -0.24 + sw * 0.08, -0.45 - sw * 0.15); deskClaw.rotation.set(-0.35, sw * 0.6, sw * 0.5);
+  deskClaw.position.set(0.26 - sw * 0.3, -0.3 + sw * 0.1, -0.5 - sw * 0.15); deskClaw.rotation.set(-0.15 - sw * 0.2, sw * 0.6, sw * 0.5);
   const left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
   desktopHud.textContent = hunt.phase === 'start' ? 'Wait... the gophers are hiding' : `Gophers left ${left}/${hunt.bots.length}   Time ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}   Howl ${hunt.howlCd > 0 ? Math.ceil(hunt.howlCd) + 's' : 'READY (Q)'}   Stamina ${Math.round(stamina)}`;
   drawHuntWrist();
@@ -9092,7 +9234,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, castVote, huntHowl, huntGrab, huntRip, huntRipRelease, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
