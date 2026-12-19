@@ -1800,6 +1800,7 @@ addEventListener('keydown', (e) => {
   keysDown[e.code] = true;
   if (e.code === 'KeyF' && (state === 'play' || state === 'mine')) toggleFlashlight();
   if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
+  if (e.code === 'KeyQ' && state === 'gym') bbDeskPass();
   if (state === 'sandbox') sbKey(e.code);
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'mine') mineKey(e.code);
@@ -2697,6 +2698,7 @@ function collideCreatures(pos) {
   for (const p of net.peers.values()) if (p.g.visible) near.push(p.g.position);
   if (state === 'gun') for (const b of gg.bots) if (!b.dead) near.push(b.g.position);
   if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
+  if (state === 'gym') for (const b of bb.bots) near.push(b.g.position);
   const R2 = 0.5;
   for (const c of near) {
     if (Math.abs(c.y - rig.position.y) > 1) continue;
@@ -4000,11 +4002,10 @@ function courtLines() {
 }
 // small score displays on top of each backboard
 const scoreboard = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return { c, g: c.getContext('2d'), t }; })();
-let gymScore = 0, gymShots = 0, gymMakes = 0, gymLast = '';
 function drawScoreboard() {
   const { g, c, t } = scoreboard;
   g.fillStyle = '#050505'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#ff3a2a'; g.font = 'bold 92px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(gymScore).padStart(3, '0'), 128, 66);
+  g.fillStyle = '#ff3a2a'; g.font = 'bold 92px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 64px monospace'; g.fillStyle = '#3cff7a'; g.fillText(String(bb.home).padStart(2, '0'), 64, 66); g.fillStyle = '#888'; g.fillText('-', 128, 64); g.fillStyle = '#ff4a3a'; g.fillText(String(bb.away).padStart(2, '0'), 192, 66);
   t.needsUpdate = true; stadium.jumboDirty = true;
 }
 // LED ribbon text (scrolls round the bowl)
@@ -4355,7 +4356,6 @@ function buildGym() {
     m.userData.p = []; for (let i = 0; i < n; i++) { m.setColorAt(i, new THREE.Color(cols[i % cols.length])); m.userData.p.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3() }); }
     m.visible = false; m.frustumCulled = false; gym.add(m); stadium.confetti = m;
   }
-  drawScoreboard();
 }
 buildGym();
 rooms.gym = { x0: GX0, x1: GX1, z0: GZ0, z1: GZ1, h: GH, boxes: gymBoxes, round: BOWL };
@@ -4422,9 +4422,13 @@ function drawJumbo(t) {
   g.fillStyle = '#0e4a2a'; g.fillRect(0, 0, W, 36); g.fillStyle = '#ffd23a'; g.textAlign = 'center'; g.textBaseline = 'middle';
   fitText(g, 'LOST FLOORS ARENA  •  GOPHERS', W / 2, 19, W - 20, 24);
   const mode = stadium.jumboMode, blink = Math.floor(t * 6) % 2 === 0;
-  if (mode === 'cheer') {
+  if (mode === 'win') {
+    const home = bb.winner === 'home';
+    g.fillStyle = blink ? (home ? '#3cff7a' : '#ff6a5a') : '#ffffff'; fitText(g, home ? 'GOPHERS WIN!' : 'VISITORS WIN', W / 2, 110, W - 30, 72);
+    g.fillStyle = '#ffd23a'; fitText(g, `${bb.home} - ${bb.away}`, W / 2, 196, W - 40, 56, 'bold', 'monospace');
+  } else if (mode === 'cheer') {
     g.fillStyle = blink ? '#ffd23a' : '#ffffff'; fitText(g, stadium.cheerText, W / 2, 118, W - 30, 78);
-    g.fillStyle = '#ff4a3a'; fitText(g, `+${stadium.cheerPts}   SCORE ${gymScore}`, W / 2, 200, W - 40, 46, 'bold', 'monospace');
+    g.fillStyle = '#ff4a3a'; fitText(g, `+${stadium.cheerPts}    ${bb.home} - ${bb.away}`, W / 2, 200, W - 40, 46, 'bold', 'monospace');
   } else if (mode === 'noise') {
     g.fillStyle = blink ? '#ffffff' : '#3cff7a'; fitText(g, 'MAKE SOME', W / 2, 86, W - 40, 60); fitText(g, 'NOISE!', W / 2, 150, W - 40, 72);
     g.fillStyle = '#222'; g.fillRect(60, 200, W - 120, 26);
@@ -4433,17 +4437,17 @@ function drawJumbo(t) {
   } else if (mode === 'chant') {
     g.fillStyle = '#ffffff'; fitText(g, "LET'S GO", W / 2, 92, W - 40, 62); g.fillStyle = blink ? '#ffd23a' : '#3cff7a'; fitText(g, 'GOPHERS!', W / 2, 168, W - 40, 80);
   } else {
-    g.fillStyle = '#9fc8ff'; fitText(g, 'GOPHERS', W / 2, 60, 300, 26);
-    g.fillStyle = '#ff3a2a'; fitText(g, String(gymScore).padStart(3, '0'), W / 2, 122, W - 40, 100, 'bold', 'monospace');
-    g.fillStyle = '#ffd23a'; fitText(g, `MADE ${gymMakes} / ${gymShots} SHOTS`, W / 2, 190, W - 40, 32);
-    g.fillStyle = '#7fd0ff'; fitText(g, gymLast, W / 2, 230, W - 40, 26);
+    g.fillStyle = '#3cff7a'; fitText(g, 'GOPHERS', W / 4, 66, 200, 32); g.fillStyle = '#ff6a5a'; fitText(g, 'VISITORS', 3 * W / 4, 66, 200, 32);
+    g.fillStyle = '#ffffff'; fitText(g, String(bb.home), W / 4, 140, 200, 100, 'bold', 'monospace'); fitText(g, String(bb.away), 3 * W / 4, 140, 200, 100, 'bold', 'monospace');
+    g.fillStyle = '#555'; g.fillRect(W / 2 - 2, 50, 4, 130);
+    g.fillStyle = '#ffd23a'; fitText(g, `FIRST TO ${BB_WIN} WINS`, W / 2, 222, W - 40, 30);
   }
   tex.needsUpdate = true;
 }
 function updateArena(dt) {
   const t = timer.getElapsed();
   // how loud the crowd is: shots in the air get them going, makes blow the roof off
-  if (stadium.shotT > 0) { stadium.shotT -= dt; if (stadium.shotT <= 0 && !stadium.madeThisShot && stadium.rimHit) play(awwBuf, 0.7, 0.95 + Math.random() * 0.1); }
+  if (stadium.shotT > 0) { stadium.shotT -= dt; if (stadium.shotT <= 0 && !stadium.madeThisShot && stadium.rimHit && bb.shooter !== 'away') play(awwBuf, 0.7, 0.95 + Math.random() * 0.1); }
   stadium.cheer = Math.max(0, stadium.cheer - dt);
   stadium.chant -= dt;
   if (stadium.chant <= 0) { stadium.chant = rnd(18, 30); play(crowdClapBuf, 0.55); stadium.chantT = 2.4; if (stadium.cheer <= 0) { stadium.jumboMode = Math.random() < 0.5 ? 'chant' : 'noise'; stadium.jumboT = 4; } }
@@ -4454,6 +4458,7 @@ function updateArena(dt) {
   crowdLoop.setVolume(0.18 + stadium.hype * 0.55);
   // the big screen cycles: score, noise meter, chant
   stadium.jumboT -= dt;
+  if (stadium.jumboT <= 0 && stadium.jumboMode === 'win' && bb.phase === 'over') stadium.jumboT = 1;
   if (stadium.jumboT <= 0) { stadium.jumboMode = stadium.jumboMode === 'score' ? (Math.random() < 0.5 ? 'noise' : 'chant') : 'score'; stadium.jumboT = stadium.jumboMode === 'score' ? 9 : 4; }
   stadium.jumboRedraw -= dt;
   if (stadium.jumboRedraw <= 0 && (stadium.jumboMode !== 'score' || stadium.jumboDirty)) { drawJumbo(t); stadium.jumboRedraw = 1 / 12; stadium.jumboDirty = false; }
@@ -4508,7 +4513,7 @@ gym.add(ball.mesh);
 const pawVel = { left: [], right: [] }, pawPrev = { left: new THREE.Vector3(), right: new THREE.Vector3() };
 const avgVel = (arr) => { const v = new THREE.Vector3(); arr.forEach(a => v.add(a)); return arr.length ? v.divideScalar(arr.length) : v; };
 const clangBuf = noiseBuffer(0.6, (t) => (Math.sin(t * 2 * Math.PI * 620) + Math.sin(t * 2 * Math.PI * 1480) * 0.6) * Math.exp(-t * 7) * 0.4);
-function resetBall() { ball.held = null; ball.mesh.position.set(110, BALL_R, CZ); ball.v.set(0, 0, 0); ball.shotFrom = null; }
+function resetBall() { ball.held = null; ball.bot = null; ball.mesh.position.set(110, BALL_R, CZ); ball.v.set(0, 0, 0); ball.shotFrom = null; }
 
 function startBasketball() {
   state = 'gym'; resetBody();
@@ -4521,12 +4526,12 @@ function startBasketball() {
   stadium.hype = 0.5; stadium.cheer = 0; stadium.shotT = 0; stadium.chant = 8; stadium.jumboMode = 'chant'; stadium.jumboT = 4; stadium.jumboDirty = true;
   play(cheerBuf, 0.6);
   monster.group.position.set(9999, 0, 9999);
-  gymScore = gymShots = gymMakes = 0; gymLast = 'FIRST TO 21?'; drawScoreboard(); resetBall();
+  resetBall(); bbNewGame();
   camera.getWorldPosition(headPos);
   rig.position.x += 112.5 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(102, 0, CZ));
   else { rig.rotation.y = Math.PI / 2; yaw = Math.PI / 2; pitch = 0; }
-  showMessage(renderer.xr.isPresenting ? 'Welcome to the LOST FLOORS ARENA!\nGrab the ball with grip or trigger.\nThrow it like a real ball.' : 'Welcome to the LOST FLOORS ARENA!\nPress E to pick up the ball,\nE again to shoot.', 5, '#ffd8a0');
+  showMessage(renderer.xr.isPresenting ? '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the hoop on your right. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the right hoop. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
 }
 function leaveGym() {
   if (crowdLoop.isPlaying) crowdLoop.stop();
@@ -4536,6 +4541,7 @@ function leaveGym() {
 }
 function gymGrab(side) {
   if (ball.held || !paws[side]?.visible) return;
+  if (ball.bot) { if (bbTrySteal(paws[side].position, 0.4)) ball.held = side; return; }
   if (paws[side].position.distanceTo(ball.mesh.position) < 0.32) {
     ball.held = side; controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
   }
@@ -4544,25 +4550,27 @@ function gymRelease(side) {
   if (ball.held !== side) return;
   ball.held = null;
   ball.v.copy(avgVel(pawVel[side])).multiplyScalar(1.3);      // a little throw assist
-  ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard(); shotUp();
+  bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home';
+  ball.shotFrom = ball.mesh.position.clone(); shotUp();
 }
 function deskGrabOrThrow() {
   camera.getWorldPosition(headPos);
   if (ball.held === 'desk') {
     camera.getWorldDirection(tmpV);
     ball.held = null; ball.v.copy(tmpV).multiplyScalar(7.2); ball.v.y += 3.2;
-    ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard(); shotUp();
-  } else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) ball.held = 'desk';
+    bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home';
+    ball.shotFrom = ball.mesh.position.clone(); shotUp();
+  } else if (ball.bot) { if (bbTrySteal(headPos, 1.6)) ball.held = 'desk'; }
+  else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) { ball.held = 'desk'; bb.offense = 'home'; }
 }
 function shotUp() { if (ball.v.length() > 2) { stadium.shotT = 2.8; stadium.rimHit = false; stadium.madeThisShot = false; } }
 function scored(hoop) {
   const far = ball.shotFrom && Math.hypot(ball.shotFrom.x - hoop.rim.x, ball.shotFrom.z - hoop.rim.z) > 6.0;
   const pts = far ? 3 : 2;
-  gymScore += pts; gymMakes++; gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
-  drawScoreboard(); play(chimeBuf, 1, far ? 1.25 : 1);
-  arenaCheer(far ? 'THREE!' : ['BUCKET!', 'SWISH!', 'NICE SHOT!'][Math.floor(Math.random() * 3)], pts, far);
-  showMessage(`+${pts}`, 1.2, far ? '#7fd0ff' : '#ffd040');
+  if (bb.phase !== 'play') return;
+  play(chimeBuf, 1, far ? 1.25 : 1); stadium.madeThisShot = true;
   ball.shotFrom = null;
+  bbScored(hoop, pts);
 }
 function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
   const c = new THREE.Vector3(Math.max(x0, Math.min(p.x, x1)), Math.max(bottom, Math.min(p.y, top)), Math.max(z0, Math.min(p.z, z1)));
@@ -4576,6 +4584,7 @@ function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
 const prevP = new THREE.Vector3();
 function updateBall(dt) {
   const p = ball.mesh.position, v = ball.v;
+  if (ball.bot) return;                    // a bot is dribbling it (updateBB moves it)
   if (ball.held === 'desk') { p.copy(camera.localToWorld(new THREE.Vector3(0.1, -0.25, -0.55))); v.set(0, 0, 0); return; }
   if (ball.held) { p.copy(paws[ball.held].localToWorld(new THREE.Vector3(0, -0.15, -0.02))); v.copy(avgVel(pawVel[ball.held])); ball.mesh.rotation.y += dt; return; }
   const steps = 3, h = dt / steps;
@@ -4636,11 +4645,256 @@ function updateGym(dt) {
     if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
     pawPrev[sd].copy(paws[sd].position);
   }
+  updateBB(dt);
   updateBall(dt);
   updateArena(dt);
   camera.getWorldPosition(headPos);
   if (Math.abs(headPos.z - TZ) < 1.0 && headPos.x - GX0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `Basketball arena: E to grab / shoot · Score ${gymScore} · Made ${gymMakes}/${gymShots} · LOBBY tunnel is at the left end`;
+  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · shoot at the RIGHT hoop · LOBBY tunnel at the left end`;
+}
+
+
+// ---------- 5 v 5 ----------
+// You and 4 gopher teammates (green, the Gophers) play 5 gopher bots (red, the Visitors). Your team shoots at the
+// right-hand hoop. Bots dribble, pass, shoot, rebound, guard their player and sometimes steal. Shots get a strong
+// aim assist so scoring is easy. First team to 25 wins.
+const BB_WIN = 25;
+const bb = { bots: [], home: 0, away: 0, phase: 'play', overT: 0, offense: 'home', lastTouch: 'home', outT: 0, noCatch: 0, passTo: null, shooter: null, youHold: 0, stealCd: 0, bounceUp: true, stats: { homeGood: 0, homeMiss: 0, awayGood: 0, awayMiss: 0, steals: 0 } };
+const bbHoop = (team) => team === 'home' ? hoops[1] : hoops[0];          // the hoop a team shoots at
+const BB_TEAM = { home: { color: 0x167a3c, trim: '#ffd23a', name: 'GOPHERS' }, away: { color: 0xb8282a, trim: '#ffffff', name: 'VISITORS' } };
+function makeJersey(team, num) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#' + new THREE.Color(BB_TEAM[team].color).getHexString(); g.fillRect(0, 0, 256, 128);
+  g.fillStyle = BB_TEAM[team].trim; g.fillRect(0, 0, 256, 8); g.fillRect(0, 120, 256, 8);
+  g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const x of [64, 192]) g.fillText(String(num), x, 68);              // number on the front and the back
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.214, 0.36, 24, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
+  m.position.y = 0.37; m.scale.z = 0.88; m.rotation.y = -Math.PI / 2;     // the front number faces +z
+  return m;
+}
+function makeBBBot(team, idx) {
+  const gph = makeGopher(Math.random() < 0.4 ? 1 : 0), num = [3, 7, 11, 23, 32][idx];
+  gph.group.add(makeJersey(team, num)); gym.add(gph.group);
+  return { gph, g: gph.group, team, idx, num, speedK: 0.9 + Math.random() * 0.2, cool: 0, shootD: 4, hold: 0, shootAnim: 0, target: new THREE.Vector3() };
+}
+function bbEnsureBots() {
+  if (bb.bots.length) return;
+  for (let i = 1; i < 5; i++) bb.bots.push(makeBBBot('home', i));      // home slot 0 is you
+  for (let i = 0; i < 5; i++) bb.bots.push(makeBBBot('away', i));
+}
+const bbTeam = (team) => bb.bots.filter(b => b.team === team);
+function youPos() { camera.getWorldPosition(headPos); return new THREE.Vector3(headPos.x, 0, headPos.z); }
+function bbMark(b) {                         // the opponent this bot guards: same slot number on the other team (home slot 0 = you)
+  if (b.team === 'home') return bb.bots.find(o => o.team === 'away' && o.idx === b.idx);
+  return b.idx === 0 ? 'you' : bb.bots.find(o => o.team === 'home' && o.idx === b.idx);
+}
+const posOf = (who) => who === 'you' ? youPos() : who.g.position.clone().setY(0);
+function bbGiveBall(who, team) {             // hand the ball to a bot (or you) and make their team the offense
+  ball.held = null; ball.bot = null; ball.v.set(0, 0, 0);
+  if (who === 'you') { if (!renderer.xr.isPresenting) ball.held = 'desk'; else { ball.mesh.position.copy(youPos()).setY(1.0); } }
+  else { ball.bot = who; who.hold = 0; who.cool = rnd(0.6, 1.2); who.shootD = Math.random() < 0.3 ? rnd(6.3, 7.2) : rnd(1.8, 4.5); }
+  bb.offense = team; bb.lastTouch = team; bb.passTo = null;
+}
+function bbInbound(team, x, z) {             // a bot of that team gets the ball at (x, z)
+  const b = bbTeam(team)[team === 'home' ? 0 : 0];
+  b.g.position.set(x, 0, z); bbGiveBall(b, team);
+}
+function bbNewGame() {
+  bbEnsureBots();
+  bb.home = bb.away = 0; bb.phase = 'play'; bb.overT = 0; bb.dead = 0; bb.inbound = null;
+  const spread = (team, i) => team === 'home' ? new THREE.Vector3(110 - (i % 3) * 2.5, 0, CZ + (i - 2) * 2.2) : new THREE.Vector3(116 + (i % 3) * 2.5, 0, CZ + (i - 2) * 2.2);
+  for (const b of bb.bots) { b.g.position.copy(spread(b.team, b.idx)); b.g.rotation.y = b.team === 'home' ? Math.PI / 2 : -Math.PI / 2; }
+  bbGiveBall(bbTeam('home')[0], 'home');                                    // Gophers start with the ball
+  drawScoreboard();
+}
+function bbSpot(b, offense) {                // where a bot without the ball wants to stand
+  if (offense) {
+    const h = bbHoop(b.team), a = h.s === 1 ? 1 : -1;      // a = +1 when the hoop is on the left (x small)
+    const S = [[6.6, 0], [5.2, -4.3], [5.2, 4.3], [1.4, -4.9], [1.4, 4.9]][b.idx];
+    return new THREE.Vector3(h.rim.x + a * S[0], 0, CZ + S[1]);
+  }
+  const m = bbMark(b), mp = m ? posOf(m) : new THREE.Vector3(113, 0, CZ), own = bbHoop(b.team === 'home' ? 'away' : 'home').rim;
+  const toHoop = new THREE.Vector3(own.x - mp.x, 0, own.z - mp.z); const d = toHoop.length();
+  return mp.addScaledVector(toHoop.normalize(), Math.min(1.1, d * 0.5));
+}
+function bbMove(b, target, speed, dt) {
+  const p = b.g.position, dir = new THREE.Vector3(target.x - p.x, 0, target.z - p.z), d = dir.length();
+  const moving = d > 0.15;
+  if (moving) { dir.divideScalar(d); const s = Math.min(speed, d * 4); p.x += dir.x * s * dt; p.z += dir.z * s * dt; }
+  // keep apart from each other and from you
+  for (const o of bb.bots) if (o !== b) { const dx = p.x - o.g.position.x, dz = p.z - o.g.position.z, dd = Math.hypot(dx, dz); if (dd < 0.55 && dd > 1e-4) { p.x += dx / dd * (0.55 - dd) * 0.5; p.z += dz / dd * (0.55 - dd) * 0.5; } }
+  const yp = youPos(), dx = p.x - yp.x, dz = p.z - yp.z, dd = Math.hypot(dx, dz); if (dd < 0.55 && dd > 1e-4) { p.x += dx / dd * (0.55 - dd); p.z += dz / dd * (0.55 - dd); }
+  p.x = Math.max(COURT.x0 - 1.5, Math.min(COURT.x1 + 1.5, p.x)); p.z = Math.max(COURT.z0 - 1.2, Math.min(COURT.z1 + 1.2, p.z));
+  return moving ? Math.min(speed, d * 4) : 0;
+}
+function bbFace(b, x, z, dt) { const want = Math.atan2(x - b.g.position.x, z - b.g.position.z); let dy = want - b.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.g.rotation.y += dy * Math.min(1, dt * 8); }
+function bbHand(b) { return b.g.localToWorld(new THREE.Vector3(0.28, 0, 0.32)); }
+function bbShoot(b) {
+  const h = bbHoop(b.team), p = ball.mesh.position, start = b.g.localToWorld(new THREE.Vector3(0, 1.3 / GOPHER_SCALE, 0.25));
+  const dist = Math.hypot(h.rim.x - start.x, h.rim.z - start.z), three = dist > 6.0;
+  let near = Infinity; for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(b.g.position));
+  if (b.team === 'away') near = Math.min(near, youPos().distanceTo(b.g.position));
+  const make = Math.random() < (b.team === 'home' ? (three ? 0.5 : 0.72) : (three ? 0.36 : 0.55)) - (near < 1 ? 0.12 : 0);   // your team shoots better
+  const tgt = h.rim.clone(); tgt.y += 0.06;
+  if (!make) { const a = Math.random() * 6.28, r = rnd(0.24, 0.32); tgt.x += Math.cos(a) * r; tgt.z += Math.sin(a) * r; }
+  const T = 0.75 + dist * 0.07;
+  p.copy(start); ball.v.set((tgt.x - p.x) / T, (tgt.y - p.y) / T + 4.9 * T, (tgt.z - p.z) / T);
+  ball.bot = null; ball.shotFrom = start.clone(); bb.shooter = b.team; bb.lastTouch = b.team; bb.noCatch = 0.6; b.shootAnim = 0.5;
+  stadium.shotT = 2.8; stadium.rimHit = false; stadium.madeThisShot = false;
+  bb.stats[b.team + (make ? 'Good' : 'Miss')]++;
+}
+function bbPass(b, to) {
+  const p = ball.mesh.position, start = bbHand(b); start.y = 0.9;
+  const tp = to === 'you' ? (camera.getWorldPosition(headPos), headPos.clone().add(new THREE.Vector3(0, -0.35, 0))) : to.g.position.clone().setY(0.85);
+  const d = tp.distanceTo(start), T = 0.15 + d / 10;
+  p.copy(start); ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T);
+  ball.bot = null; bb.passTo = to; bb.lastTouch = b.team; bb.noCatch = 0.2;
+  if (to === 'you') showMessage('Pass to you!', 1, '#3cff7a');
+}
+function bbOpenMate(b) {                    // the teammate (or you) furthest from any defender, preferring ones nearer the hoop
+  const mates = [...bbTeam(b.team).filter(o => o !== b), ...(b.team === 'home' ? ['you'] : [])];
+  let best = null, bs = -Infinity;
+  for (const m of mates) {
+    const mp = posOf(m); let near = Infinity;
+    for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(mp));
+    const h = bbHoop(b.team).rim, score = near - Math.hypot(h.x - mp.x, h.z - mp.z) * 0.15 + (m === 'you' ? 1.2 : 0) + Math.random() * 0.5;
+    if (score > bs) { bs = score; best = m; }
+  }
+  return best;
+}
+function bbScored(hoop, pts) {
+  const team = hoop === hoops[1] ? 'home' : 'away';
+  bb[team] += pts; drawScoreboard();
+  if (team === 'home') arenaCheer(pts === 3 ? 'THREE!' : ['BUCKET!', 'SWISH!', 'GOPHERS SCORE!'][Math.floor(Math.random() * 3)], pts, pts === 3);
+  else { play(awwBuf, 0.6); stadium.cheerText = 'VISITORS SCORE'; }
+  showMessage(`${team === 'home' ? 'GOPHERS' : 'VISITORS'} +${pts}\n${bb.home} - ${bb.away}`, 1.6, team === 'home' ? '#3cff7a' : '#ff6a5a');
+  if (bb[team] >= BB_WIN) {
+    bb.phase = 'over'; bb.overT = 8; bb.winner = team;
+    stadium.cheer = team === 'home' ? 7 : 0; stadium.jumboMode = 'win'; stadium.jumboT = 8; stadium.jumboDirty = true;
+    if (team === 'home') { play(hornBuf, 0.6); confettiBurst(); play(cheerBuf, 1); addXP(50); setTimeout(() => showMessage(`YOU WIN ${bb.home} - ${bb.away}!\n+50 XP`, 5, '#ffd23a'), 1800); }
+    else { play(hornBuf, 0.4, 0.8); addXP(10); setTimeout(() => showMessage(`Visitors win ${bb.away} - ${bb.home}\n+10 XP for playing`, 5, '#ff8a7a'), 1800); }
+    return;
+  }
+  // the other team takes it out under the hoop that was scored on
+  const other = team === 'home' ? 'away' : 'home', h = hoop.rim;
+  bb.dead = 1.0; bb.inbound = [other, h.x + (hoop.s === 1 ? -0.6 : 0.6), CZ + 1.5];   // dead ball for a moment, then inbound
+}
+function bbAssist() {
+  // easy mode: a throw that's roughly toward the Gophers' hoop gets steered right into it
+  const h = bbHoop('home').rim, p = ball.mesh.position, v = ball.v;
+  const dx = h.x - p.x, dz = h.z - p.z, hd = Math.hypot(dx, dz), hs = Math.hypot(v.x, v.z);
+  if (hs < 1.5 || hd < 0.3 || hd > 12) return;
+  const cos = (v.x * dx + v.z * dz) / (hs * hd);
+  if (cos < Math.cos(0.55) || v.y < -0.5) return;
+  const T = Math.max(0.55, Math.min(1.6, 0.7 + hd * 0.07));
+  const ideal = new THREE.Vector3(dx / T, (h.y + 0.06 - p.y) / T + 4.9 * T, dz / T);
+  v.lerp(ideal, 0.88);
+}
+function bbUpdateBot(b, dt, t) {
+  const p = b.g.position, gph = b.gph, hasBall = ball.bot === b, offense = bb.offense === b.team;
+  let speed = 0;
+  if (bb.phase !== 'play') {                                  // after the game: winners celebrate
+    const win = bb.winner === b.team;
+    gph.armL.rotation.x = gph.armR.rotation.x = win ? -2.8 + Math.sin(t * 10 + b.idx) * 0.3 : -0.1;
+    p.y = win ? Math.abs(Math.sin(t * 7 + b.idx)) * 0.25 : 0; return;
+  }
+  const loose = !ball.bot && !ball.held;
+  if (hasBall) {
+    const h = bbHoop(b.team).rim, dist = Math.hypot(h.x - p.x, h.z - p.z);
+    b.hold += dt; b.cool -= dt;
+    const tgt = new THREE.Vector3(h.x + (h.x < 113 ? 1 : -1) * Math.min(dist, b.shootD) * 0.98, 0, CZ + (p.z - CZ) * 0.7);
+    speed = bbMove(b, dist > b.shootD ? tgt : p, 2.6 * b.speedK, dt);
+    bbFace(b, h.x, h.z, dt);
+    if (b.cool <= 0) {
+      b.cool = rnd(0.4, 0.9);
+      let near = Infinity; for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(p));
+      if (b.team === 'away') near = Math.min(near, youPos().distanceTo(p));
+      if (dist <= b.shootD + 0.3 || b.hold > 7) bbShoot(b);
+      else if ((near < 1.1 && Math.random() < 0.55) || Math.random() < 0.18) { const m = bbOpenMate(b); if (m) bbPass(b, m); }
+    }
+  } else if (loose) {
+    // nearest bot on each team goes for the loose ball, the rest get back into position
+    const bp = ball.mesh.position;
+    const mine = bbTeam(b.team).reduce((best, o) => o.g.position.distanceTo(bp) < best.g.position.distanceTo(bp) ? o : best);
+    if (mine === b && !(bb.passTo === 'you' && b.team === 'home')) speed = bbMove(b, bp, 3.6 * b.speedK, dt);
+    else speed = bbMove(b, bbSpot(b, offense), 3.0 * b.speedK, dt);
+    bbFace(b, bp.x, bp.z, dt);
+  } else {
+    speed = bbMove(b, bbSpot(b, offense), 3.0 * b.speedK, dt);
+    const bp = ball.mesh.position; bbFace(b, bp.x, bp.z, dt);
+    // defenders right on the dribbler can poke it away
+    if (!offense && ball.bot && ball.bot.team !== b.team && p.distanceTo(ball.bot.g.position) < 0.8 && Math.random() < 0.12 * dt) {
+      bbGiveBall(b, b.team); bb.stats.steals++; play(thumpBuf, 0.6, 1.4); if (b.team === 'away') stadium.hype = Math.min(stadium.hype, 0.15);
+    }
+    if (!offense && ball.held && b.team === 'away' && p.distanceTo(youPos()) < 0.75 && bb.stealCd <= 0 && Math.random() < 0.08 * dt) {
+      bbGiveBall(b, 'away'); showMessage('Stolen!', 1.2, '#ff6a5a'); bb.stealCd = 2;
+    }
+  }
+  // arms: dribbling hand, shooting arms up, defenders' arms up, running swing
+  b.shootAnim = Math.max(0, b.shootAnim - dt);
+  const sw = speed > 0.4 ? Math.sin(t * 11 + b.speedK * 9) * 0.6 : 0;
+  if (b.shootAnim > 0) gph.armL.rotation.x = gph.armR.rotation.x = -2.9;
+  else if (hasBall) { gph.armR.rotation.x = -0.9 + Math.sin(t * 9) * 0.25; gph.armL.rotation.x = -0.3 - sw * 0.5; }
+  else if (!offense && ball.bot && p.distanceTo(ball.bot.g.position) < 1.6) { gph.armL.rotation.x = -2.2; gph.armR.rotation.x = -2.0 + Math.sin(t * 7) * 0.3; }
+  else { gph.armL.rotation.x = -sw * 0.8; gph.armR.rotation.x = sw * 0.8; }
+  p.y = 0;
+}
+function updateBB(dt) {
+  const t = timer.getElapsed();
+  bb.noCatch = Math.max(0, bb.noCatch - dt); bb.stealCd = Math.max(0, bb.stealCd - dt);
+  if (bb.dead > 0) { bb.dead -= dt; bb.noCatch = Math.max(bb.noCatch, 0.05); if (bb.dead <= 0 && bb.phase === 'play' && bb.inbound) { bbInbound(...bb.inbound); bb.inbound = null; } }
+  if (bb.phase === 'over') { bb.overT -= dt; if (bb.overT <= 0) { bbNewGame(); stadium.jumboMode = 'score'; stadium.jumboT = 6; stadium.jumboDirty = true; showMessage('New game! First to 25', 2.5, '#ffd8a0'); } }
+  for (const b of bb.bots) bbUpdateBot(b, dt, t);
+  if (bb.phase !== 'play') return;
+  const bp = ball.mesh.position;
+  // a dribbling bot bounces the ball
+  if (ball.bot) {
+    const hnd = bbHand(ball.bot), ph = Math.abs(Math.sin(t * 8));
+    bp.set(hnd.x, BALL_R + ph * 0.62, hnd.z);
+    const up = Math.cos(t * 8) * Math.sin(t * 8) > 0; if (up && !bb.bounceUp && ph < 0.15) play(thumpBuf, 0.25, 1.3); bb.bounceUp = up;
+    ball.v.set(0, 0, 0);
+  }
+  if (ball.held) { bb.youHold += dt; bb.lastTouch = 'home'; bb.offense = 'home'; } else bb.youHold = 0;
+  // catching: bots grab a loose ball that comes near their chest (a pass, a rebound, or an interception)
+  if (!ball.bot && !ball.held && bb.noCatch <= 0 && bp.y < 2.0) {
+    let best = null, bd = 0.7;
+    for (const b of bb.bots) {
+      if (bb.passTo === 'you' && b.team === 'home') continue;
+      const d = Math.hypot(bp.x - b.g.position.x, bp.z - b.g.position.z) + Math.max(0, Math.abs(bp.y - 0.8) - 0.6);
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (best) { bbGiveBall(best, best.team); if (stadium.shotT > 0 && !stadium.madeThisShot) stadium.shotT = Math.min(stadium.shotT, 0.01); }
+  }
+  // a pass to you: caught automatically when it gets close
+  if (bb.passTo === 'you' && !ball.bot && !ball.held) {
+    camera.getWorldPosition(headPos);
+    if (renderer.xr.isPresenting) { for (const sd of ['right', 'left']) if (paws[sd].visible && paws[sd].position.distanceTo(bp) < 0.45) { ball.held = sd; bb.passTo = null; break; } }
+    else if (headPos.distanceTo(bp) < 1.3) { ball.held = 'desk'; bb.passTo = null; }
+    if (bp.y < 0.3) bb.passTo = null;
+  }
+  // out of bounds: a ball rolling off the court goes to the other team at the sideline
+  if (!ball.bot && !ball.held && bb.dead <= 0 && (bp.y < 0.4 || ball.v.length() < 1.5) && bp.y < 3 && (bp.x < COURT.x0 || bp.x > COURT.x1 || bp.z < COURT.z0 || bp.z > COURT.z1)) {
+    bb.outT += dt;
+    if (bb.outT > 0.8) { bb.outT = 0; const team = bb.lastTouch === 'home' ? 'away' : 'home'; bbInbound(team, Math.max(COURT.x0 + 0.5, Math.min(COURT.x1 - 0.5, bp.x)), Math.max(COURT.z0 + 0.3, Math.min(COURT.z1 - 0.3, bp.z))); showMessage(`Out of bounds\n${team === 'home' ? 'Gophers' : 'Visitors'} ball`, 1.5, '#fff'); }
+  } else bb.outT = 0;
+}
+// steal from a bot: on a computer press E next to them, in VR grab the ball out of their hands
+function bbTrySteal(fromPos, reach) {
+  if (!ball.bot || ball.bot.team === 'home' || bb.stealCd > 0) return false;
+  if (fromPos.distanceTo(ball.mesh.position) > reach) return false;
+  bb.stealCd = 0.8;
+  if (Math.random() < 0.5) { ball.bot = null; bb.offense = 'home'; bb.lastTouch = 'home'; play(thumpBuf, 0.7, 1.4); showMessage('STEAL!', 1.2, '#3cff7a'); stadium.hype = 0.9; return true; }
+  showMessage('Missed the steal', 0.9, '#ffb0a0'); return false;
+}
+function bbDeskPass() {                     // Q on a computer: pass to the teammate you're looking at most
+  if (ball.held !== 'desk') return;
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
+  let best = null, bs = 0.3;
+  for (const b of bbTeam('home')) { const d = b.g.position.clone().setY(headPos.y).sub(headPos); const s = d.normalize().dot(tmpV); if (s > bs) { bs = s; best = b; } }
+  if (!best) return;
+  const p = ball.mesh.position, tp = best.g.position.clone().setY(0.85), T = 0.15 + p.distanceTo(tp) / 10;
+  ball.held = null; ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T); bb.noCatch = 0.15; bb.passTo = best;
 }
 
 
@@ -10640,7 +10894,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, crowdU, standY, bowlD, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
