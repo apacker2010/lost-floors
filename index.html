@@ -5397,38 +5397,238 @@ const flashCoreGeo = new THREE.PlaneGeometry(0.09, 0.09).translate(0, 0, -0.012)
 const flashCoreMat = flashMat;
 
 // ----- the arena -----
+// chain-link fence texture (diamond wire), used above the arena walls
+const chainLinkMat = new THREE.MeshStandardMaterial({ color: 0x9a9da0, metalness: 0.8, roughness: 0.45, side: THREE.DoubleSide, alphaTest: 0.5, transparent: false,
+  alphaMap: (() => { const t = canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w / 2, 0); g.lineTo(w, h / 2); g.lineTo(w / 2, h); g.closePath(); g.stroke(); }); t.colorSpace = THREE.NoColorSpace; return t; })() });
 function buildArena() {
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x55575a, roughness: 0.9 }); photo(floorMat, 'asphalt_02', [11, 8], [1, 1, 1]);
   const wallMat = new THREE.MeshStandardMaterial({ color: 0x9a9690, roughness: 0.9 }); photo(wallMat, 'concrete_wall_006', [12, 1.5], [1, 1, 1]);
   surface(wallMat, 'wall', { h: 5, grime: 0.5 }); surface(floorMat, 'floor', { box: [AX0, AZ0, AX1, AZ1], grime: 0.45 });
-  const contMats = [[0x2a5a8a, 'blue_metal_plate'], [0x8a3a2a, 'rusty_metal_02'], [0x3a6a3a, 'green_metal_rust']].map(([c, id]) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.5 }); photo(m, id, [3, 1], [1, 1, 1]); return m; });
+  const contMats = [[0x2a5a8a, 'blue_metal_plate'], [0x8a3a2a, 'rusty_metal_02'], [0x3a6a3a, 'green_metal_rust']].map(([c, id]) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.5 }); photo(m, id, [3, 1], [1, 1, 1]); surface(m, 'wall', { h: 2.6, grime: 0.55 }); return m; });
   const crateMat2 = new THREE.MeshStandardMaterial({ color: 0x9a7040, roughness: 0.8 }); photo(crateMat2, 'wood_planks', [1, 1], [1.1, 1, 0.9]);
-  const barrierMat = new THREE.MeshStandardMaterial({ color: 0xb0aca4, roughness: 0.9 }); photo(barrierMat, 'concrete_floor_02', [2, 0.5], [1, 1, 1]);
+  const crateFrame = new THREE.MeshStandardMaterial({ color: 0x6e4c2a, roughness: 0.85 }); photo(crateFrame, 'wood_planks', [0.4, 0.4], [0.85, 0.75, 0.65]);
+  const barrierMat = new THREE.MeshStandardMaterial({ color: 0xb0aca4, roughness: 0.9 }); photo(barrierMat, 'concrete_floor_02', [2, 0.5], [1, 1, 1]); surface(barrierMat, 'wall', { h: 1.1, grime: 0.6 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.55, metalness: 0.8 });
+  const rustMat = new THREE.MeshStandardMaterial({ color: 0x5a3a26, roughness: 0.8, metalness: 0.5 });
+  const galvMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.45, metalness: 0.9 });
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xd8a820, roughness: 0.6 });
+  const wireMat = galvMat.clone();                               // thin wire: no shadows (too many triangles for Quest)
+  // everything that never moves is collected per material and merged at the end (few draw calls on Quest)
+  const bag = new Map();
+  const put = (mat, geo) => { if (!bag.has(mat)) bag.set(mat, []); bag.get(mat).push(geo.index ? geo.toNonIndexed() : geo); return geo; };
+  const bx = (mat, w, h, d, x, y, z, ry = 0) => put(mat, new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z));
+  const cy = (mat, r0, r1, h, x, y, z, seg = 10) => put(mat, new THREE.CylinderGeometry(r0, r1, h, seg).translate(x, y, z));
+
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(AX1 - AX0, AZ1 - AZ0), floorMat); floor.rotation.x = -Math.PI / 2; floor.position.set(ACX, 0, (AZ0 + AZ1) / 2); floor.receiveShadow = true; arena.add(floor);
-  // painted lines
-  const lineM = new THREE.MeshBasicMaterial({ color: 0xd8c040 });
+  // ----- ground paint, cracks, oil stains and puddles -----
+  const lineM = new THREE.MeshStandardMaterial({ color: 0xd8c040, roughness: 0.7, transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 });
   for (const x of [AX0 + 8, AX1 - 8]) { const l = new THREE.Mesh(new THREE.PlaneGeometry(0.15, AZ1 - AZ0), lineM); l.rotation.x = -Math.PI / 2; l.position.set(x, 0.01, (AZ0 + AZ1) / 2); arena.add(l); }
+  const hatch = (col) => canvasTex(256, 256, (g, w, h) => { g.clearRect(0, 0, w, h); g.strokeStyle = col; g.lineWidth = 22; for (let i = -w; i < w * 2; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); }
+    g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.6})`; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 10, 2 + Math.random() * 6); } }, [3, 1]);
+  for (const [x, col] of [[AX0 + 4, 'rgba(60,110,200,0.55)'], [AX1 - 4, 'rgba(200,70,55,0.55)']]) {   // team spawn zones painted on the ground
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 2.6), new THREE.MeshStandardMaterial({ map: hatch(col), transparent: true, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.011, (AZ0 + AZ1) / 2 + (x < ACX ? -6.2 : 6.2)); arena.add(m);
+  }
+  const decalTex = (draw) => { const t = canvasTex(256, 256, draw); return t; };
+  const crackTex = decalTex((g, w, h) => { g.clearRect(0, 0, w, h); g.strokeStyle = 'rgba(15,14,12,0.85)'; g.lineCap = 'round';
+    const branch = (x, y, a, len, wd) => { if (len < 8 || wd < 0.4) return; const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; g.lineWidth = wd; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
+      branch(x2, y2, a + (Math.random() - 0.5) * 0.9, len * 0.8, wd * 0.85); if (Math.random() < 0.35) branch(x2, y2, a + (Math.random() < 0.5 ? 1 : -1) * (0.5 + Math.random() * 0.6), len * 0.55, wd * 0.6); };
+    branch(10, h / 2, 0, 34, 3.2); });
+  const stainTex = decalTex((g, w, h) => { g.clearRect(0, 0, w, h); for (let i = 0; i < 9; i++) { const x = w / 2 + (Math.random() - 0.5) * 90, y = h / 2 + (Math.random() - 0.5) * 90, r = 30 + Math.random() * 60; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(8,8,10,0.55)'); gr.addColorStop(1, 'rgba(8,8,10,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); } });
+  const puddleTex = decalTex((g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = '#fff'; g.filter = 'blur(6px)'; g.beginPath();
+    for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2, r = 80 + Math.sin(a * 3 + 1) * 18 + Math.sin(a * 5) * 10; g.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r * 0.7); } g.fill(); });
+  puddleTex.colorSpace = THREE.NoColorSpace;
+  const crackMat = new THREE.MeshStandardMaterial({ map: crackTex, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3 });
+  const stainMat = new THREE.MeshStandardMaterial({ map: stainTex, transparent: true, depthWrite: false, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -3 });
+  const puddleMat = new THREE.MeshPhysicalMaterial({ color: 0x0c0d0f, alphaMap: puddleTex, transparent: true, depthWrite: false, roughness: 0.32, metalness: 0, envMapIntensity: 0.5, specularIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -4 });
+  const decal = (mat, x, z, s, ry, sz = s) => put(mat, new THREE.PlaneGeometry(s, sz).rotateX(-Math.PI / 2).rotateY(ry).translate(x, 0.013, z));
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 16; i++) decal(crackMat, AX0 + 2 + rnd() * (AX1 - AX0 - 4), AZ0 + 2 + rnd() * (AZ1 - AZ0 - 4), 2 + rnd() * 2.5, rnd() * 6.28);
+  for (let i = 0; i < 10; i++) decal(stainMat, AX0 + 3 + rnd() * (AX1 - AX0 - 6), AZ0 + 2 + rnd() * (AZ1 - AZ0 - 4), 1 + rnd() * 1.6, rnd() * 6.28);
+  for (const [x, z, s] of [[519, 12, 2.6], [527, 18.5, 3.2], [514.5, 19, 1.8], [529.5, 10.5, 2], [522, 28.4, 2.4], [522, 1.8, 2.2], [505, 11, 1.6], [539, 19, 1.7]]) decal(puddleMat, x, z, s, rnd() * 6.28, s * 0.8);
+  for (const [x, z] of [[ACX, 9], [ACX, 21]]) {                    // storm drains
+    bx(ironMat, 0.62, 0.02, 0.42, x, 0.01, z); for (let i = 0; i < 7; i++) bx(gHole, 0.5, 0.025, 0.025, x, 0.012, z - 0.15 + i * 0.05);
+  }
+
+  // ----- perimeter: precast concrete walls with pillars, a coping, then a chain-link fence and barbed wire -----
   const H = 5;
   [[ACX, AZ0, AX1 - AX0, 0], [ACX, AZ1, AX1 - AX0, Math.PI], [AX0, (AZ0 + AZ1) / 2, AZ1 - AZ0, Math.PI / 2], [AX1, (AZ0 + AZ1) / 2, AZ1 - AZ0, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, H), wallMat); m.position.set(x, H / 2, z); m.rotation.y = ry; m.receiveShadow = true; arena.add(m);
   });
-  const add = (cx, cz, w, d, h, mat) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(cx, h / 2, cz); m.castShadow = m.receiveShadow = true; arena.add(m);
-    arenaCover.push([cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, h, 0]);
+  const pillarMat = wallMat;
+  const edges = [];                                                // [x, z, along x?] points every 4 m on the wall line
+  for (let x = AX0; x <= AX1 + 0.01; x += 4) { edges.push([x, AZ0, true, 0, 1]); edges.push([x, AZ1, true, 0, -1]); }
+  for (let z = AZ0 + 3; z < AZ1 - 0.01; z += 4) { edges.push([AX0, z, false, 1, 0]); edges.push([AX1, z, false, -1, 0]); }
+  const FENCE = 2.2;
+  for (const [x, z, ax, ix, iz] of edges) {
+    const px = Math.min(AX1 - 0.2, Math.max(AX0 + 0.2, x)), pz = Math.min(AZ1 - 0.12, Math.max(AZ0 + 0.12, z));
+    bx(pillarMat, ax ? 0.45 : 0.28, H + 0.15, ax ? 0.28 : 0.45, px, (H + 0.15) / 2, pz);
+    cy(galvMat, 0.035, 0.035, FENCE, px, H + 0.15 + FENCE / 2, pz, 8);                        // fence post
+    const lean = new THREE.CylinderGeometry(0.025, 0.025, 0.55, 6).translate(0, 0.275, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(ix * 0.64, 0.77, iz * 0.64)));
+    put(galvMat, lean.translate(px, H + 0.15 + FENCE - 0.05, pz));                              // barbed-wire arm leaning inward
+  }
+  for (const [x0, z0, x1, z1] of [[AX0, AZ0, AX1, AZ0], [AX0, AZ1, AX1, AZ1], [AX0, AZ0, AX0, AZ1], [AX1, AZ0, AX1, AZ1]]) {
+    const ax = z0 === z1, len = ax ? x1 - x0 : z1 - z0, cxw = (x0 + x1) / 2, czw = (z0 + z1) / 2;
+    bx(pillarMat, ax ? len : 0.4, 0.18, ax ? 0.4 : len, cxw, H + 0.06, czw);                   // coping on top of the wall
+    for (const y of [H + 0.2, H + 0.15 + FENCE]) put(galvMat, new THREE.CylinderGeometry(0.02, 0.02, len, 6).rotateZ(ax ? Math.PI / 2 : 0).rotateX(ax ? 0 : Math.PI / 2).translate(cxw, y, czw));   // fence rails
+    const inX = x0 === AX0 && !ax ? 0.25 : x0 === AX1 && !ax ? -0.25 : 0, inZ = ax ? (z0 === AZ0 ? 0.25 : -0.25) : 0;
+    for (let k = 0; k < 3; k++) put(wireMat, new THREE.CylinderGeometry(0.004, 0.004, len, 3).rotateZ(ax ? Math.PI / 2 : 0).rotateX(ax ? 0 : Math.PI / 2).translate(cxw + inX * (k + 1) / 3, H + 0.15 + FENCE + 0.08 + k * 0.13, czw + inZ * (k + 1) / 3));   // barbed wire strands
+    const fg = new THREE.PlaneGeometry(len, FENCE), uv = fg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * len / 0.6, uv.getY(i) * FENCE / 0.6);
+    const fence = new THREE.Mesh(fg, chainLinkMat); fence.position.set(cxw, H + 0.15 + FENCE / 2, czw); fence.rotation.y = ax ? 0 : Math.PI / 2; arena.add(fence);
+    // razor wire coils along the top
+    const coils = Math.floor(len / 0.7);
+    for (let i = 0; i < coils; i++) { const t = new THREE.TorusGeometry(0.2, 0.007, 3, 7).rotateY(ax ? Math.PI / 2 : 0).rotateZ(ax ? 0.25 : 0).rotateX(ax ? 0 : 0.25);
+      put(wireMat, t.translate(ax ? x0 + 0.35 + i * 0.7 : cxw, H + 0.15 + FENCE + 0.28, ax ? czw : z0 + 0.35 + i * 0.7)); }
+  }
+
+  // ----- cover pieces: same collision boxes as before, real-looking shapes -----
+  const cover = (cx, cz, w, d, h) => arenaCover.push([cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, h, 0]);
+  const stencilTex = (txt) => canvasTex(512, 128, (g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(235,235,225,0.85)'; g.font = 'bold 64px monospace'; g.textAlign = 'center'; g.fillText(txt, w / 2, 70); g.font = 'bold 30px monospace'; g.fillText('MAX GROSS 30480 KG', w / 2, 112);
+    g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 5, 1 + Math.random() * 3); } });
+  let contN = 0;
+  const container = (cx, cz, w, d, h, mat) => {
+    cover(cx, cz, w, d, h);
+    const along = d > w, L = along ? d : w, W = along ? w : d, ry = along ? Math.PI / 2 : 0;
+    const P = (geo) => { geo.rotateY(ry).translate(cx, 0, cz); return geo; };
+    // corrugated long sides (ridges run up and down)
+    for (const s of [-1, 1]) {
+      const pts = [], per = 0.28, dep = 0.04, n = Math.floor((L - 0.32) / per);
+      const x0 = -(n * per) / 2;
+      for (let i = 0; i <= n; i++) { const x = x0 + i * per; pts.push([x, 0], [x + per * 0.18, dep], [x + per * 0.5, dep], [x + per * 0.68, 0]); }
+      const sh = new THREE.Shape(); sh.moveTo(pts[0][0], 0); pts.forEach(([x, z]) => sh.lineTo(x, z)); sh.lineTo(-x0, -0.02); sh.lineTo(x0, -0.02); sh.closePath();
+      const geo = new THREE.ExtrudeGeometry(sh, { depth: h - 0.3, bevelEnabled: false }); geo.rotateX(-Math.PI / 2);   // shape z -> -z world, extrude -> +y
+      geo.translate(0, 0.15, 0); if (s > 0) geo.rotateY(Math.PI); geo.translate(0, 0, s * (W / 2 - 0.045));
+      put(mat, P(geo));
+    }
+    // back end corrugated too, front end = doors with locking bars
+    put(mat, P(new THREE.BoxGeometry(0.05, h - 0.3, W - 0.2).translate(-L / 2 + 0.06, h / 2, 0)));
+    put(mat, P(new THREE.BoxGeometry(0.06, h - 0.3, W - 0.2).translate(L / 2 - 0.05, h / 2, 0)));
+    put(ironMat, P(new THREE.BoxGeometry(0.01, h - 0.34, 0.02).translate(L / 2 - 0.015, h / 2, 0)));                  // door seam
+    for (const zz of [-0.85, -0.55, 0.55, 0.85].map(f => f * (W / 2 - 0.1))) {
+      put(galvMat, P(new THREE.CylinderGeometry(0.022, 0.022, h - 0.2, 8).translate(L / 2 + 0.02, h / 2, zz)));       // locking bars
+      put(galvMat, P(new THREE.BoxGeometry(0.05, 0.05, 0.16).translate(L / 2 + 0.05, h * 0.45, zz + 0.07)));          // handles
+      for (const yy of [0.25, h - 0.25]) put(galvMat, P(new THREE.BoxGeometry(0.05, 0.08, 0.06).translate(L / 2 + 0.025, yy, zz)));
+    }
+    // roof, frame rails, corner posts and corner castings
+    put(mat, P(new THREE.BoxGeometry(L - 0.1, 0.06, W - 0.1).translate(0, h - 0.05, 0)));
+    for (const y of [0.08, h - 0.08]) for (const s of [-1, 1]) put(mat, P(new THREE.BoxGeometry(L, 0.16, 0.14).translate(0, y, s * (W / 2 - 0.07))));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      put(mat, P(new THREE.BoxGeometry(0.16, h, 0.16).translate(sx * (L / 2 - 0.08), h / 2, sz * (W / 2 - 0.08))));
+      for (const y of [0.09, h - 0.09]) put(rustMat, P(new THREE.BoxGeometry(0.18, 0.12, 0.18).translate(sx * (L / 2 - 0.09), y, sz * (W / 2 - 0.09))));
+    }
+    // stencilled number on both long sides
+    const txt = ['LFCU 482913 2', 'GPHR 107544 0', 'MSKU 663201 8', 'TGHU 950372 5', 'CRXU 284416 1', 'SEGU 731058 3', 'BURW 512690 7'][contN++ % 7];
+    const sm = new THREE.MeshStandardMaterial({ map: stencilTex(txt), transparent: true, depthWrite: false, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 });
+    for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(2.6, L * 0.5), 0.65), sm);
+      p.position.set(cx, h * 0.72, cz); const off = new THREE.Vector3(L * 0.18, 0, s * (W / 2 + 0.002)).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry); p.position.add(off); p.rotation.y = ry + (s < 0 ? Math.PI : 0); arena.add(p); }
+  };
+  const crate = (cx, cz, w, d, h) => {
+    cover(cx, cz, w, d, h);
+    const stack = h > 1.5 ? 2 : 1, ch = h / stack;
+    for (let k = 0; k < stack; k++) {
+      const y0 = k * ch, tw = k ? 0.06 : 0;                       // the top crate sits a little turned
+      const P = (geo) => geo.rotateY(tw).translate(cx, y0, cz);
+      put(crateMat2, P(new THREE.BoxGeometry(w - 0.06, ch - 0.06, d - 0.06).translate(0, ch / 2, 0)));
+      const t = 0.09, e = 0.025;
+      for (const sy of [t / 2, ch - t / 2]) {                      // frame boards round each face
+        for (const sz of [-1, 1]) put(crateFrame, P(new THREE.BoxGeometry(w, t, t).translate(0, sy, sz * (d / 2 - t / 2 + e))));
+        for (const sx of [-1, 1]) put(crateFrame, P(new THREE.BoxGeometry(t, t, d).translate(sx * (w / 2 - t / 2 + e), sy, 0)));
+      }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(crateFrame, P(new THREE.BoxGeometry(t, ch, t).translate(sx * (w / 2 - t / 2 + e * 0.5), ch / 2, sz * (d / 2 - t / 2 + e * 0.5))));
+      const diag = Math.hypot(w - t * 2, ch - t * 2), ang = Math.atan2(ch - t * 2, w - t * 2);
+      for (const sz of [-1, 1]) put(crateFrame, P(new THREE.BoxGeometry(diag, t * 0.8, 0.03).rotateZ(sz * ang).translate(0, ch / 2, sz * (d / 2 + e))));
+      for (const sx of [-1, 1]) put(crateFrame, P(new THREE.BoxGeometry(0.03, t * 0.8, Math.hypot(d - t * 2, ch - t * 2)).rotateX(sx * Math.atan2(ch - t * 2, d - t * 2)).translate(sx * (w / 2 + e), ch / 2, 0)));
+    }
+  };
+  const jersey = (cx, cz, w, d, h) => {                          // concrete road barrier pieces, 2 m each
+    cover(cx, cz, w, d, h);
+    const along = d > w, L = along ? d : w, W = along ? w : d, ry = along ? Math.PI / 2 : 0, hw = W / 2;
+    const prof = new THREE.Shape([[-hw, 0], [hw, 0], [hw, 0.08], [hw * 0.78, 0.3], [hw * 0.34, h - 0.02], [hw * 0.3, h], [-hw * 0.3, h], [-hw * 0.34, h - 0.02], [-hw * 0.78, 0.3], [-hw, 0.08]].map(([a, b]) => new THREE.Vector2(a, b)));
+    const n = Math.max(1, Math.round(L / 2)), seg = L / n;
+    for (let i = 0; i < n; i++) {
+      const geo = new THREE.ExtrudeGeometry(prof, { depth: seg - 0.04, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelOffset: -0.02, bevelSegments: 1 });
+      geo.translate(0, 0, -(seg - 0.04) / 2).rotateY(Math.PI / 2).translate(-L / 2 + seg * (i + 0.5), 0, 0).rotateY(ry).translate(cx, 0, cz); put(barrierMat, geo);
+      for (const s of [-1, 1]) put(yellowMat, new THREE.BoxGeometry(seg * 0.6, 0.12, 0.012).translate(-L / 2 + seg * (i + 0.5), h - 0.25, s * (hw * 0.45 + 0.004)).rotateX(0).rotateY(ry).translate(cx, 0, cz));   // reflector strip
+    }
+  };
+  const sandbags = (cx, cz, w, d, h) => {                         // a bunker of stacked sandbags
+    cover(cx, cz, w, d, h);
+    const sbMat = new THREE.MeshStandardMaterial({ color: 0x8c7b58, roughness: 1, map: canvasTex(64, 64, (g, W2, H2) => { g.fillStyle = '#b8b0a0'; g.fillRect(0, 0, W2, H2); g.strokeStyle = 'rgba(70,60,40,0.35)'; for (let i = 0; i < W2; i += 3) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, H2); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(W2, i); g.stroke(); } }, [4, 2]) });
+    const bagGeo = new THREE.SphereGeometry(1, 7, 4); bagGeo.scale(0.31, 0.085, 0.165);
+    const mats = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler();
+    const rows = Math.round(h / 0.155), per = 0.56;
+    for (let r = 0; r < rows; r++) {
+      const y = 0.08 + r * 0.155, off = r % 2 ? per / 2 : 0;
+      for (const [x0, z0, x1, z1] of [[-w / 2, -d / 2, w / 2, -d / 2], [w / 2, -d / 2, w / 2, d / 2], [w / 2, d / 2, -w / 2, d / 2], [-w / 2, d / 2, -w / 2, -d / 2]]) {
+        const len = Math.hypot(x1 - x0, z1 - z0), n = Math.floor(len / per), a = Math.atan2(z1 - z0, x1 - x0);
+        for (let i = 0; i < n; i++) { const f = (i + 0.5) / n + off / len; if (f > 1) continue;
+          const x = x0 + (x1 - x0) * f - Math.sin(a) * 0.15, z = z0 + (z1 - z0) * f + Math.cos(a) * 0.15;
+          q.setFromEuler(e3.set((Math.random() - 0.5) * 0.12, -a + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.1)); mats.push(m4.compose(new THREE.Vector3(cx + x, y, cz + z), q, new THREE.Vector3(1, 1, 1)).clone()); }
+      }
+    }
+    for (let x = -w / 2 + 0.45; x < w / 2 - 0.3; x += per) for (let z = -d / 2 + 0.45; z < d / 2 - 0.3; z += 0.34) {   // top layer over the middle
+      q.setFromEuler(e3.set(0, (Math.random() - 0.5) * 0.2, 0)); mats.push(m4.compose(new THREE.Vector3(cx + x, h - 0.03, cz + z), q, new THREE.Vector3(1, 1, 1)).clone()); }
+    const im = new THREE.InstancedMesh(bagGeo, sbMat, mats.length); mats.forEach((M, i) => im.setMatrixAt(i, M)); im.castShadow = im.receiveShadow = true; arena.add(im);
+    bx(sbMat, w - 0.5, h - 0.1, d - 0.5, cx, (h - 0.1) / 2, cz);   // fill inside so you never see through the gaps
   };
   // west half, mirrored for the east half
   const half = [[512, 6, 2.4, 6, 2.6, 'c0'], [512.5, 24, 2.4, 6, 2.6, 'c1'], [516.5, 15, 1.2, 1.2, 1.2, 'w'], [510, 15, 0.5, 4, 1.1, 'b'],
     [517, 10, 1.2, 1.2, 1.2, 'w'], [517, 20.5, 1.2, 1.2, 2.4, 'w'], [508.8, 3.5, 1.2, 1.2, 1.2, 'w'], [508.8, 26.5, 1.2, 1.2, 1.2, 'w']];
-  const mats = { c0: contMats[0], c1: contMats[1], w: crateMat2, b: barrierMat };
-  for (const [cx, cz, w, d, h, m] of half) { add(cx, cz, w, d, h, mats[m]); add(2 * ACX - cx, AZ1 - cz, w, d, h, m === 'c0' ? contMats[1] : m === 'c1' ? contMats[0] : mats[m]); }
-  add(ACX, 15, 3, 3, 1.6, contMats[2]); add(ACX, 4.5, 6, 0.5, 1.1, barrierMat); add(ACX, 25.5, 6, 0.5, 1.1, barrierMat);
-  // floodlights on poles
-  const poleM = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7, roughness: 0.5 }), lampM = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+  const make = (cx, cz, w, d, h, m) => m === 'w' ? crate(cx, cz, w, d, h) : m === 'b' ? jersey(cx, cz, w, d, h) : container(cx, cz, w, d, h, m);
+  for (const [cx, cz, w, d, h, m] of half) { make(cx, cz, w, d, h, m === 'c0' ? contMats[0] : m === 'c1' ? contMats[1] : m); make(2 * ACX - cx, AZ1 - cz, w, d, h, m === 'c0' ? contMats[1] : m === 'c1' ? contMats[0] : m); }
+  sandbags(ACX, 15, 3, 3, 1.6); jersey(ACX, 4.5, 6, 0.5, 1.1); jersey(ACX, 25.5, 6, 0.5, 1.1);
+
+  // ----- small things along the walls (solid, but out of the way) -----
+  const drumMat = new THREE.MeshStandardMaterial({ color: 0x2c4a6a, roughness: 0.55, metalness: 0.6 }); photo(drumMat, 'rusty_metal_02', [1, 1], [0.6, 0.8, 1.1], [0, 0], true);
+  const drum = (x, z, tip) => {
+    const g = tip ? new THREE.CylinderGeometry(0.29, 0.29, 0.88, 16).rotateZ(Math.PI / 2).translate(0, 0.29, 0) : new THREE.CylinderGeometry(0.29, 0.29, 0.88, 16).translate(0, 0.44, 0);
+    put(drumMat, g.translate(x, 0, z));
+    if (!tip) for (const y of [0.3, 0.6]) put(drumMat, new THREE.TorusGeometry(0.292, 0.012, 4, 18).rotateX(Math.PI / 2).translate(x, y, z));
+    arenaCover.push([x - 0.3, x + 0.3, z - 0.3, z + 0.3, tip ? 0.58 : 0.88, 0]);
+  };
+  for (const [x, z, t] of [[521.3, 0.6], [521.95, 0.55], [521.6, 1.15], [522.8, 0.7, 1]]) { drum(x, z, t); drum(2 * ACX - x, AZ1 - z, t); }
+  const pallet = (x, z, n) => {                                   // stack of wooden pallets
+    for (let k = 0; k < n; k++) { const y = k * 0.15, tw = (k % 2 ? 0.05 : -0.03);
+      for (let i = 0; i < 5; i++) put(crateFrame, new THREE.BoxGeometry(0.14, 0.022, 1.0).translate(-0.48 + i * 0.24, y + 0.135, 0).rotateY(tw).translate(x, 0, z));
+      for (const sz of [-0.42, 0, 0.42]) put(crateFrame, new THREE.BoxGeometry(1.2, 0.1, 0.1).translate(0, y + 0.07, sz).rotateY(tw).translate(x, 0, z)); }
+    arenaCover.push([x - 0.62, x + 0.62, z - 0.52, z + 0.52, n * 0.15, 0]);
+  };
+  pallet(527, 0.75, 5); pallet(2 * ACX - 527, AZ1 - 0.75, 4);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
+  const tires = (x, z, n) => { for (let k = 0; k < n; k++) put(tireMat, new THREE.TorusGeometry(0.3, 0.12, 8, 18).rotateX(Math.PI / 2).translate(x + (k % 2) * 0.04, 0.12 + k * 0.24, z)); arenaCover.push([x - 0.42, x + 0.42, z - 0.42, z + 0.42, n * 0.24, 0]); };
+  tires(534.6, 0.6, 4); tires(2 * ACX - 534.6, AZ1 - 0.6, 3);
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xff5a10, roughness: 0.6 }), coneBand = new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.4 });
+  for (const [x, z] of [[524.6, 0.6], [2 * ACX - 524.6, AZ1 - 0.6], [AX0 + 8.3, 0.6], [AX1 - 8.3, AZ1 - 0.6]]) {
+    cy(coneMat, 0.03, 0.17, 0.7, x, 0.37, z, 14); cy(coneBand, 0.085, 0.11, 0.1, x, 0.38, z, 14); bx(coneMat, 0.4, 0.03, 0.4, x, 0.015, z);
+  }
+
+  // ----- floodlights: real poles with two lamp heads, glowing lenses and faint beams -----
+  const poleM = new THREE.MeshStandardMaterial({ color: 0x4a4c4f, metalness: 0.8, roughness: 0.45 });
+  const lensM = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+  const beamM = new THREE.MeshBasicMaterial({ color: 0xffe6b0, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
   gunLamps.length = 0;
   for (const [x, z] of [[AX0 + 1, AZ0 + 1], [AX1 - 1, AZ0 + 1], [AX0 + 1, AZ1 - 1], [AX1 - 1, AZ1 - 1]]) {
-    arena.add(part(new THREE.CylinderGeometry(0.08, 0.1, 9, 8), poleM, x, 4.5, z));
-    arena.add(part(new THREE.BoxGeometry(0.9, 0.3, 0.5), lampM, x, 9, z));
+    cy(barrierMat, 0.35, 0.4, 0.4, x, 0.2, z, 12);                                      // concrete footing
+    cy(poleM, 0.09, 0.14, 9, x, 4.6, z, 12);
+    bx(poleM, 0.25, 0.4, 0.15, x + (x < ACX ? 0.2 : -0.2), 1.4, z);                       // junction box
+    const toC = Math.atan2(ACX - x, (AZ0 + AZ1) / 2 - z);
+    put(poleM, new THREE.BoxGeometry(1.3, 0.08, 0.08).rotateY(toC).translate(x, 9.05, z));   // crossbar
+    for (const s of [-0.45, 0.45]) {
+      const hx = x + Math.cos(-toC) * s, hz = z + Math.sin(-toC) * s;
+      const head = new THREE.Group(); head.position.set(hx, 9.0, hz); head.rotation.y = toC; head.rotateX(0.75);
+      const hb = new THREE.BoxGeometry(0.5, 0.36, 0.16), ln = new THREE.PlaneGeometry(0.44, 0.3);
+      head.updateMatrix(); hb.applyMatrix4(head.matrix); put(poleM, hb);
+      const lm = new THREE.Matrix4().multiplyMatrices(head.matrix, new THREE.Matrix4().makeTranslation(0, 0, 0.081)); ln.applyMatrix4(lm); put(lensM, ln);
+      const beam = new THREE.CylinderGeometry(2.6, 0.22, 9, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0, 4.6);
+      beam.applyMatrix4(head.matrix); put(beamM, beam);
+    }
     gunLamps.push(new THREE.Vector3(x, 8.6, z));
+  }
+  // merge
+  for (const [mat, geos] of bag) {
+    const merged = mergeGeometries(geos.map(g => { if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; }));
+    if (!merged) continue; const m = new THREE.Mesh(merged, mat); const glow = mat === beamM || mat === lensM || mat.transparent;
+    m.castShadow = !glow && mat !== wireMat; m.receiveShadow = !glow || mat === puddleMat || mat === crackMat || mat === stainMat; arena.add(m);
   }
   // force-field walls that hold each team in its spawn during the countdown
   const ffMat = new THREE.MeshBasicMaterial({ color: 0x60c0ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
@@ -8751,6 +8951,7 @@ function tick() {
   if (state === 'gym') updateGym(dt);
   if (state === 'sandbox') updateSandbox(dt);
   if (state === 'mine') updateMine(dt);
+  flashlight.shadow.autoUpdate = flashlight.intensity > 0.01;   // no shadow pass for a flashlight that is off
   if (state === 'gun') updateGunGame(dt);
   if (state === 'tag') updateTag(dt);
   if (state === 'chess') updateChess(dt);
