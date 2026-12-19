@@ -959,7 +959,7 @@ function makeGopher(fur = 0) {
   for (const sx of [-1, 1]) { const n = part(new THREE.SphereGeometry(0.0075, 8, 6), lid, sx * 0.012, -0.032, 0.2735, 0.65, 0.9, 0.5); n.rotation.z = sx * 0.5; head.add(n); }   // comma-shaped nostrils
   head.add(part(new THREE.BoxGeometry(0.0022, 0.016, 0.004), GOPHER_FACE.lid, 0, -0.054, 0.263));                 // the split upper lip under the nose
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
-  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0064, -0.107, 0.233); t.rotation.x = 0.12; head.add(t); }
+  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; head.add(t); }   // big teeth (Andrew)
 
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
