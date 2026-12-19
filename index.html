@@ -282,17 +282,35 @@ const glowTex = canvasTex(64, 64, (g, w, h) => {
   g.fillStyle = gr; g.fillRect(0, 0, w, h);
 });
 
-function splat(g, w, h, drips) {
-  g.fillStyle = 'rgba(0,0,0,0)'; g.clearRect(0, 0, w, h);
-  const blob = (x, y, r, a) => { g.fillStyle = `rgba(${90 + Math.random() * 50},0,0,${a})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
-  blob(w / 2, h / 2, w * 0.22, 0.9);
-  for (let i = 0; i < 40; i++) { const a = Math.random() * 7, d = Math.random() * w * 0.45; blob(w / 2 + Math.cos(a) * d, h / 2 + Math.sin(a) * d, 2 + Math.random() * w * 0.06, 0.85); }
-  if (drips) for (let i = 0; i < 7; i++) { const x = w * 0.3 + Math.random() * w * 0.4; g.fillStyle = 'rgba(100,0,0,0.85)'; g.fillRect(x, h / 2, 3 + Math.random() * 4, h * (0.2 + Math.random() * 0.3)); }
+// Blood decals: thick dark pools with a drier rim, clots, splash droplets with tails, and runs. Drawn twice from the same seed:
+// once in colour, once in grey as a height map so the blood stands up off the floor and catches the light (wet and glossy).
+function seeded(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function splat(g, w, h, drips, seed, height = false) {
+  const R = seeded(seed), col = (r, gg, b, a) => height ? `rgba(255,255,255,${a * (r < 60 ? 1 : 0.7)})` : `rgba(${r},${gg},${b},${a})`;
+  if (!height) g.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, base = w * (drips ? 0.16 : 0.2);
+  const lobe = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2, rr = r * (0.82 + R() * 0.3); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); };
+  // the main pool: overlapping lumpy lobes, a bright thin rim and a dark thick middle
+  const lobes = []; for (let i = 0; i < 9; i++) { const a = R() * 6.28, d = R() * base * 0.8; lobes.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d * (drips ? 0.6 : 1), base * (0.35 + R() * 0.55)]); }
+  for (const [x, y, r] of lobes) lobe(x, y, r * 1.06, col(110, 6, 4, 0.75));
+  for (const [x, y, r] of lobes) lobe(x, y, r * 0.9, col(78, 2, 2, 0.95));
+  for (let i = 0; i < 6; i++) { const [x, y, r] = lobes[i % lobes.length]; lobe(x + (R() - 0.5) * r, y + (R() - 0.5) * r, r * (0.15 + R() * 0.25), col(38, 0, 0, 0.9)); }   // dark clots
+  // splash: droplets thrown outward, stretched away from the middle, with little tails
+  for (let i = 0; i < 70; i++) { const a = R() * 6.28, d = base * (1 + R() * 1.25), r = 0.6 + R() * w * 0.012 * (1.6 - d / (base * 2.3));
+    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d; if (x < 3 || y < 3 || x > w - 3 || y > h - 3) continue;
+    g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = col(90, 3, 3, 0.92); g.beginPath(); g.ellipse(0, 0, r * (1.4 + R()), r, 0, 0, 7); g.fill();
+    if (R() < 0.5) { g.beginPath(); g.ellipse(-r * 2.6, 0, r * 1.3, r * 0.35, 0, 0, 7); g.fill(); } g.restore(); }
+  // a few long thrown streaks
+  for (let i = 0; i < 5; i++) { const a = R() * 6.28, d0 = base * 0.8, d1 = base * (1.6 + R() * 0.6); g.strokeStyle = col(85, 2, 2, 0.85); g.lineWidth = 1 + R() * 2.5; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * d0, cy + Math.sin(a) * d0); g.lineTo(cx + Math.cos(a) * d1, cy + Math.sin(a) * d1); g.stroke(); }
+  if (drips) for (let i = 0; i < 9; i++) { const x = cx + (R() - 0.5) * base * 2, len = h * (0.15 + R() * 0.32), wd = 1.5 + R() * 3.5;   // runs down a wall, each ending in a fat bead
+    g.fillStyle = col(80, 2, 2, 0.92); g.fillRect(x - wd / 2, cy, wd, len); g.beginPath(); g.arc(x, cy + len, wd * 0.95, 0, 7); g.fill(); }
 }
-const splatTexes = [0, 1, 2].map(() => canvasTex(128, 128, (g, w, h) => splat(g, w, h, false)));
-const smearTex = canvasTex(128, 128, (g, w, h) => splat(g, w, h, true));
-const decal = (tex) => new THREE.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-const splatMats = splatTexes.map(decal), smearMat = decal(smearTex);
+const splatTexes = [0, 1, 2].map(i => canvasTex(256, 256, (g, w, h) => splat(g, w, h, false, 11 + i * 7)));
+const splatNors = [0, 1, 2].map(i => normalFrom(256, (g, w, h) => splat(g, w, h, false, 11 + i * 7, true), null, 4));
+const smearTex = canvasTex(256, 256, (g, w, h) => splat(g, w, h, true, 5)), smearNor = normalFrom(256, (g, w, h) => splat(g, w, h, true, 5, true), null, 4);
+const decal = (tex, nor) => new THREE.MeshPhysicalMaterial({ map: tex, normalMap: nor, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+const splatMats = splatTexes.map((t, i) => decal(t, splatNors[i])), smearMat = decal(smearTex, smearNor);
 
 const wallMats = wallTexes.map(t => new THREE.MeshStandardMaterial({ map: t, normalMap: wallNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.8 }));
 const wallMat = wallMats[0];
@@ -650,8 +668,15 @@ const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
 const boneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.45 });
 const veinMat = new THREE.MeshStandardMaterial({ color: 0x4a0610, roughness: 0.25 });
 const fleshMat = new THREE.MeshStandardMaterial({ color: 0x8a1018, roughness: 0.3, emissive: 0x200004 });
-const gutMat = new THREE.MeshStandardMaterial({ color: 0xc8606a, roughness: 0.18, emissive: 0x1a0004 });
-const organMat = new THREE.MeshStandardMaterial({ color: 0x6a1a20, roughness: 0.2 });
+// guts: wet, slimy pink-grey with red and purple veins and smeared blood
+const gutTex = canvasTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#b8707a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '150,60,80' : '205,150,150'},0.35)`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 6 + Math.random() * 20, 0, 7); g.fill(); }
+  g.lineCap = 'round'; for (let i = 0; i < 40; i++) { let x = Math.random() * w, y = Math.random() * h; g.strokeStyle = `rgba(${Math.random() < 0.5 ? '110,20,50' : '90,30,90'},0.6)`; g.lineWidth = 0.8 + Math.random() * 1.6; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 18; y += (Math.random() - 0.5) * 18; g.lineTo(x, y); } g.stroke(); }
+  for (let i = 0; i < 14; i++) { g.fillStyle = 'rgba(70,0,0,0.55)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 8 + Math.random() * 24, 4 + Math.random() * 8, Math.random() * 3, 0, 7); g.fill(); }
+}, [4, 1]);
+const gutMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: gutTex, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, emissive: 0x140002 });
+const organMat = new THREE.MeshPhysicalMaterial({ color: 0x5a141a, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.1 });
 const boneGeo = new THREE.CylinderGeometry(0.014, 0.017, 0.1, 8), knobGeo = new THREE.SphereGeometry(0.026, 8, 6);
 // a torn-off end: raw meat, a broken bone sticking out and veins hanging loose. dir = which way the bone points (+1 up, -1 down)
 function makeStump(r = 0.07, dir = 1) {
@@ -673,11 +698,14 @@ function spillGuts(parent, at, dir = new THREE.Vector3(1, 0, 0)) {
   for (let s = 0; s < 2; s++) {
     const pts = []; let p = new THREE.Vector3(0, 0.05, 0), a = Math.atan2(dir.z, dir.x) + (Math.random() - 0.5) * 2;
     for (let j = 0; j < 14; j++) { pts.push(p.clone()); a += (Math.random() - 0.5) * 2.2; p = p.clone().add(new THREE.Vector3(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12)); p.y = 0.035 + Math.random() * 0.02; }
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.028 - s * 0.006, 8), gutMat));
+    const r0 = 0.028 - s * 0.006, tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, r0, 8), P = tube.attributes.position, Nn = tube.attributes.normal;
+    for (let k = 0; k < P.count; k++) { const j = Math.floor(k / 9), b = r0 * (0.28 * Math.sin(j / 90 * Math.PI * 2 * 14) - (k % 9 < 2 ? 0.25 : 0));   // bulging segments, squashed flat underneath
+      P.setXYZ(k, P.getX(k) + Nn.getX(k) * b, P.getY(k) + Nn.getY(k) * b, P.getZ(k) + Nn.getZ(k) * b); }
+    tube.computeVertexNormals(); g.add(new THREE.Mesh(tube, gutMat));
   }
   for (let k = 0; k < 3; k++) g.add(part(new THREE.SphereGeometry(0.06, 10, 8), organMat, (Math.random() - 0.5) * 0.5, 0.04, (Math.random() - 0.5) * 0.5, 1.3, 0.55, 0.9));
   for (let k = 0; k < 4; k++) { const rib = part(new THREE.TorusGeometry(0.1, 0.008, 5, 12, Math.PI * 0.7), boneMat, (Math.random() - 0.5) * 0.6, 0.02, (Math.random() - 0.5) * 0.6); rib.rotation.set(-Math.PI / 2, 0, Math.random() * 6); g.add(rib); }
-  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.017; pool.scale.setScalar(2.4); g.add(pool);
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.017; growPool(pool, 2.4); g.add(pool);
   return g;
 }
 // the body side of a torn neck: spine poking up out of the meat
@@ -871,34 +899,60 @@ function makePaw() {
 }
 
 // ---------- Gore helpers ----------
-const MAX_DROPS = 500;
-const drops = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.018, 1), new THREE.MeshStandardMaterial({ color: 0x4a0000, roughness: 0.4 }), MAX_DROPS);
+const MAX_DROPS = 700, MAX_CHUNKS = 90;
+const bloodWetM = new THREE.MeshPhysicalMaterial({ color: 0x4a0202, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.08 });
+const drops = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.008, 0), bloodWetM, MAX_DROPS);
 drops.instanceMatrix.setUsage(THREE.DynamicDrawUsage); drops.frustumCulled = false; scene.add(drops);
-const dropData = Array.from({ length: MAX_DROPS }, () => ({ p: new THREE.Vector3(0, -10, 0), v: new THREE.Vector3(), live: false }));
+const dropData = Array.from({ length: MAX_DROPS }, () => ({ p: new THREE.Vector3(0, -10, 0), v: new THREE.Vector3(), live: false, s: 1, fx: 1, fz: 1, yaw: 0 }));
 let dropNext = 0;
+// bits of meat and gristle that fly out of big wounds
+const chunkGeo = (() => { const g = new THREE.IcosahedronGeometry(0.022, 1), p = g.attributes.position; for (let k = 0; k < p.count; k++) p.setXYZ(k, p.getX(k) * (0.7 + Math.random() * 0.6), p.getY(k) * (0.5 + Math.random() * 0.5), p.getZ(k) * (0.7 + Math.random() * 0.6)); g.computeVertexNormals(); return g; })();
+const chunks = new THREE.InstancedMesh(chunkGeo, new THREE.MeshPhysicalMaterial({ color: 0x7a1410, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.2 }), MAX_CHUNKS);
+chunks.instanceMatrix.setUsage(THREE.DynamicDrawUsage); chunks.frustumCulled = false; scene.add(chunks);
+const chunkData = Array.from({ length: MAX_CHUNKS }, () => ({ p: new THREE.Vector3(0, -10, 0), v: new THREE.Vector3(), live: false, s: 1, q: new THREE.Quaternion(), spin: new THREE.Vector3() }));
+let chunkNext = 0;
 function bleed(at, dir, count, speed, spread = 1) {
   if (!GORE) return;
   for (let i = 0; i < count; i++) {
     const d = dropData[dropNext]; dropNext = (dropNext + 1) % MAX_DROPS;
-    d.p.copy(at); d.live = true;
+    d.p.copy(at); d.live = true; d.s = 0.6 + Math.random() * Math.random() * 1.9;      // mostly fine spray, a few fat drops
     d.v.set(dir.x + (Math.random() - 0.5) * spread, dir.y + (Math.random() - 0.5) * spread, dir.z + (Math.random() - 0.5) * spread).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
   }
+  if (count >= 25) for (let i = 0; i < Math.min(12, count / 10); i++) {               // big wounds throw out bits of meat too
+    const c = chunkData[chunkNext]; chunkNext = (chunkNext + 1) % MAX_CHUNKS;
+    c.p.copy(at); c.live = true; c.s = 0.5 + Math.random() * 1.1; c.q.random(); c.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14);
+    c.v.set(dir.x + (Math.random() - 0.5) * spread, dir.y + Math.random() * 0.5, dir.z + (Math.random() - 0.5) * spread).normalize().multiplyScalar(speed * (0.3 + Math.random() * 0.6));
+  }
 }
-const dropM = new THREE.Matrix4(), dropS = new THREE.Vector3(), dropQ = new THREE.Quaternion();
+const dropM = new THREE.Matrix4(), dropS = new THREE.Vector3(), dropQ = new THREE.Quaternion(), dropUp = new THREE.Vector3(0, 1, 0), dropDir = new THREE.Vector3(), spinQ = new THREE.Quaternion(), spinE = new THREE.Euler();
 function updateDrops(dt) {
   for (let i = 0; i < MAX_DROPS; i++) {
     const d = dropData[i];
     if (d.live) {
       d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt);
-      if (d.p.y <= 0.01) { d.p.y = 0.005; d.live = false; }         // lands and stays as a flat drop
+      if (d.p.y <= 0.01) { d.p.y = 0.004 + Math.random() * 0.002; d.live = false; d.yaw = Math.random() * 6.28;   // splats flat: the faster it hit, the more it spreads
+        const sp = Math.min(3.5, 1.3 + d.v.length() * 0.35); d.fx = sp * (0.8 + Math.random() * 0.4); d.fz = sp * (0.6 + Math.random() * 0.4); }
     }
-    const flat = !d.live && d.p.y > -1;
-    dropS.set(flat ? 1.8 : 1, flat ? 0.1 : 1, flat ? 1.8 : 1);
+    if (d.live) { const v = d.v.length(); dropDir.copy(d.v).divideScalar(Math.max(v, 1e-4)); dropQ.setFromUnitVectors(dropUp, dropDir); dropS.set(d.s, d.s * (1 + Math.min(3, v * 0.35)), d.s); }   // stretched along its flight
+    else if (d.p.y > -1) { dropQ.setFromAxisAngle(dropUp, d.yaw); dropS.set(d.s * d.fx, d.s * 0.12, d.s * d.fz); }
+    else dropS.set(1, 1, 1);
     dropM.compose(d.p, dropQ, dropS); drops.setMatrixAt(i, dropM);
   }
   drops.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < MAX_CHUNKS; i++) {
+    const c = chunkData[i];
+    if (c.live) { c.v.y -= 9.8 * dt; c.p.addScaledVector(c.v, dt); spinQ.setFromEuler(spinE.set(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt)); c.q.multiply(spinQ);
+      if (Math.random() < 0.25) bleed(c.p, dropUp.clone().negate(), 1, 0.4, 0.4);
+      if (c.p.y <= 0.012 * c.s) { c.p.y = 0.01 * c.s; if (c.v.y < -1.5) { c.v.y *= -0.25; c.v.x *= 0.5; c.v.z *= 0.5; } else c.live = false; } }   // a wet little bounce, then it sticks
+    dropS.set(c.s, c.s, c.s); dropM.compose(c.p, c.q, dropS); chunks.setMatrixAt(i, dropM);
+  }
+  chunks.instanceMatrix.needsUpdate = true;
+  for (let i = growingPools.length - 1; i >= 0; i--) { const gp = growingPools[i]; gp.t += dt; const k = Math.min(1, gp.t / gp.dur); gp.m.scale.setScalar(gp.size * (0.15 + 0.85 * (1 - (1 - k) ** 2))); if (k >= 1) growingPools.splice(i, 1); }
 }
-function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; } }
+// a pool of blood that slowly spreads out under a body
+const growingPools = [];
+function growPool(m, size, dur = 4) { m.scale.setScalar(size * 0.15); growingPools.push({ m, size, t: 0, dur }); return m; }
+function clearDrops() { for (const d of dropData) { d.p.set(0, -10, 0); d.live = false; } for (const c of chunkData) { c.p.set(0, -10, 0); c.live = false; } growingPools.length = 0; }
 
 function addGoreDecor() {
   if (!GORE) return;
@@ -3167,7 +3221,7 @@ function huntDrop(k, dt) {
     if (grp.position.y <= 0.3) {
       grp.position.y = 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
       g.legL.rotation.x = g.legR.rotation.x = 0;
-      if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); pool.scale.setScalar(1.8); level.add(pool); }
+      if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); growPool(pool, 2.2); level.add(pool); }
       spillGuts(level, grp.position.clone().add(new THREE.Vector3(tmpV.x * 0.5, 0, tmpV.z * 0.5)), tmpV);
       k.b.mark.visible = false; hunt.killing = null;
       const left = hunt.bots.filter(b => b.alive).length;
@@ -3221,7 +3275,7 @@ function updateWeaponKill(k, dt) {
     if (k.t < 0.6) { const a = Math.min(1, k.t / 0.3); grp.position.lerpVectors(k.from, floor, a); grp.position.y = Math.sin(a * Math.PI) * 0.5; grp.rotation.set(0, face, Math.sin(t * 30) * 0.25); wriggle(1); return; }
     if (k.stage === 0) { k.stage = 1; play(crunchBuf, 3, 0.8); play(thumpBuf, 3, 0.6); play(crackBuf, 2, 0.7); play(splatBuf, 3, 0.6); pulse(1, 250);
       for (let i = 0; i < 10; i++) { const a = i / 10 * 6.28; bleed(grp.position.clone().setY(0.1), new THREE.Vector3(Math.cos(a), 0.35, Math.sin(a)), 14, 3.5, 0.6); }
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); pool.scale.setScalar(2.6); level.add(pool);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); growPool(pool, 2.8, 2.5); level.add(pool);
       spillGuts(level, grp.position.clone().addScaledVector(side, 0.35), side); spillGuts(level, grp.position.clone().addScaledVector(side, -0.35), side.clone().negate()); }
     const a = Math.min(1, (k.t - 0.6) / 0.07);                       // squashed flat in a split second
     grp.position.y = 0; grp.rotation.z = 0;
