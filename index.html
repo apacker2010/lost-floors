@@ -667,6 +667,10 @@ const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
 // ---------- Extra gore: bones, veins, guts ----------
 const boneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.45 });
 const veinMat = new THREE.MeshStandardMaterial({ color: 0x4a0610, roughness: 0.25 });
+const stumpMeatM = new THREE.MeshPhysicalMaterial({ color: 0x780a0c, roughness: 0.5, clearcoat: 0.7, clearcoatRoughness: 0.35 });   // torn wet meat, not shiny plastic
+const clotM = new THREE.MeshPhysicalMaterial({ color: 0x3a0306, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15 });   // dark clotted blood
+const clotGeos = [11, 23, 37].map(sd => { const R = seeded(sd), g = new THREE.SphereGeometry(1, 12, 9), P = g.attributes.position;   // lumpy blobs
+  const o = [R() * 9, R() * 9, R() * 9]; for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i), k = 0.78 + 0.22 * Math.sin(x * 3.1 + o[0]) * Math.sin(y * 2.7 + o[1]) + 0.12 * Math.sin(z * 4.3 + o[2]); P.setXYZ(i, x * k, y * k, z * k); } g.computeVertexNormals(); return g; });
 const fleshMat = new THREE.MeshStandardMaterial({ color: 0x8a1018, roughness: 0.3, emissive: 0x200004 });
 // guts: wet, slimy pink-grey with red and purple veins and smeared blood
 const gutTex = canvasTex(256, 128, (g, w, h) => {
@@ -681,13 +685,13 @@ const boneGeo = new THREE.CylinderGeometry(0.014, 0.017, 0.1, 8), knobGeo = new 
 // a torn-off end: raw meat, a broken bone sticking out and veins hanging loose. dir = which way the bone points (+1 up, -1 down)
 function makeStump(r = 0.07, dir = 1) {
   const g = new THREE.Group();
-  g.add(part(new THREE.SphereGeometry(r, 10, 6), fleshMat, 0, 0, 0, 1, 0.45, 1));
+  g.add(part(new THREE.SphereGeometry(r, 14, 8), stumpMeatM, 0, 0, 0, 1, 0.45, 1));
   const bone = part(boneGeo, boneMat, 0.01, dir * 0.06, 0); bone.rotation.z = (Math.random() - 0.5) * 0.4; g.add(bone);
   g.add(part(knobGeo, boneMat, 0.01 + Math.sin(-bone.rotation.z) * 0.05 * dir, dir * 0.11, 0, 0.8, 0.7, 0.8));          // splintered end
-  for (let k = 0; k < 3; k++) {
-    const a = Math.random() * 6.28, pts = [new THREE.Vector3(Math.cos(a) * r * 0.6, 0, Math.sin(a) * r * 0.6)];
-    for (let j = 1; j < 5; j++) pts.push(pts[j - 1].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.04, dir * (0.025 + Math.random() * 0.02), (Math.random() - 0.5) * 0.04)));
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.0045 + Math.random() * 0.003, 5), veinMat));
+  for (let k = 0; k < 11; k++) {                            // lumps of thick clotted blood stuck in the wound, some hanging off
+    const a = Math.random() * 6.28, rr = r * (0.2 + Math.random() * 0.75), hang = k < 3;
+    const c = part(clotGeos[k % clotGeos.length], k % 3 ? bloodWetM : clotM, Math.cos(a) * rr, dir * (hang ? 0.02 + Math.random() * 0.025 : 0.006 + Math.random() * 0.008), Math.sin(a) * rr);
+    const s = r * (0.12 + Math.random() * 0.16); c.scale.set(s, s * (hang ? 1.8 : 0.75), s); c.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6 * 0.1); g.add(c);
   }
   return g;
 }
@@ -9569,7 +9573,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, makeStump, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
