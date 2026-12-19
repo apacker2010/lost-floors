@@ -3175,7 +3175,7 @@ function huntGrab() {
 }
 function huntKill(b) {
   b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
-  hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: GORE ? { butcher: 'slice', reaper: 'pierce', crusher: 'crush' }[curMonster().id] : null, s0: b.g.scale.x };
+  hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: GORE ? { stalker: 'rake', butcher: 'slice', impaler: 'skewer', reaper: 'pierce', crusher: 'crush' }[curMonster().id] : null, s0: b.g.scale.x };
   play(squealBuf, 1.3, 1.1); play(growlBuf, 2, 1.2);
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.8, 120);
 }
@@ -3286,12 +3286,51 @@ function updateWeaponKill(k, dt) {
     return;
   }
   // slice and pierce: lifted up to your face first
-  const endT = k.style === 'slice' ? 1.7 : 1.9;
+  const endT = { slice: 1.7, pierce: 1.9, rake: 2.0, skewer: 1.95 }[k.style];
   if (k.t >= endT) return huntDrop(k, dt);
   const lift = Math.min(1, k.t / 0.25), hold = new THREE.Vector3(headPos.x + tmpV.x * 0.85, headPos.y - 0.75, headPos.z + tmpV.z * 0.85);
   grp.position.lerpVectors(k.from, hold, lift);
   grp.rotation.set(0, face, Math.sin(t * 28) * 0.3 * lift * (k.stage ? 0.3 : 1));
   wriggle(k.stage ? 0.35 : 1);
+  if (k.style === 'rake') {   // the Stalker: two claw rakes open its front, its guts fall out, then the head comes off
+    const rake = (n, ang) => { play(slashBuf, 2.2, 1.2 + n * 0.15); play(splatBuf, 2, 1.1); pulse(0.9, 100);
+      for (let i = -1; i <= 1; i++) { const gs = new THREE.Group(); gs.position.set(i * 0.05 + n * 0.02, 0.42 - n * 0.12, 0.168); gs.rotation.z = ang; grp.add(gs);
+        gs.add(part(new THREE.BoxGeometry(0.02, 0.26, 0.02), bloodWetM, 0, 0, 0)); gs.add(part(new THREE.BoxGeometry(0.009, 0.23, 0.024), mawM2, 0, 0, 0.001)); gs.add(part(new THREE.BoxGeometry(0.004, 0.2, 0.026), fleshMat, 0.004, 0, 0.001)); }
+      bleed(grp.localToWorld(new THREE.Vector3(0, 0.38, 0.2)), new THREE.Vector3(-tmpV.x + side.x * (n ? 1 : -1), 0.4, -tmpV.z + side.z * (n ? 1 : -1)), 45, 3, 1); };
+    if (k.stage === 0 && k.t > 0.4) { k.stage = 1; rake(0, 0.5); }
+    if (k.stage === 1 && k.t > 0.75) { k.stage = 2; rake(1, 0.3); play(squealBuf, 1.5, 1.3); }
+    if (k.stage === 2 && k.t > 1.1) { k.stage = 3; play(splatBuf, 2.6, 0.7);           // the belly splits and the guts slide out and hang
+      for (let s = 0; s < 2; s++) { const pts = [new THREE.Vector3((s - 0.5) * 0.07, 0.27, 0.16)]; for (let j = 1; j < 11; j++) pts.push(pts[j - 1].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.1, -0.075, 0.035 + (Math.random() - 0.5) * 0.04)));
+        grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 50, 0.032 - s * 0.006, 8), gutMat)); }
+      grp.add(part(new THREE.SphereGeometry(0.07, 12, 8), mawM2, 0, 0.28, 0.14, 1.3, 0.8, 0.4)); }
+    if (k.stage >= 3) bleed(grp.localToWorld(new THREE.Vector3(0, 0.2, 0.2)), new THREE.Vector3(0, -1, 0), 2, 1, 0.5);
+    if (k.stage === 3 && k.t > 1.45) { k.stage = 3.5; play(splatBuf, 3, 0.7); play(crackBuf, 2, 0.9); huntDetach(g.head, side.clone().multiplyScalar(Math.random() < 0.5 ? -1.6 : 1.6).setY(3)); neckStump(grp); }
+    if (k.stage === 3.5) bleed(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3, 0.9);
+    return;
+  }
+  if (k.style === 'skewer') {   // the Impaler: rusty spikes burst out through its body, it's held up high on them, then pulled off
+    const C = new THREE.Vector3(0, 0.36, 0);
+    if (k.stage === 0 && k.t > 0.4) { k.stage = 1; play(slashBuf, 2.4, 0.5); play(crunchBuf, 2, 1.4); play(splatBuf, 3, 1); play(squealBuf, 1.7, 1.45); pulse(1, 220);
+      k.spikes = [];
+      for (const d of [[0, 0.25, 1], [0.35, 0.5, 0.8], [-0.4, 0.3, 0.85], [0.1, 1, 0.15], [-0.2, 0.4, -1], [0.45, -0.1, 0.9]]) {
+        const dir = new THREE.Vector3(...d).normalize(), sp = new THREE.Group(); sp.position.copy(C); sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); grp.add(sp);
+        const geo = new THREE.ConeGeometry(0.032, 0.62, 7); geo.translate(0, 0.31, 0); sp.add(new THREE.Mesh(geo, Math.random() < 0.6 ? rustM : ironM));
+        const bloody = new THREE.CylinderGeometry(0.022, 0.03, 0.18, 7); bloody.translate(0, 0.26, 0); sp.add(new THREE.Mesh(bloody, bloodWetM));
+        sp.scale.set(1, 0.01, 1); k.spikes.push({ sp, dir });
+      } }
+    if (k.spikes) {
+      const grow = Math.min(1, (k.t - 0.4) / 0.1);
+      for (const s of k.spikes) { s.sp.scale.y = grow;
+        if (k.stage === 1 && grow >= 1) bleed(grp.localToWorld(C.clone().addScaledVector(s.dir, 0.2)), s.dir.clone().applyQuaternion(grp.quaternion), 18, 2.6, 0.7);
+        else if (k.stage === 2 && Math.random() < 0.35) bleed(grp.localToWorld(C.clone().addScaledVector(s.dir, 0.3)), new THREE.Vector3(0, -1, 0), 1, 0.6, 0.3); }   // blood runs down the spikes
+      if (k.stage === 1 && grow >= 1) k.stage = 2;
+      if (k.stage === 2) { grp.position.y += Math.min(0.22, (k.t - 0.5) * 0.8); grp.rotation.z = Math.sin(t * 45) * 0.08; }   // lifted high, jerking
+      if (k.stage === 2 && k.t > 1.65) { k.stage = 3; play(splatBuf, 2.5, 1.2);         // pulled off the spikes: holes all the way through
+        for (const s of k.spikes) { grp.remove(s.sp); const h = part(new THREE.CircleGeometry(0.03, 10), mawM2, 0, 0, 0); h.position.copy(C).addScaledVector(s.dir, 0.19); h.lookAt(grp.localToWorld(C.clone().addScaledVector(s.dir, 1))); grp.add(h); }
+        k.spikes = null; }
+    }
+    return;
+  }
   if (k.style === 'slice') {
     if (k.stage === 0 && k.t > 0.55) {                              // one slash and the top half slides off
       k.stage = 1; play(slashBuf, 2.5, 1); play(splatBuf, 3, 0.8); play(squealBuf, 1.5, 1.35); pulse(1, 150);
