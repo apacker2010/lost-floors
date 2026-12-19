@@ -1708,14 +1708,14 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'hunt' || state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); if (state === 'chess') chGrab(side(), false); });
-  grip.addEventListener('squeezeend', () => { if (state === 'hunt' || state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); if (state === 'chess') chRelease(side()); });
-  grip.addEventListener('selectend', () => { if (state === 'gym') gymRelease(side()); if (state === 'chess') chRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); if (state === 'chess') chGrab(side(), false); });
+  grip.addEventListener('squeezeend', () => { if (state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); if (state === 'chess') chRelease(side()); });
+  grip.addEventListener('selectend', () => { if (state === 'hunt') huntTriggerUp(side()); if (state === 'gym') gymRelease(side()); if (state === 'chess') chRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
     if (state === 'chess') chGrab(side(), true);
     if (grip.userData.source?.handedness === 'right' && state === 'play') toggleFlashlight();
-    if (state === 'hunt') huntGrab();
+    if (state === 'hunt') huntTrigger(side());           // hold the trigger to grab a gopher, then pull its arms and head off
     if (state === 'caught' || state === 'escaped' || state === 'huntover') restartSoon(0);
   });
   vrBody.add(grip);
@@ -2197,7 +2197,59 @@ function updateArmMovement(dt) {
   const hs = Math.hypot(body.vel.x, body.vel.z);
   return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
 }
-function resetBody() { body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; }
+function resetBody() { body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
+
+// ---------- Monster arm-swing walking (Be the Monster, VR) ----------
+// The monster stands tall, so it can't push off the floor like a gopher. Swing your arms back and forth like you're
+// running and you stride forward the way you're looking. Heavy: you stay glued to the floor (no hops, no gliding)
+// and you stop a moment after your arms stop.
+const MON_SWING_DEAD = 0.45, MON_SWING_K = 2.4, MON_MAX = 4.6, MON_ACCEL = 7, MON_STOP = 11, MON_GRAVITY = 30;
+const monSwing = { speed: 0, vy: 0, prev: { left: null, right: null }, armSpd: { left: 0, right: 0 }, stepT: 0 };
+function updateMonsterSwing(dt) {
+  let sum = 0, n = 0;
+  for (const side of ['left', 'right']) {
+    const c = controllers[side];
+    paws[side].visible = !!c;
+    if (!c) { monSwing.prev[side] = null; continue; }
+    // speed of the hand relative to your body (c.position is local to the body, so walking itself doesn't count)
+    const prev = monSwing.prev[side];
+    if (prev) monSwing.armSpd[side] += (c.position.distanceTo(prev) / Math.max(dt, 1e-3) - monSwing.armSpd[side]) * Math.min(1, dt * 12);
+    monSwing.prev[side] = (prev || new THREE.Vector3()).copy(c.position);
+    if (hunt.tug?.side === side) continue;             // pulling an arm off doesn't walk you around
+    sum += monSwing.armSpd[side]; n++;
+  }
+  const swing = n ? sum / n : 0;
+  const want = Math.min(MON_MAX, Math.max(0, swing - MON_SWING_DEAD) * MON_SWING_K);
+  monSwing.speed += (want - monSwing.speed) * Math.min(1, dt * (want > monSwing.speed ? MON_ACCEL : MON_STOP));
+  if (monSwing.speed < 0.05) monSwing.speed = 0;
+  camera.getWorldDirection(tmpV); tmpV.y = 0;
+  if (tmpV.lengthSq() > 1e-6) { tmpV.normalize(); rig.position.addScaledVector(tmpV, monSwing.speed * dt); }
+  body.vel.set(tmpV.x * monSwing.speed, 0, tmpV.z * monSwing.speed);
+  // always on the floor: fall straight down fast if you walk off something
+  camera.getWorldPosition(headPos);
+  const gy = groundAt(headPos.x, headPos.z, rig.position.y);
+  if (rig.position.y > gy) { monSwing.vy -= MON_GRAVITY * dt; rig.position.y = Math.max(gy, rig.position.y + monSwing.vy * dt); }
+  else { rig.position.y = gy; monSwing.vy = 0; }
+  // heavy footsteps you can hear and feel
+  let noise = 0;
+  if (monSwing.speed > 0.4) {
+    monSwing.stepT -= dt * (0.9 + monSwing.speed * 0.45);
+    if (monSwing.stepT <= 0) {
+      monSwing.stepT = 0.7;
+      play(thumpBuf, 0.35 + monSwing.speed * 0.12, 0.55 + Math.random() * 0.1);
+      for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.15 + monSwing.speed * 0.05, 25);
+    }
+    noise = monSwing.speed > 3 ? 14 : 5;
+  }
+  // claws follow your real hands (no sticking to walls as the monster)
+  rig.updateMatrixWorld(true);
+  for (const side of ['left', 'right']) {
+    const c = controllers[side]; if (!c) continue;
+    handState[side].touch = false;
+    c.getWorldPosition(handState[side].vis); paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
+  }
+  return noise;
+}
 
 function updatePlayer(dt) {
   const inVR = renderer.xr.isPresenting;
@@ -2240,7 +2292,7 @@ function updatePlayer(dt) {
   move.multiplyScalar(speed * dt);
 
   // arm-swing movement (VR only)
-  const armNoise = inVR ? updateArmMovement(dt) : 0;
+  const armNoise = inVR ? (state === 'hunt' ? updateMonsterSwing(dt) : updateArmMovement(dt)) : 0;
   updateFpBody(dt);
 
   // collide using the head position (in VR the head can be away from the rig origin)
@@ -3154,6 +3206,7 @@ function startHunt(mapId) {
 function leaveHunt() {
   removeVoteBoard(); den.visible = false;
   for (const sd of ['left', 'right']) { const g = hunt.held[sd]; if (g) { g.obj.parent?.remove(g.obj); hunt.held[sd] = null; } }
+  hunt.carry.left = hunt.carry.right = null;
   for (const b of hunt.bots) { level.remove(b.g); level.remove(b.mark); }
   hunt.bots.length = 0; hunt.gibs.length = 0; hunt.killing = null; hunt.phase = 'idle';
   setClaws(false); deskClaw.visible = false;
@@ -3173,6 +3226,8 @@ function huntFleePath(b) {
 }
 function updateHuntBot(b, dt, t, me, noise) {
   const p = b.g.position, dist = Math.hypot(me.x - p.x, me.z - p.z);
+  const cs = carrySide(b); if (cs) return updateCarried(b, cs, dt, t);
+  if (b.vy !== undefined) return updateFalling(b, dt);
   if (GORE && b.stumps) for (const s of b.stumps) spurt(s.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 0.6, 0), 1, 1.6);   // torn arm sockets keep pumping
   if (b.stun > 0) { b.stun -= dt; b.g.rotation.z = Math.sin(t * 40) * 0.15 * b.stun; return; }   // staggers for a moment
   b.g.rotation.z = 0;
@@ -3263,6 +3318,7 @@ function ripLive(c, holderSide, fling) {
   play(crackBuf, 1.4, 0.9 + Math.random() * 0.3); screenSplash(0.6);
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 200);
   if (k === 'head') {                                       // the head is gone: it dies and the body drops
+    for (const sd of ['left', 'right']) if (hunt.carry[sd]?.b === b) hunt.carry[sd] = null;
     b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
     hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: 'fall', s0: b.g.scale.x };
   } else {                                                  // an arm: it screams and runs, bleeding from the socket
@@ -3278,11 +3334,11 @@ hunt.tug = null;
 function startTug(c, side) {
   const { b, o } = c;
   if (hunt.tug) finishTug(true);
-  const sx = Math.sign(o.position.x) || 1;
-  const socket = GORE ? makeStump(0.075, 1) : null;
+  const isHead = c.k === 'head', sx = isHead ? 0 : Math.sign(o.position.x) || 1;
+  const socket = GORE && !isHead ? makeStump(0.075, 1) : null;    // the head leaves a neck stump when it comes off (ripPart)
   if (socket) { socket.position.copy(o.position); socket.position.x += sx * 0.03; socket.position.y -= 0.026; socket.rotation.z = -sx * 2.26; socket.scale.setScalar(0.01); b.g.add(socket); }
   const strands = []; if (GORE) for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(tugGeo, i % 3 ? tugStrandM : tugTendonM); m.userData.off = new THREE.Vector3((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.06); m.userData.w = 0.006 + Math.random() * 0.009; m.userData.snap = 0.75 + Math.random() * 0.3; m.visible = false; level.add(m); strands.push(m); }
-  hunt.tug = { c, b, o, side, t: 0, p: 0, sx, socket, strands, pos0: o.position.clone(), rot0: o.rotation.clone(), grab: side ? paws[side].position.clone() : null, nextCrack: 0 };
+  hunt.tug = { c, b, o, side, isHead, t: 0, p: 0, sx, socket, strands, pos0: o.position.clone(), rot0: o.rotation.clone(), grab: side ? paws[side].position.clone() : null, nextCrack: 0 };
   b.stun = 99; play(squealBuf, 2.4, 2.0); play(crackBuf, 1.2, 0.7);
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 120);
 }
@@ -3309,20 +3365,25 @@ function updateTug(dt) {
   else T.p = Math.min(1, T.t / 1.0 + 0.12 * Math.max(0, Math.sin(T.t * 22)));
   const p = T.p, o = T.o, g = T.b.g, t = timer.getElapsed();
   // the arm slides out of the shoulder, stretched and twisted, while the body leans after it and shakes
-  o.position.copy(T.pos0); o.position.x += T.sx * 0.09 * p; o.position.y -= 0.03 * p;
-  o.rotation.set(T.rot0.x + Math.sin(t * 30) * 0.08 * p, T.rot0.y, T.rot0.z + T.sx * 0.5 * p);
-  o.scale.set(1 - 0.12 * p, 1 + 0.22 * p, 1 - 0.12 * p);
-  g.rotation.z = -T.sx * 0.25 * p + Math.sin(t * 45) * 0.05; g.position.y = Math.abs(Math.sin(t * 25)) * 0.02;
+  o.position.copy(T.pos0);
+  if (T.isHead) {                                           // the neck stretches, the head twists and wobbles
+    o.position.y += 0.13 * p; o.rotation.set(T.rot0.x - 0.3 * p + Math.sin(t * 30) * 0.1 * p, T.rot0.y + Math.sin(t * 9) * 0.4 * p, T.rot0.z + Math.sin(t * 37) * 0.1 * p);
+  } else {
+    o.position.x += T.sx * 0.09 * p; o.position.y -= 0.03 * p;
+    o.rotation.set(T.rot0.x + Math.sin(t * 30) * 0.08 * p, T.rot0.y, T.rot0.z + T.sx * 0.5 * p);
+    o.scale.set(1 - 0.12 * p, 1 + 0.22 * p, 1 - 0.12 * p);
+  }
+  if (!carrySide(T.b)) { g.rotation.z = -T.sx * 0.25 * p + Math.sin(t * 45) * 0.05; g.position.y = Math.abs(Math.sin(t * 25)) * 0.02; }   // in your other claw it just hangs there kicking
   if (T.socket) T.socket.scale.setScalar(Math.max(0.01, Math.min(1, p * 1.3)));   // the skin splits open wider
   // strings of meat and tendon stretch across the gap, thinner as they stretch, and snap one by one
   o.updateWorldMatrix(true, false);
-  const base = T.socket ? T.socket.getWorldPosition(_ta) : g.localToWorld(_ta.copy(T.pos0)), tip = o.getWorldPosition(_tb);
+  const base = T.socket ? T.socket.getWorldPosition(_ta) : T.isHead ? g.localToWorld(_ta.set(0, 0.7, 0.02)) : g.localToWorld(_ta.copy(T.pos0)), tip = T.isHead ? o.localToWorld(_tb.set(0, -0.12, 0)) : o.getWorldPosition(_tb);
   for (const m of T.strands) { if (p > m.userData.snap) { if (m.visible) { m.visible = false; play(crackBuf, 0.6, 1.6 + Math.random() * 0.5); if (GORE) bleed(tip, new THREE.Vector3(0, 0.5, 0), 6, 1.5, 1); } continue; }
     const a = base.clone().add(m.userData.off), bb = tip.clone().add(m.userData.off.clone().multiplyScalar(0.6)), L = a.distanceTo(bb);
     m.visible = p > 0.15 && L > 0.01; if (!m.visible) continue;
     m.position.copy(a); m.lookAt(bb); const w = m.userData.w * (1 - p * 0.6); m.scale.set(w, w, L); }
   // little tears and spurts as it goes
-  T.nextCrack -= dt; if (T.nextCrack <= 0 && p > 0.1) { T.nextCrack = 0.15 + Math.random() * 0.2; play(crackBuf, 0.5 + p, 1.1 + Math.random() * 0.6); if (GORE) bleed(base, new THREE.Vector3(T.sx * 0.5, 0.4, 0), 4 + Math.round(p * 8), 1.4 + p, 1);
+  T.nextCrack -= dt; if (T.nextCrack <= 0 && p > 0.1) { T.nextCrack = 0.15 + Math.random() * 0.2; play(crackBuf, 0.5 + p, 1.1 + Math.random() * 0.6); if (GORE) bleed(base, new THREE.Vector3(T.sx * 0.5, T.isHead ? 0.9 : 0.4, 0), 4 + Math.round(p * 8), 1.4 + p, 1);
     if (Math.random() < 0.4) play(squealBuf, 1.2, 1.8 + Math.random() * 0.3);
     if (T.side) controllers[T.side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.3 + p * 0.6, 60); }
   if (p >= 1) finishTug(false);
@@ -3359,6 +3420,77 @@ function huntRipRelease(side) {
   const g = hunt.held[side]; if (!g) return;
   hunt.held[side] = null; level.attach(g.obj); g.held = null;
   g.vel.copy(hunt.pawVel[side]).multiplyScalar(1.3); g.obj.userData.settled = false;
+}
+// ---- VR: hold the TRIGGER to grab a gopher and carry it (touching one never kills it). Let go of the trigger to drop it.
+// While you hold it in one claw, hold the trigger with the other claw on its arm or head and pull: arms first, then the head.
+hunt.carry = { left: null, right: null };
+function carrySide(b) { return hunt.carry.left?.b === b ? 'left' : hunt.carry.right?.b === b ? 'right' : null; }
+function huntTrigger(side) {
+  if (state !== 'hunt' || hunt.phase !== 'hunt' || !paws[side].visible || hunt.held[side] || hunt.carry[side] || hunt.tug?.side === side) return;
+  const pp = paws[side].position, other = side === 'left' ? 'right' : 'left';
+  // 1. an arm or head of the gopher in your other claw: start pulling it off
+  let best = null, bd = 0.26;
+  for (const c of liveParts()) { if (carrySide(c.b) !== other) continue; const d = c.p.distanceTo(pp); if (d < bd) { bd = d; best = c; } }
+  if (best) { if (!hunt.tug) startTug(best, side); return; }
+  // 2. a live gopher close to your claw: pick it up where you grabbed it
+  const R = 0.3 + Math.max(0, curMonster().reach - 0.42) * 0.4;
+  let pick = null, pd = 1e9;
+  for (const b of hunt.bots) {
+    if (!b.alive || carrySide(b) || hunt.killing?.b === b || !b.g.visible) continue;
+    const lp = b.g.worldToLocal(pp.clone()), d = Math.hypot(lp.x, lp.z);
+    if (lp.y > -0.1 && lp.y < 1.1 && d < R && d < pd) { pd = d; pick = b; }
+  }
+  if (pick) {
+    hunt.carry[side] = { b: pick, off: pick.g.worldToLocal(pp.clone()), sq: 0 };
+    pick.path = []; pick.vy = undefined; pick.tv = null;
+    play(squealBuf, 2, 1.9 + Math.random() * 0.2); play(growlBuf, 1.2, 1.3);
+    controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.8, 120);
+    showMessage('Got one!\nHold the trigger to keep it.\nOther claw: trigger on an arm or head and pull', 2.5, '#ff5040');
+    return;
+  }
+  // 3. bodies and loose parts: same as before
+  huntRip(side);
+}
+function huntTriggerUp(side) {
+  if (hunt.tug?.side === side) return finishTug(true);             // let go mid-pull: the arm stays on
+  const C = hunt.carry[side];
+  if (C) { dropCarried(side, true); return; }
+  huntRipRelease(side);
+}
+function dropCarried(side, thrown) {
+  const C = hunt.carry[side]; if (!C) return; hunt.carry[side] = null;
+  const b = C.b; if (!b.alive) return;
+  if (hunt.tug?.b === b) finishTug(true);
+  b.vy = 0; b.tv = thrown ? hunt.pawVel[side].clone().setY(0).clampLength(0, 6) : new THREE.Vector3();
+  if (thrown) b.vy = Math.max(-2, Math.min(5, hunt.pawVel[side].y));
+  b.scared = 6; b.mode = 'flee'; b.repath = 0; b.path = [];
+}
+// a gopher in your claw: it hangs from where you grabbed it, faces you, kicks and screams
+function updateCarried(b, side, dt, t) {
+  const C = hunt.carry[side], g = b.g, gph = b.gph;
+  camera.getWorldPosition(headPos);
+  g.rotation.set(Math.sin(t * 17) * 0.18, Math.atan2(headPos.x - g.position.x, headPos.z - g.position.z), Math.sin(t * 23) * 0.28);
+  g.updateMatrix();
+  const off = C.off.clone().multiply(g.scale).applyQuaternion(g.quaternion);
+  g.position.copy(paws[side].position).sub(off);
+  if (g.position.y < 0) g.position.y = 0;                         // dragged along the floor
+  gph.legL.rotation.x = Math.sin(t * 21) * 1.0; gph.legR.rotation.x = -Math.sin(t * 21) * 1.0;
+  for (const k of ['armL', 'armR']) if (!gph[k].userData.gone && hunt.tug?.o !== gph[k]) gph[k].rotation.x = -1.6 + Math.sin(t * 16 + (k === 'armL' ? 0 : 2)) * 0.7;
+  if (hunt.tug?.o !== gph.head) gph.head.rotation.y = Math.sin(t * 13) * 0.5;
+  C.sq -= dt; if (C.sq <= 0) { C.sq = 0.6 + Math.random() * 0.8; play(squealBuf, 1.4, 1.8 + Math.random() * 0.4); }
+  if (GORE && b.stumps) for (const s of b.stumps) spurt(s.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 0.6, 0), 1, 1.6);
+}
+// a dropped or thrown gopher falls to the floor, then runs for it
+function updateFalling(b, dt) {
+  const p = b.g.position;
+  b.vy -= 20 * dt; p.y += b.vy * dt;
+  if (b.tv) { p.x += b.tv.x * dt; p.z += b.tv.z * dt; collide(p); }
+  b.g.rotation.x *= 0.9; b.g.rotation.z *= 0.9;
+  if (p.y <= 0) {
+    p.y = 0; b.g.rotation.x = b.g.rotation.z = 0;
+    const hard = b.vy < -4; b.vy = undefined; b.tv = null; b.stun = hard ? 0.8 : 0.3;
+    play(stepBuf, hard ? 1 : 0.6, 0.6); if (hard) play(squealBuf, 1.6, 1.6);
+  }
 }
 function deskRip() {
   camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
@@ -3611,6 +3743,7 @@ function updateHuntGibs(dt) {
 function endHunt(win) {
   if (state !== 'hunt') return;
   hunt.phase = 'over'; state = 'huntover';
+  for (const sd of ['left', 'right']) dropCarried(sd, false);
   const left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
   if (win) { play(growlBuf, 3, 0.7); showMessage(`YOU CAUGHT EVERY GOPHER\nwith ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')} left\nTrigger or R = lobby`, 999, '#ff4040'); }
   else { play(chimeBuf, 1, 0.75); showMessage(`TIME'S UP\n${left} gopher${left === 1 ? '' : 's'} got away\nTrigger or R = lobby`, 999, '#e8d77a'); }
@@ -3645,7 +3778,7 @@ function updateHunt(dt) {
     if (hunt.timer <= 0) {
       hunt.phase = 'hunt'; hunt.timer = HUNT_TIME; blackVeil.material.opacity = 0; redVeil.material.opacity = 0.2;
       play(growlBuf, 3, 0.8);
-      showMessage(`${curMonster().name}\n` + (inVR ? 'HUNT THEM\nSwipe a gopher to kill it\nGrip an arm or head to rip it off\nA or X = Howl' : 'HUNT THEM\nClick or E = kill · F = rip off arms, then head\nQ = Howl'), 4, '#ff3030');
+      showMessage(`${curMonster().name}\n` + (inVR ? 'HUNT THEM\nSwing your arms to run\nHold TRIGGER to grab a gopher\nOther claw: TRIGGER on an arm or head, then pull\nA or X = Howl' : 'HUNT THEM\nClick or E = kill · F = rip off arms, then head\nQ = Howl'), 4, '#ff3030');
     }
   } else {
     if (!hunt.killing) noise = updatePlayer(dt);
@@ -3663,14 +3796,8 @@ function updateHunt(dt) {
     if (!hunt.killing) for (const b of hunt.bots) {
       if (!b.alive) continue;
       const bp = b.g.position;
-      let hit = Math.hypot(bp.x - me.x, bp.z - me.z) < (inVR ? 0.45 : 0.7);
-      for (const sd of ['left', 'right']) {
-        if (hit || !paws[sd].visible) continue;
-        const pp = paws[sd].position;
-        const gripping = controllers[sd]?.userData.source?.gamepad?.buttons[1]?.pressed;   // reaching in to grab an arm doesn't kill: only a fast swipe does
-        if (!gripping && hunt.pawVel[sd].length() > 1.3 && Math.hypot(pp.x - bp.x, pp.z - bp.z) < curMonster().reach && pp.y < 1.9) hit = true;
-      }
-      if (hit) { huntKill(b); break; }
+      if (inVR) break;                                       // VR: touching a gopher never kills it; hold the trigger to grab it instead
+      if (Math.hypot(bp.x - me.x, bp.z - me.z) < 0.7) { huntKill(b); break; }
     }
     if (hunt.timer <= 0 && !hunt.killing) { endHunt(false); }
   }
@@ -9682,7 +9809,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
