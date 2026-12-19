@@ -665,7 +665,7 @@ const furMat = softFur(furTex, 0xc89a70);
 const bellyMat = softFur(bellyTex, 0xfff0dc);
 const goreMat = new THREE.MeshLambertMaterial({ color: 0x6a0000 });
 // ---------- Extra gore: bones, veins, guts ----------
-const boneMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.45 });
+const boneMat = new THREE.MeshStandardMaterial({ color: 0xd9c9ad, roughness: 0.5 });
 const veinMat = new THREE.MeshStandardMaterial({ color: 0x4a0610, roughness: 0.25 });
 const stumpMeatM = new THREE.MeshPhysicalMaterial({ color: 0x780a0c, roughness: 0.5, clearcoat: 0.7, clearcoatRoughness: 0.35 });   // torn wet meat, not shiny plastic
 const clotM = new THREE.MeshPhysicalMaterial({ color: 0x3a0306, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15 });   // dark clotted blood
@@ -682,17 +682,55 @@ const gutTex = canvasTex(256, 128, (g, w, h) => {
 const gutMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: gutTex, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, emissive: 0x140002 });
 const organMat = new THREE.MeshPhysicalMaterial({ color: 0x5a141a, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.1 });
 const boneGeo = new THREE.CylinderGeometry(0.014, 0.017, 0.1, 8), knobGeo = new THREE.SphereGeometry(0.026, 8, 6);
-// a torn-off end: raw meat, a broken bone sticking out and veins hanging loose. dir = which way the bone points (+1 up, -1 down)
+// a torn-off end that looks like a real cross-section: a ragged ring of skin, a yellow fat layer, dark wet muscle with fibres,
+// a snapped bone with red marrow, clotted blood and drips. dir = which way the wound faces (+1 up, -1 down)
+const woundFaceDraw = (g, w, h, height) => {
+  const R = seeded(77), cx = w / 2, cy = h / 2;
+  if (!height) { const gr = g.createRadialGradient(cx, cy, 0, cx, cy, w / 2);
+    gr.addColorStop(0, '#4a0508'); gr.addColorStop(0.55, '#7a0d10'); gr.addColorStop(0.8, '#8e1a16'); gr.addColorStop(0.84, '#d8b060'); gr.addColorStop(0.9, '#e8c878'); gr.addColorStop(0.93, '#c98a7a'); gr.addColorStop(1, '#a86a5a');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h); } else { g.fillStyle = '#808080'; g.fillRect(0, 0, w, h); }
+  for (let i = 0; i < 260; i++) {                         // muscle fibres: short streaks all running roughly one way
+    const a = R() * 6.28, d = Math.sqrt(R()) * w * 0.4, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d, len = 6 + R() * 18, ang = 0.6 + (R() - 0.5) * 0.5;
+    g.strokeStyle = height ? `rgba(${R() < 0.5 ? '200,200,200' : '60,60,60'},0.5)` : `rgba(${R() < 0.5 ? '120,10,14' : '50,0,4'},${0.3 + R() * 0.4})`;
+    g.lineWidth = 1 + R() * 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); g.stroke(); }
+  for (let i = 0; i < 40; i++) { const a = R() * 6.28, d = Math.sqrt(R()) * w * 0.38;       // fat flecks, pools of fresh blood
+    g.fillStyle = height ? 'rgba(30,30,30,0.6)' : (R() < 0.35 ? 'rgba(230,200,140,0.5)' : 'rgba(60,0,0,0.7)'); g.beginPath(); g.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 2 + R() * 7, 1 + R() * 4, R() * 3, 0, 7); g.fill(); }
+  for (let i = 0; i < 6; i++) { const a = R() * 6.28, d = w * (0.15 + R() * 0.2);             // cut blood vessels: small dark holes with pale walls
+    g.fillStyle = height ? 'rgba(220,220,220,0.8)' : '#c87070'; g.beginPath(); g.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 3 + R() * 3, 0, 7); g.fill();
+    g.fillStyle = height ? 'rgba(0,0,0,0.9)' : '#200003'; g.beginPath(); g.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 1.6 + R() * 1.6, 0, 7); g.fill(); }
+};
+const woundFaceTex = canvasTex(256, 256, (g, w, h) => woundFaceDraw(g, w, h, false));
+const woundFaceM = new THREE.MeshPhysicalMaterial({ map: woundFaceTex, normalMap: normalFrom(256, (g, w, h) => woundFaceDraw(g, w, h, true), null, 4), roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 });
+const skinFlapM = new THREE.MeshPhysicalMaterial({ color: 0x9a5a4c, roughness: 0.45, clearcoat: 0.6 });
+const marrowM = new THREE.MeshPhysicalMaterial({ color: 0x5a0a0a, roughness: 0.3, clearcoat: 1 });
 function makeStump(r = 0.07, dir = 1) {
-  const g = new THREE.Group();
-  g.add(part(new THREE.SphereGeometry(r, 14, 8), stumpMeatM, 0, 0, 0, 1, 0.45, 1));
-  const bone = part(boneGeo, boneMat, 0.01, dir * 0.06, 0); bone.rotation.z = (Math.random() - 0.5) * 0.4; g.add(bone);
-  g.add(part(knobGeo, boneMat, 0.01 + Math.sin(-bone.rotation.z) * 0.05 * dir, dir * 0.11, 0, 0.8, 0.7, 0.8));          // splintered end
-  for (let k = 0; k < 11; k++) {                            // lumps of thick clotted blood stuck in the wound, some hanging off
-    const a = Math.random() * 6.28, rr = r * (0.2 + Math.random() * 0.75), hang = k < 3;
-    const c = part(clotGeos[k % clotGeos.length], k % 3 ? bloodWetM : clotM, Math.cos(a) * rr, dir * (hang ? 0.02 + Math.random() * 0.025 : 0.006 + Math.random() * 0.008), Math.sin(a) * rr);
-    const s = r * (0.12 + Math.random() * 0.16); c.scale.set(s, s * (hang ? 1.8 : 0.75), s); c.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6 * 0.1); g.add(c);
-  }
+  const g = new THREE.Group(), R = Math.random, ph = R() * 9;
+  // the torn face: a disc with a ragged edge and a lumpy surface
+  const face = new THREE.RingGeometry(0.0005, 1, 72, 6), P = face.attributes.position;
+  for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), d = Math.hypot(x, y), a = Math.atan2(y, x);
+    const rag = 1 + (0.07 * Math.sin(a * 5 + ph) + 0.05 * Math.sin(a * 11 + ph * 2) + 0.025 * Math.sin(a * 19)) * d;
+    P.setXYZ(i, x * rag, y * rag, (0.12 * Math.sin(x * 9 + ph) * Math.cos(y * 7) + 0.1 * (1 - d * d)) * (d < 0.82 ? 1 : 0.3)); }
+  face.computeVertexNormals();
+  const fm = new THREE.Mesh(face, woundFaceM); fm.scale.set(r, r, r); fm.rotation.x = -dir * Math.PI / 2; g.add(fm);
+  g.add(part(new THREE.SphereGeometry(r * 0.97, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), clotM, 0, -dir * 0.002, 0, 1, -dir * 0.35, 1));   // meat behind the face
+  // a torn lip of skin around the edge, uneven like it was ripped
+  const lip = new THREE.TorusGeometry(1, 0.055, 6, 96), LP = lip.attributes.position;
+  for (let i = 0; i < LP.count; i++) { const x = LP.getX(i), y = LP.getY(i), a = Math.atan2(y, x), k = 1 + (0.07 * Math.sin(a * 5 + ph) + 0.05 * Math.sin(a * 11 + ph * 2) + 0.025 * Math.sin(a * 19));
+    LP.setXYZ(i, x * k, y * k, LP.getZ(i) * (1 + 0.6 * Math.max(0, Math.sin(a * 4 + ph * 3))) - 0.02); }
+  lip.computeVertexNormals(); const lm = new THREE.Mesh(lip, skinFlapM); lm.scale.setScalar(r); lm.rotation.x = -dir * Math.PI / 2; g.add(lm);
+  // a snapped bone: thin shaft, splintered end, red marrow
+  const br = r * 0.2, len = r * (0.35 + R() * 0.35), bg = new THREE.CylinderGeometry(br * 0.9, br, len, 10, 1, false), BP = bg.attributes.position;
+  for (let i = 0; i < BP.count; i++) if (BP.getY(i) > 0) BP.setY(i, BP.getY(i) + (R() - 0.3) * br * 0.6);   // jagged break
+  bg.computeVertexNormals();
+  const bone = new THREE.Group(); bone.position.set(r * 0.15, dir * len / 2, 0); bone.rotation.z = (R() - 0.5) * 0.35; if (dir < 0) bone.rotation.x = Math.PI; g.add(bone);
+  bone.add(new THREE.Mesh(bg, boneMat)); bone.add(part(new THREE.CircleGeometry(br * 0.6, 10), marrowM, 0, len / 2 - br * 0.1, 0)).children.at(-1).rotation.x = -Math.PI / 2;
+  for (let k = 0; k < 2; k++) { const sp = part(new THREE.ConeGeometry(br * 0.35, br * 2.2, 4), boneMat, (R() - 0.5) * br * 1.4, len / 2 + br * 0.8, (R() - 0.5) * br * 1.4); sp.rotation.z = (R() - 0.5) * 0.5; bone.add(sp); }   // splinters
+  // clotted blood stuck in the wound, and thick drips hanging off the edge
+  for (let k = 0; k < 7; k++) { const a = R() * 6.28, rr = r * (0.25 + R() * 0.6);
+    const c = part(clotGeos[k % clotGeos.length], k % 2 ? bloodWetM : clotM, Math.cos(a) * rr, dir * r * 0.06, Math.sin(a) * rr); const s = r * (0.08 + R() * 0.1); c.scale.set(s, s * 0.6, s); g.add(c); }
+  for (let k = 0; k < 3; k++) { const a = R() * 6.28, L = r * (0.25 + R() * 0.3);
+    const d = part(clotGeos[k], bloodWetM, Math.cos(a) * r * 0.95, -L * 0.45, Math.sin(a) * r * 0.95); d.scale.set(r * 0.09, L * 0.5, r * 0.09); g.add(d);
+    g.add(part(clotGeos[(k + 1) % 3], bloodWetM, d.position.x, -L * 0.95, d.position.z, r * 0.11, r * 0.13, r * 0.11)); }   // a fat bead at the bottom of each drip
   return g;
 }
 // intestines and organs spilled on the floor around 'at'
@@ -1927,7 +1965,7 @@ function updateDeath(dt) {
     }
     if (GORE && d.stage === 4 && d.t > 3.1) {        // 6. then an arm
       d.stage = 5; play(splatBuf, 2.5, 1);
-      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.06, -1); st.position.set(-0.17, 0.55, 0.02); g.group.add(st); }
+      detach(g.armL, new THREE.Vector3(d.fromDir.z * 2.5, 2.2, -d.fromDir.x * 2.5)); { const st = makeStump(0.075, 1); st.position.set(-0.2, 0.524, 0.02); st.rotation.z = 2.26; g.group.add(st); }
     }
     if (d.t >= 3.8 && d.stage < 6) {                 // 7. dropped in a growing pool
       d.stage = 6;
@@ -3194,7 +3232,7 @@ function ripPart(c, holderSide, fling) {
   play(splatBuf, 2.6, 0.8 + Math.random() * 0.3); play(crumbleBuf, 0.9, 1.6);
   bleed(c.p, new THREE.Vector3(0, 1, 0), 45, 3.2, 1.6);
   // the body keeps a torn socket
-  if (GORE) { if (c.k === 'head') neckStump(b.g); else { const st = makeStump(0.06, -1); st.position.copy(o.position); b.g.add(st); } }
+  if (GORE) { if (c.k === 'head') neckStump(b.g); else { const sx = Math.sign(o.position.x) || 1, st = makeStump(0.075, 1); st.position.copy(o.position); st.position.x += sx * 0.03; st.position.y -= 0.026; st.rotation.z = -sx * 2.26; b.g.add(st); } }   // the socket faces down the arm's line, where the arm was
   if (GORE) { const st = makeStump(c.k === 'head' ? 0.08 : 0.06, c.k === 'head' ? -1 : 1); if (c.k === 'head') st.position.y = -0.15; o.add(st); }
   const gib = { obj: o, vel: new THREE.Vector3(), spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4), held: null };
   hunt.gibs.push(gib);
@@ -3311,7 +3349,7 @@ function updateHuntKill(dt) {
       neckStump(grp);
     }
     if (GORE && k.stage >= 2) spurt(grp.localToWorld(new THREE.Vector3(0, 0.67, 0)), new THREE.Vector3(0, 1, 0), 3, 3.2);
-    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.06, -1); st.position.set(-0.17, 0.55, 0.02); grp.add(st); }
+    if (GORE && k.stage === 2 && k.t > 1.35) { k.stage = 3; play(splatBuf, 2.5, 1); huntDetach(g.armL, new THREE.Vector3(tmpV.z * 2.5, 2, -tmpV.x * 2.5)); const st = makeStump(0.075, 1); st.position.set(-0.2, 0.524, 0.02); st.rotation.z = 2.26; grp.add(st); }
   } else huntDrop(k, dt);
 }
 // after the kill: thrown down onto the floor in a pool of blood
