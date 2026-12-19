@@ -1882,7 +1882,8 @@ function caught() {
   fromDir.normalize();
   death = { t: 0, at, fromDir, headY: headPos.y, gibs: [], stage: 0 };
   monster.maw.visible = true; msgTimer = 0.001;
-  play(growlBuf, 3, 1.6);
+  play(growlBuf, 3, 1.6); play(shriekBuf, 3, 1.05); play(shriekBuf, 2, 0.8); play(crackBuf, 2, 0.8);   // a loud scream right in your face
+  for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 700);
 }
 
 function detach(obj, vel) {
@@ -1902,15 +1903,24 @@ function updateDeath(dt) {
   const inVR = renderer.xr.isPresenting;
   if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
 
-  if (d.t < 0.7) {                                   // 1. it lunges at your face
-    const k = d.t / 0.7;
-    const face = d.at.clone().addScaledVector(d.fromDir, 0.5 + (1 - k) * 0.6);
-    m.position.set(face.x, d.headY - 2.33, face.z);
+  if (d.t < 0.7) {                                   // 1. JUMPSCARE: it snaps right into your face, screaming, shaking, lights flickering
+    const k = Math.min(1, d.t / 0.09), jit = () => (Math.random() - 0.5) * 0.03;
+    const face = d.at.clone().addScaledVector(d.fromDir, 0.3 + (1 - k) * 1.1);
+    m.position.set(face.x + jit(), d.headY - 2.33 + jit() + (k < 1 ? 0 : 0.03), face.z + jit());
     m.rotation.y = Math.atan2(-d.fromDir.x, -d.fromDir.z);
-    monster.armL.rotation.x = monster.armR.rotation.x = -1.7 * k;
-    redVeil.material.opacity = 0.45 * k;
+    m.updateMatrixWorld(true); const hp = monster.head.getWorldPosition(new THREE.Vector3());   // put its FACE (not its body) right in front of your eyes
+    const along = (hp.x - d.at.x) * d.fromDir.x + (hp.z - d.at.z) * d.fromDir.z, want = 0.34 + (1 - k) * 1.1;
+    m.position.addScaledVector(d.fromDir, want - along); m.position.y += d.headY + 0.06 - hp.y;
+    monster.head.rotation.set(-0.15 + (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.5);   // violent head jerks
+    monster.armL.rotation.x = monster.armR.rotation.x = -1.9 * k;
+    monster.maw.visible = true;
+    monsterEyeM.color.set(Math.random() < 0.5 ? 0xffffff : 0xffe0a0);                                   // the eyes flare
+    deathLight.position.set(d.at.x, d.headY + 0.1, d.at.z).addScaledVector(d.fromDir, 0.12); deathLight.intensity = Math.random() < 0.2 ? 0 : 3 + Math.random() * 3;
+    blackVeil.material.opacity = k >= 1 && Math.random() < 0.12 ? 0.95 : 0;                            // the lights cut out for a frame now and then
+    redVeil.material.opacity = 0.2 + Math.random() * 0.35;
+    if (!inVR) camera.rotation.set(pitch + (Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.08, 'YXZ');   // your view shakes
   } else if (d.stage === 0) {                        // 2. bite: blood across your view, then black
-    d.stage = 1; play(splatBuf, 2.5, 0.8); play(squealBuf, 1.2, 1); screenSplash(1.4); screenSplash(1);
+    d.stage = 1; monsterEyeM.color.set(0xb8bc8a); blackVeil.material.opacity = 0; play(splatBuf, 2.5, 0.8); play(squealBuf, 1.2, 1); screenSplash(1.4); screenSplash(1);
     bleed(new THREE.Vector3(d.at.x, d.headY, d.at.z).addScaledVector(d.fromDir, 0.15), new THREE.Vector3(-d.fromDir.x, 0.6, -d.fromDir.z), 90, 4, 1.6);
     redVeil.material.opacity = 0.85;
   } else if (d.t < 1.1) {
@@ -9672,7 +9682,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, makeStump, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
