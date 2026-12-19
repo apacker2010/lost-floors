@@ -530,6 +530,7 @@ const tileOf = (p) => [Math.floor(p.x / TILE), Math.floor(p.z / TILE)];
 const isWall = (x, z) => x < 0 || z < 0 || x >= N || z >= N || grid[z][x] === 1;
 
 let mapTheme = 'backrooms', hallRooms = [], corridorSet = new Set();
+const levelBoxes = [];      // solid furniture in the maze maps (desks, lockers, beds): [x0, x1, z0, z1, top, bottom = 0]
 function generateMaze(loops = 0.16) {
   hallRooms = []; corridorSet = new Set();
   grid = Array.from({ length: N }, () => Array(N).fill(1));
@@ -1035,6 +1036,7 @@ function addThemeProps(theme, faces) {
     hallFaces.forEach(([x, z, dx, dz], i) => {
       q.setFromAxisAngle(up, Math.atan2(dx, dz));
       pos.set((x + 0.5 + dx * 0.5) * TILE + dx * 0.13, 0.925, (z + 0.5 + dz * 0.5) * TILE + dz * 0.13);
+      levelBoxes.push(dx ? [pos.x - 0.13, pos.x + 0.13, pos.z - TILE * 0.48, pos.z + TILE * 0.48, 1.85] : [pos.x - TILE * 0.48, pos.x + TILE * 0.48, pos.z - 0.13, pos.z + 0.13, 1.85]);
       lockers.setMatrixAt(i, m.compose(pos, q, one)); lockers.setColorAt(i, col.set(shade).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06));
     });
     // desks with chairs attached, in rows
@@ -1048,7 +1050,8 @@ function addThemeProps(theme, faces) {
     const deskWood = new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.6 }); photo(deskWood, 'plywood', [0.6, 0.6], [1.05, 0.9, 0.75]);
     const desks = new THREE.InstancedMesh(deskGeo, deskWood, spots.length);
     const deskLegs = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ color: 0x5a5e64, roughness: 0.35, metalness: 0.85 }), spots.length);
-    spots.forEach(([x, z], i) => { q.setFromAxisAngle(up, (Math.random() - 0.5) * 0.25); m.compose(pos.set(x, 0, z), q, one); desks.setMatrixAt(i, m); deskLegs.setMatrixAt(i, m); });
+    spots.forEach(([x, z], i) => { q.setFromAxisAngle(up, (Math.random() - 0.5) * 0.25); m.compose(pos.set(x, 0, z), q, one); desks.setMatrixAt(i, m); deskLegs.setMatrixAt(i, m);
+      levelBoxes.push([x - 0.33, x + 0.33, z - 0.26, z + 0.66, 0.75]); });   // desk + its chair
     deskLegs.computeBoundingSphere(); level.add(deskLegs);
     // a chalkboard in each room
     const boards = [];
@@ -1080,6 +1083,7 @@ function addThemeProps(theme, faces) {
     const sheetMat = new THREE.MeshStandardMaterial({ color: 0xe8ece6, roughness: 0.9 }); photo(sheetMat, 'leather_white', [1, 2], [1, 1, 1], [0, 0], true);   // soft creases
     const sheets = new THREE.InstancedMesh(sheetGeo, sheetMat, spots.length);
     spots.forEach(([x, z, side], i) => { m.compose(pos.set(x, 0, z), q.setFromAxisAngle(up, side < 0 ? Math.PI / 2 : -Math.PI / 2), one);
+      levelBoxes.push([x - 1.02, x + 1.02, z - 0.48, z + 0.48, 0.68]);   // the bed lies along x
       beds.setMatrixAt(i, m); sheets.setMatrixAt(i, m); if (GORE && Math.random() < 0.25) sheets.setColorAt(i, col.set(0x8a3a34)); else sheets.setColorAt(i, col.set(0xe8ece6)); });
     [beds, sheets].forEach(o => { o.computeBoundingSphere(); o.castShadow = o.receiveShadow = true; level.add(o); });
   }
@@ -1087,7 +1091,7 @@ function addThemeProps(theme, faces) {
 
 function buildLevel(theme = 'backrooms') {
   scene.remove(level); level.traverse(o => { if (o.geometry) o.geometry.dispose(); });
-  level = new THREE.Group(); scene.add(level);
+  level = new THREE.Group(); scene.add(level); levelBoxes.length = 0;
   mapTheme = theme;
   const kit = themeKit(theme);
   if (theme === 'school' || theme === 'hospital') generateHalls(); else generateMaze(theme === 'hedge' ? 0.04 : 0.16);
@@ -1745,6 +1749,7 @@ function collide(pos) {
       else { pos.x += RADIUS; }
     }
   }
+  if (levelBoxes.length) collideBoxes(levelBoxes, pos);
 }
 
 // ---------- Arm-swing movement ----------
@@ -1781,14 +1786,7 @@ function handSurface(p) {
     }
     const r0 = areas[0], nx = Math.max(r0.x0 + HAND_R, Math.min(r0.x1 - HAND_R, q.x)), nz = Math.max(r0.z0 + HAND_R, Math.min(r0.z1 - HAND_R, q.z));
     if (nx !== q.x || nz !== q.z) { q.x = nx; q.z = nz; hit = true; }
-    for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {   // furniture, bleachers, backboards
-      if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R || q.y < bottom - HAND_R) continue;
-      const opts = [[top + HAND_R - q.y, 'y', top + HAND_R], [q.x - (x0 - HAND_R), 'x', x0 - HAND_R], [x1 + HAND_R - q.x, 'x', x1 + HAND_R],
-                    [q.z - (z0 - HAND_R), 'z', z0 - HAND_R], [z1 + HAND_R - q.z, 'z', z1 + HAND_R]];
-      if (bottom > 0.05) opts.push([q.y - (bottom - HAND_R), 'y', bottom - HAND_R]);
-      opts.sort((a, b) => a[0] - b[0]);
-      q[opts[0][1]] = opts[0][2]; hit = true;
-    }
+    if (pawBoxes(q, room.boxes)) hit = true;   // furniture, bleachers, backboards
     if (room.cave) {                                  // cave rock: push the paw back out to the surface
       const d = caveD(q.x, q.y, q.z);
       if (d > -HAND_R) { caveNormal(q.x, q.y, q.z, cN); q.addScaledVector(cN, d + HAND_R); hit = true; }
@@ -1808,8 +1806,22 @@ function handSurface(p) {
       if (f[1]) q.x = f[3]; else q.z = f[3];
       hit = true;
     }
+    if (pawBoxes(q, levelBoxes)) hit = true;   // desks, lockers, beds
   }
   return hit ? q : null;
+}
+// keep a paw out of solid boxes: it rests on the top or against the nearest side
+function pawBoxes(q, boxes) {
+  let hit = false;
+  for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of boxes) {
+    if (q.x < x0 - HAND_R || q.x > x1 + HAND_R || q.z < z0 - HAND_R || q.z > z1 + HAND_R || q.y > top + HAND_R || q.y < bottom - HAND_R || x1 - x0 < 1e-3) continue;
+    const opts = [[top + HAND_R - q.y, 'y', top + HAND_R], [q.x - (x0 - HAND_R), 'x', x0 - HAND_R], [x1 + HAND_R - q.x, 'x', x1 + HAND_R],
+                  [q.z - (z0 - HAND_R), 'z', z0 - HAND_R], [z1 + HAND_R - q.z, 'z', z1 + HAND_R]];
+    if (bottom > 0.05) opts.push([q.y - (bottom - HAND_R), 'y', bottom - HAND_R]);
+    opts.sort((a, b) => a[0] - b[0]);
+    q[opts[0][1]] = opts[0][2]; hit = true;
+  }
+  return hit;
 }
 
 function updateArmMovement(dt) {
@@ -1946,6 +1958,7 @@ function updatePlayer(dt) {
   const p = new THREE.Vector3(headPos.x + move.x, 0, headPos.z + move.z);
   const room = curRoom();
   if (room) collideRoom(room, p); else { collide(p); collide(p); }
+  collideCreatures(p);
   const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
   if (Math.abs(bx) > 1e-4) body.vel.x = 0;
   if (Math.abs(bz) > 1e-4) body.vel.z = 0;
@@ -1971,7 +1984,7 @@ function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? r
 function groundAt(x, z, y) {
   const room = curRoom(); let g = 0;
   if (room?.cave) return caveGround(x, z, y);
-  if (room) for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes)
+  for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room ? room.boxes : levelBoxes)
     if (bottom < 0.05 && x > x0 - 0.15 && x < x1 + 0.15 && z > z0 - 0.15 && z < z1 + 0.15 && y >= top - 0.3) g = Math.max(g, top);
   return g;
 }
@@ -2051,6 +2064,7 @@ function buildLobby() {
   box(4.8, 0.25, 1.3, darkWood, fx, 3.3, fz - 0.6, false);                   // mantel
   box(1.1, LH - 3.4, 0.9, stone, fx, 3.4 + (LH - 3.4) / 2, fz - 0.45, false); // chimney
   const hole = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.5), new THREE.MeshBasicMaterial({ color: 0x080404 })); hole.position.set(fx, 0.85, fz - 1.11); hole.rotation.y = Math.PI; lobby.add(hole);
+  lobbyBoxes.push([fx - 1.1, fx + 1.1, fz - 1.5, fz - 1.1, 0.45]);   // the logs and flames in the hearth
   for (const dx of [-0.4, 0.05, 0.45]) { const log = part(new THREE.CylinderGeometry(0.09, 0.1, 0.9, 8), std(0x2a1a10, 1), fx + dx, 0.18, fz - 1.25); log.rotation.z = Math.PI / 2; log.rotation.y = dx * 1.5; lobby.add(log); }
   const flameM = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const flameC = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
@@ -2148,6 +2162,7 @@ function buildLobby() {
       g2.translate(x + (Math.random() - 0.5) * 0.12 * s, top + (tall ? (Math.random() - 0.5) * 0.9 * s : Math.random() * 0.15 * s), z + (Math.random() - 0.5) * 0.12 * s); geos.push(g2);
     }
     pg.add(new THREE.Mesh(mergeGeometries(geos), leafMat));
+    const lr = (tall ? 0.5 : 0.45) * s; lobbyBoxes.push([x - lr, x + lr, z - lr, z + lr, top + 0.4 * s]);   // the leaves are solid too, not just the pot
     const bx = [x - potR, x + potR, z - potR, z + potR, potH]; lobbyBoxes.push(bx);
     real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { inst: true, fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; } });   // a real clay pot under the leaves
   };
@@ -2244,6 +2259,7 @@ function buildLobby() {
       for (const lx of [-0.19, 0.19]) geos.push(new THREE.CylinderGeometry(0.022, 0.022, 0.5, 6).translate(lx, 0.72, 0.2));
       for (const y of [0.7, 0.85]) geos.push(new THREE.BoxGeometry(0.4, 0.07, 0.025).translate(0, y, 0.2));
       const ch = new THREE.Mesh(mergeGeometries(geos), darkWood); ch.position.set(tx + Math.cos(a) * 1.05, 0, tz + Math.sin(a) * 1.05); ch.rotation.y = -a - Math.PI / 2; lobby.add(ch);
+      lobbyBoxes.push([ch.position.x - 0.26, ch.position.x + 0.26, ch.position.z - 0.26, ch.position.z + 0.26, 0.48]);
     }
     const cardM = std(0xf4f0e6, 0.6); for (let k = 0; k < 5; k++) { const c = part(new THREE.BoxGeometry(0.06, 0.004, 0.09), cardM, tx + (Math.random() - 0.5) * 0.6, 0.802, tz + (Math.random() - 0.5) * 0.6); c.rotation.y = Math.random() * 3; lobby.add(c); }
     lobby.add(part(new THREE.BoxGeometry(0.07, 0.03, 0.1), std(0x8a1a1a, 0.6), tx + 0.1, 0.815, tz - 0.05));
@@ -2326,11 +2342,32 @@ function collideRoom(room, pos) {
     pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
     pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
   }
-  for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of room.boxes) {
-    if (rig.position.y > top - 0.25 || bottom > 1.9) continue;   // standing on top of it, or it's overhead
+  collideBoxes(room.boxes, pos);
+}
+// other gophers (online players, Gun Game and Tag bots) are solid: you bump into them instead of walking through
+function collideCreatures(pos) {
+  const near = [];
+  for (const p of net.peers.values()) if (p.g.visible) near.push(p.g.position);
+  if (state === 'gun') for (const b of gg.bots) if (!b.dead) near.push(b.g.position);
+  if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
+  const R2 = 0.5;
+  for (const c of near) {
+    if (Math.abs(c.y - rig.position.y) > 1) continue;
+    const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz);
+    if (d < R2 && d > 1e-4) { pos.x += dx / d * (R2 - d); pos.z += dz / d * (R2 - d); }
+  }
+}
+// push the circle (pos.x, pos.z, RADIUS) out of solid boxes [x0, x1, z0, z1, top, bottom]
+function collideBoxes(boxes, pos) {
+  for (const [x0, x1, z0, z1, top = 0.9, bottom = 0] of boxes) {
+    if (rig.position.y > top - 0.25 || bottom > 1.9 || x1 - x0 < 1e-3) continue;   // standing on top of it, it's overhead, or its model hasn't loaded yet
     const cx = Math.max(x0, Math.min(pos.x, x1)), cz = Math.max(z0, Math.min(pos.z, z1));
     const dx = pos.x - cx, dz = pos.z - cz, d = Math.hypot(dx, dz);
     if (d < RADIUS && d > 1e-5) { pos.x += dx / d * (RADIUS - d); pos.z += dz / d * (RADIUS - d); }
+    else if (d <= 1e-5) {        // got inside it (a fast jump or a lean): go out the nearest side instead of walking on through
+      const out = [[pos.x - x0, -1, 0], [x1 - pos.x, 1, 0], [pos.z - z0, 0, -1], [z1 - pos.z, 0, 1]].sort((a, b) => a[0] - b[0])[0];
+      pos.x += out[1] * (out[0] + RADIUS); pos.z += out[2] * (out[0] + RADIUS);
+    }
   }
 }
 
@@ -4568,6 +4605,7 @@ function buildCosShop(Reflector) {
   cshop.panel.position.set(tx + 0.02, 0.84, tz); cshop.panel.rotation.set(0, Math.PI / 2, 0); cshop.panel.rotateX(-1.12); G.add(cshop.panel);
   drawPanel();
   const stool = add(part(new THREE.CylinderGeometry(0.22, 0.2, 0.3, 16), std(0x6a0e12, 0.9), tx + 1.3, 0.15, tz + 0.9));
+  lobbyBoxes.push([tx + 1.08, tx + 1.52, tz + 0.68, tz + 1.12, 0.3]);
   const mirror = (w, h, x, y, z) => {
     for (const [fw, fh, dy] of [[w + 0.16, 0.08, h / 2 + 0.04], [w + 0.16, 0.08, -h / 2 - 0.04]]) add(part(new THREE.BoxGeometry(0.05, fh, fw), trim, x + 0.025, y + dy, z));
     for (const dz of [w / 2 + 0.04, -w / 2 - 0.04]) add(part(new THREE.BoxGeometry(0.05, h, 0.08), trim, x + 0.025, y, z + dz));
@@ -7578,6 +7616,7 @@ function gfBuild() {
     const cup = new THREE.Mesh(new THREE.CircleGeometry(GCUP_R, 24), cupM); cup.rotation.x = -Math.PI / 2; cup.position.set(h.cupX, 0.004, h.cupZ); R.add(cup);
     const liner = new THREE.Mesh(new THREE.RingGeometry(GCUP_R * 0.86, GCUP_R, 24), linerM); liner.rotation.x = -Math.PI / 2; liner.position.set(h.cupX, 0.005, h.cupZ); R.add(liner);
     const pole = part(new THREE.CylinderGeometry(0.009, 0.009, 2.3, 6), poleM, h.cupX, 1.15, h.cupZ); pole.castShadow = true; R.add(pole);
+    rooms.golf.boxes.push([h.cupX - 0.04, h.cupX + 0.04, h.cupZ - 0.04, h.cupZ + 0.04, 2.3, 0]);
     const ft = canvasTex(128, 88, (g, w, hh) => { g.fillStyle = i % 2 ? '#e8c020' : '#d42a20'; g.fillRect(0, 0, w, hh); g.fillStyle = i % 2 ? '#222' : '#fff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), w / 2, hh / 2 + 4); });
     const flagGeo = new THREE.PlaneGeometry(0.55, 0.38, 6, 1); flagGeo.translate(0.275, 0, 0);
     const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: ft, side: THREE.DoubleSide, roughness: 0.8 })); flag.position.set(h.cupX, 2.1, h.cupZ); R.add(flag);
@@ -7585,7 +7624,7 @@ function gfBuild() {
     const d = h.segs[0].d, rx = -d[1], rz = d[0];
     for (const sd of [-1, 1]) R.add(part(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshStandardMaterial({ color: 0x2a5ad8, roughness: 0.4 }), h.pts[0][0] + rx * sd * 2.4 + d[0] * 0.6, 0.06, h.pts[0][1] + rz * sd * 2.4 + d[1] * 0.6));
     const sx = h.pts[0][0] - rx * 4.2 - d[0] * 2, sz = h.pts[0][1] - rz * 4.2 - d[1] * 2;
-    R.add(part(new THREE.BoxGeometry(0.08, 1.1, 0.08), postM2, sx, 0.55, sz));
+    R.add(part(new THREE.BoxGeometry(0.08, 1.1, 0.08), postM2, sx, 0.55, sz)); rooms.golf.boxes.push([sx - 0.5, sx + 0.5, sz - 0.5, sz + 0.5, 1.65, 0]);   // post + sign
     const sign = textPlane(`HOLE ${i + 1}\nPAR ${h.par} · ${h.metres} m`, 1.0, 0.6, '#f4f0dc', '#1e4a26', 60);
     sign.position.set(sx, 1.35, sz); sign.rotation.y = Math.atan2(h.pts[0][0] - sx, h.pts[0][1] - sz); R.add(sign);      // faces the tee
     if (i % 3 === 1) { const bx = [0, 0, 0, 0, 0.45, 0]; rooms.golf.boxes.push(bx); real('painted_wooden_bench', R, sx - d[0] * 2.5, 0, sz - d[1] * 2.5, Math.atan2(d[0], d[1]), { scale: 1.1, box: bx }); }
@@ -7626,7 +7665,7 @@ function gfBuildClubhouse() {
   gfRefreshPads();
   // the way back to the lobby
   const ex = GF_EXIT;
-  for (const sx of [-1.2, 1.2]) R.add(part(new THREE.BoxGeometry(0.35, 3.4, 0.4), woodM, ex.x + sx, 1.7, ex.z));
+  for (const sx of [-1.2, 1.2]) { R.add(part(new THREE.BoxGeometry(0.35, 3.4, 0.4), woodM, ex.x + sx, 1.7, ex.z)); rooms.golf.boxes.push([ex.x + sx - 0.18, ex.x + sx + 0.18, ex.z - 0.2, ex.z + 0.2, 3.4, 0]); }
   R.add(part(new THREE.BoxGeometry(2.8, 0.4, 0.45), woodM, ex.x, 3.5, ex.z));
   const portalTex = canvasTex(128, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h * 0.55, 4, w / 2, h * 0.55, h * 0.6); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#bbbbbb'); gr.addColorStop(1, '#222222'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), new THREE.MeshBasicMaterial({ map: portalTex, color: 0xffe0a0, fog: false, side: THREE.DoubleSide })); portal.position.set(ex.x, 1.6, ex.z); R.add(portal);
