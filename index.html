@@ -418,6 +418,8 @@ function real(id, parent, x, y, z, ry = 0, opts = {}) {
 // Flatten a statue-like object (nothing moves) into one mesh per material
 function mergeDeep(root) {
   root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(), byMat = new Map();
+  const kept = []; root.traverse(o => { if (o !== root && o.userData.keep) kept.push(o); });   // parts that still move (eyeballs) stay separate
+  for (const o of kept) { const m = inv.clone().multiply(o.matrixWorld); o.parent.remove(o); m.decompose(o.position, o.quaternion, o.scale); }
   root.traverse(o => { if (!o.isMesh || !o.visible) return;
     const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(inv.clone().multiply(o.matrixWorld));
     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
@@ -425,6 +427,7 @@ function mergeDeep(root) {
     if (!byMat.has(o.material)) byMat.set(o.material, []); byMat.get(o.material).push(g); });
   root.clear();
   for (const [mat, geos] of byMat) { const merged = mergeGeometries(geos); if (merged) root.add(new THREE.Mesh(merged, mat)); }
+  for (const o of kept) root.add(o);
 }
 // Merge the room's plain, never-changing pieces into one mesh per material (far fewer draw calls on Quest)
 function mergeStatic(group) {
@@ -671,7 +674,7 @@ const FUR_SHADE_FRAG = `
     diffuseColor.rgb *= mix(1.0, 0.38, back);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * furPale, under * 0.55);
     // a soft white patch of fur around each eye (Andrew). Only the head has fur at this spot, so nothing else changes.
-    float eyeW = 1.0 - smoothstep(0.02, 0.04, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.076, 0.044, 0.176)));
+    float eyeW = 1.0 - smoothstep(0.023, 0.043, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.063, 0.046, 0.178)));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.79, 0.74), eyeW * 0.8); }`;
 function furShade(sh, pale) {
   sh.uniforms.furPale = { value: pale };
@@ -853,6 +856,24 @@ function updateShellLOD(dt) {
     if (on !== o.on) { o.on = on; for (const m of o.shells) m.visible = on; }
   }
 }
+// eyes that follow you: gophers near you slowly turn their eyes toward your head (only a little, they stay under the lids)
+const eyeOwners = [];
+const _eyC = new THREE.Vector3(), _eyP = new THREE.Vector3(), _eyL = new THREE.Vector3();
+function updateEyes(dt) {
+  camera.getWorldPosition(_eyC); const k = Math.min(1, dt * 6);
+  for (let i = eyeOwners.length - 1; i >= 0; i--) {
+    const o = eyeOwners[i];
+    if (!o.group.parent) { if ((o.gone = (o.gone || 0) + 1) > 300) eyeOwners.splice(i, 1); continue; }
+    o.gone = 0; o.group.getWorldPosition(_eyP);
+    const near = _eyP.distanceToSquared(_eyC) < 36 && o.group.visible;
+    for (const b of o.balls) {
+      let yaw = 0, pitch = 0;
+      if (near && b.parent) { _eyL.copy(_eyC); b.parent.worldToLocal(_eyL);
+        if (_eyL.z > 0.01) { yaw = THREE.MathUtils.clamp(Math.atan2(_eyL.x, _eyL.z), -0.4, 0.4); pitch = THREE.MathUtils.clamp(Math.atan2(_eyL.y, Math.hypot(_eyL.x, _eyL.z)), -0.25, 0.25); } }
+      b.rotation.y += (yaw - b.rotation.y) * k; b.rotation.x += (-pitch - b.rotation.x) * k;
+    }
+  }
+}
 function furry(mesh) {
   if (!FUR_SHELLS) return mesh;
   const F = FURS[0], set = mesh.material === F.body ? F.shellSets.body : mesh.material === F.belly ? F.shellSets.belly : F.shellSets.fur;
@@ -929,7 +950,7 @@ const GOPHER_TOOTH_GEO = (() => {
 // A pocket gopher, stood upright: stout pear-shaped body, short neck, cheek pouches,
 // tiny eyes and ears, orange incisors, big digging claws and a short naked tail.
 function makeGopher(fur = 0) {
-  const g = new THREE.Group();
+  const g = new THREE.Group(), eyeBalls = [];
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
   // a soft, skinny oval body that flows up into the head (smoothed with a spline, no flat sides), no legs
   const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];   // skinny oval
@@ -942,9 +963,11 @@ function makeGopher(fur = 0) {
   for (const sx of [-1, 1]) {
     // small, black, beady eyes set into the fur (a real gopher's eyes are tiny), wet and glossy
     // the eye: a glossy ball with the iris and pupil painted on its front, half-hidden by soft lids so it's almond-shaped, not a round button
-    const eg = new THREE.Group(); eg.position.set(sx * 0.076, 0.042, 0.172); eg.rotation.y = sx * 0.3;   // eyes set close together (Andrew)
-    eg.scale.set(1.4, 1.4 * 0.82, 1.4 * 0.8); head.add(eg);   // bigger eyes (Andrew)
-    eg.add(new THREE.Mesh(GOPHER_EYE_GEO, eye));
+    const eg = new THREE.Group(); eg.position.set(sx * 0.063, 0.044, 0.173); eg.rotation.y = sx * 0.22;   // eyes set close together (Andrew)
+    eg.scale.set(1.7, 1.7 * 0.82, 1.7 * 0.8); head.add(eg);   // big eyes (Andrew)
+    // the eyeball stays its own mesh (not merged) so it can turn under the lids and look at you
+    const holder = new THREE.Group(); holder.userData.keep = true; eg.add(holder);
+    const ball = new THREE.Mesh(GOPHER_EYE_GEO, eye); holder.add(ball); eyeBalls.push(ball);
     const lidUp = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeLid); lidUp.rotation.x = 0.24; eg.add(lidUp);                 // upper lid: a skin cap over the top of the ball
     const lidLo = new THREE.Mesh(GOPHER_LID_GEO, GOPHER_FACE.eyeWet); lidLo.rotation.x = Math.PI - 0.1; lidLo.scale.setScalar(0.99); eg.add(lidLo);   // thin wet lower lid
     const ear = part(S(0.026), skinPink, sx * 0.152, 0.08, -0.03, 0.7, 0.9, 0.4); ear.rotation.y = sx * 0.5; head.add(ear);   // tiny ears, mostly hidden in fur
@@ -998,6 +1021,7 @@ function makeGopher(fur = 0) {
   if (fur) refur(g, fur);
   g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
   g.userData.creature = true;   // moves around: left out of baked sun shadows
+  if (eyeBalls.length) eyeOwners.push({ group: g, balls: eyeBalls });
   return { group: g, head, armL, armR, legL, legR };
 }
 // Your paw in VR: furry wrist, pink palm, five long digging claws
@@ -10094,7 +10118,7 @@ function tick() {
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed();
   if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
-  updateShellLOD(dt);
+  updateShellLOD(dt); updateEyes(dt);
 
   if (state === 'play') {
     roundTime += dt;
