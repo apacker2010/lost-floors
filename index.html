@@ -2324,7 +2324,7 @@ const rooms = {};
 function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : state === 'golf' ? rooms.golf : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
-  const room = curRoom(); let g = 0;
+  const room = curRoom(); let g = state === 'golf' ? gfFloorY(x, z) : 0;
   if (room?.cave) return caveGround(x, z, y);
   for (const [x0, x1, z0, z1, top = 0.9, bottom = 0, kind] of room ? room.boxes : levelBoxes)
     if ((bottom < 0.05 || kind === 'deck') && x > x0 - 0.15 && x < x1 + 0.15 && z > z0 - 0.15 && z < z1 + 0.15 && y >= top - 0.3) g = Math.max(g, top);
@@ -8840,11 +8840,44 @@ for (const h of GF_HOLES) {
   }
 }
 const gfInEllipse = (e, x, z) => { const dx = x - e.x, dz = z - e.z, c = Math.cos(e.rot), s = Math.sin(e.rot), u = (dx * c + dz * s) / e.rx, v = (-dx * s + dz * c) / e.rz; return u * u + v * v < 1; };
+// Bunkers: a wavy edge (not a perfect oval), sand sunk into the ground, deepest under a steep face on the side
+// toward the green, with a raised turf lip on that side. Worked out from the hole layout, so it's the same for everyone.
+gfHazards.forEach((e, i) => {
+  e.c = Math.cos(e.rot); e.s = Math.sin(e.rot);
+  if (e.kind !== 'sand') return;
+  e.ph = [i * 2.39 + 0.7, i * 1.71 + 2.1, i * 3.07 + 4.3];
+  let best = GF_HOLES[0], bd = 1e9; for (const h of GF_HOLES) { const d = Math.hypot(h.gx - e.x, h.gz - e.z); if (d < bd) { bd = d; best = h; } }
+  const dx = best.gx - e.x, dz = best.gz - e.z;
+  e.front = Math.atan2((-dx * e.s + dz * e.c) / e.rz, (dx * e.c + dz * e.s) / e.rx);
+  e.reach = Math.max(e.rx, e.rz) * 1.5;
+});
+const GF_LIP = 0.45;                                         // how far the grass lip spreads past the sand (in bunker sizes)
+const gfSandEdge = (e, th) => 0.9 + 0.05 * Math.sin(3 * th + e.ph[0]) + 0.035 * Math.sin(2 * th + e.ph[1]) + 0.015 * Math.sin(5 * th + e.ph[2]);
+function gfSandPolar(e, x, z) {                              // [how far out (1 = sand edge), angle] in the bunker's own frame
+  const dx = x - e.x, dz = z - e.z, u = (dx * e.c + dz * e.s) / e.rx, v = (-dx * e.s + dz * e.c) / e.rz, th = Math.atan2(v, u);
+  return [Math.hypot(u, v) / gfSandEdge(e, th), th];
+}
+const gfFace = (e, th) => Math.max(0, Math.cos(th - e.front)) ** 1.5;      // 1 on the green side, 0 at the back
+function gfBunkerY(e, rn, th) {                              // ground height in and around a bunker
+  const f = gfFace(e, th), top = 0.1 * f;
+  if (rn >= 1) { const t = Math.min(1, (rn - 1) / GF_LIP); return top * Math.cos(t * Math.PI / 2) ** 2; }
+  const D = 0.16 + 0.16 * f, k = 0.5 + 0.36 * f, t = Math.max(0, (rn - k) / (1 - k)), sm = t * t * (3 - 2 * t);
+  return -D + (D + top - 0.035) * sm + 0.012 * Math.sin(th * 4 + e.ph[0]) * (1 - sm) * rn;     // sand stops 3.5 cm under the turf edge
+}
+// ground height at (x, z) on the course: 0 except in and around bunkers. ball = the ball sinks a little into sand
+function gfFloorY(x, z, ball) {
+  for (const e of gfHazards) {
+    if (e.kind !== 'sand' || Math.abs(x - e.x) > e.reach || Math.abs(z - e.z) > e.reach) continue;
+    const [rn, th] = gfSandPolar(e, x, z);
+    if (rn < 1 + GF_LIP) return gfBunkerY(e, rn, th) - (ball && rn < 1 ? 0.007 : 0);
+  }
+  return 0;
+}
 const gfOnTee = (h, x, z) => { const d = h.segs[0].d, dx = x - h.pts[0][0], dz = z - h.pts[0][1], u = dx * d[0] + dz * d[1], v = -dx * d[1] + dz * d[0]; return u > -5 && u < 1.8 && Math.abs(v) < 2.8; };
 // what the ball is sitting on at (x, z)
 function gfLie(x, z) {
   if (x < GFX0 || x > GFX1 || z < GFZ0 || z > GFZ1) return 'ob';
-  for (const e of gfHazards) if (gfInEllipse(e, x, z)) return e.kind;
+  for (const e of gfHazards) if (e.kind === 'sand' ? gfSandPolar(e, x, z)[0] < 1 : gfInEllipse(e, x, z)) return e.kind;
   for (const h of GF_HOLES) { const d = Math.hypot(x - h.gx, z - h.gz); if (d < h.gr) return 'green'; if (d < h.gr + 1.3) return 'fringe'; }
   for (const h of GF_HOLES) if (gfOnTee(h, x, z)) return 'tee';
   for (const h of GF_HOLES) for (const [a, b] of h.fwSegs) if (gfSegDist(x, z, a, b) < FW_W) return 'fairway';
@@ -8881,13 +8914,14 @@ function gfTreesNear(x, z) {
 // ----- ball physics (the same on every player's game) -----
 // One small step. Returns null while the ball keeps going, else 'stop' | 'in' | 'water' | 'ob'.
 function gfStep(b, dt, h) {
-  const p = b.p, v = b.v;
-  if (p.y > GBALL_R + 1e-4 || v.y > 0) {                     // in the air
+  const p = b.p, v = b.v, floor = (x, z) => GBALL_R + (b.flat ? 0 : gfFloorY(x, z, true));
+  if (p.y > floor(p.x, p.z) + 1e-4 || v.y > 0) {             // in the air
     const s = v.length();
     v.x -= GF_DRAG * s * v.x * dt; v.z -= GF_DRAG * s * v.z * dt; v.y -= (9.81 + GF_DRAG * s * v.y) * dt;
     p.addScaledVector(v, dt);
-    if (p.y <= GBALL_R) {                                    // touches down
-      p.y = GBALL_R;
+    const gy = floor(p.x, p.z);
+    if (p.y <= gy) {                                         // touches down
+      p.y = gy;
       const lie = b.flat ? 'fairway' : gfLie(p.x, p.z);
       if (lie === 'water' || lie === 'ob') return lie;
       if (!b.landed) { b.landed = true; b.land = p.clone(); }
@@ -8905,6 +8939,7 @@ function gfStep(b, dt, h) {
     if (sp <= dec || sp < 0.03) { v.set(0, 0, 0); return 'stop'; }
     v.x -= v.x / sp * dec; v.z -= v.z / sp * dec;
     p.x += v.x * dt; p.z += v.z * dt;
+    if (!b.flat) { const gy = floor(p.x, p.z); if (gy > p.y) p.y = gy; }      // up a bunker face (if the ground drops away, it falls next step)
     if (h) {
       const dx = p.x - h.cupX, dz = p.z - h.cupZ, d = Math.hypot(dx, dz);
       if (d < GCUP_R) {
@@ -8950,7 +8985,7 @@ const gf = {
   built: false, gid: '', hole: 0, phase: 'idle', golfers: [], turn: null, turnNo: 0, shotState: 'ready', waitT: 0, club: 0,
   bots: Number(localStorage.getItem('lostfloors.golfbots') ?? 1), skill: Number(localStorage.getItem('lostfloors.golfskill') ?? 1),
   online: false, clubLen: Number(localStorage.getItem('lostfloors.clublen') || 0), charge: -1, chargeUp: true, hitCd: 0, sendT: 0, turnT: 0,
-  btn: { a: false, b: false, bT: 0 }, padCd: 0, lenMsgT: 0, xpGid: '', aimT: 0, predict: null, pins: [], flags: [], board: null, pads: [],
+  btn: { a: false, b: false, bT: 0 }, trig: false, noTrigT: 0, padCd: 0, lenMsgT: 0, xpGid: '', aimT: 0, predict: null, pins: [], flags: [], board: null, pads: [],
 };
 const gfMyId = () => (gf.online && netActive()) ? net.id : 'me';
 const gfMe = () => gf.golfers.find(g => g.kind === 'me');
@@ -8962,24 +8997,156 @@ const splashBuf = noiseBuffer(0.9, (t, w, brown) => (w * 0.5 + brown * 4) * Math
 const clapBuf = noiseBuffer(1.6, (t, w) => w * (0.25 + 0.2 * Math.sin(t * 37) * Math.sin(t * 23)) * Math.min(1, t * 6) * Math.exp(-t * 1.6));
 
 // ----- clubs -----
+// Built like real ones: a rubber grip, a stepped steel shaft (graphite on the driver), a ferrule and hosel, and a head set at
+// the club's real lie angle and loft. Driver: big glossy 460cc wood with a titanium face. Iron: chrome cavity back. Wedge:
+// satin, very lofted. Putter: a heel-toe weighted blade with a white sight line. Every face has grooves.
+const clubTex = {
+  grip: canvasTex(128, 256, (g, w, h) => {
+    g.fillStyle = '#17171a'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 2;
+    for (let i = -h; i < w + h; i += 9) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h * 0.6, h); g.stroke(); g.beginPath(); g.moveTo(i, h); g.lineTo(i + h * 0.6, 0); g.stroke(); }
+    g.fillStyle = '#8a8d92'; g.fillRect(w * 0.47, h * 0.08, w * 0.06, h * 0.42);     // the reminder stripe your thumb lines up on
+  }),
+  grooves: canvasTex(256, 128, (g, w, h) => {
+    g.fillStyle = '#b9bdc2'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '60,60,60'},0.08)`; g.fillRect(Math.random() * w, Math.random() * h, 3, 1); }   // sand-blasted
+    g.fillStyle = '#4a4d52'; for (let k = 0; k < 11; k++) g.fillRect(w * 0.08, h * (0.1 + k * 0.08), w * 0.84, 3);
+  }),
+  milled: canvasTex(256, 64, (g, w, h) => {
+    g.fillStyle = '#a9adb3'; g.fillRect(0, 0, w, h);
+    for (let x = -40; x < w + 40; x += 7) { g.strokeStyle = x % 14 ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.25)'; g.lineWidth = 2; g.beginPath(); g.arc(x, h * 3, h * 3, -Math.PI * 0.62, -Math.PI * 0.38); g.stroke(); }
+  }),
+  driver: canvasTex(256, 256, (g, w, h) => {      // top half: carbon crown with an aiming mark; bottom half: silver sole with a red stripe
+    for (let y = 0; y < h * 0.56; y += 4) for (let x = 0; x < w; x += 4) { g.fillStyle = ((x + y) / 4) % 2 ? '#141518' : '#202228'; g.fillRect(x, y, 4, 4); }
+    g.fillStyle = '#e8e8e8'; g.fillRect(w * 0.25 - 3, h * 0.27, 6, h * 0.08);
+    g.fillStyle = '#c2c5ca'; g.fillRect(0, h * 0.56, w, h * 0.44);
+    g.fillStyle = '#b8231e'; g.fillRect(0, h * 0.74, w, h * 0.04);
+    g.fillStyle = '#5d6066'; g.fillRect(0, h * 0.555, w, h * 0.02);
+  }),
+  driverMR: canvasTex(64, 64, (g, w, h) => { g.fillStyle = 'rgb(0,60,40)'; g.fillRect(0, 0, w, h * 0.56); g.fillStyle = 'rgb(0,95,235)'; g.fillRect(0, h * 0.56, w, h * 0.44); }),
+};
+clubTex.driverMR.colorSpace = THREE.NoColorSpace; clubTex.grip.repeat.set(3, 2);
 const clubMats = {
-  shaft: new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.25, metalness: 0.9 }),
-  grip: new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.9 }),
-  chrome: new THREE.MeshStandardMaterial({ color: 0xd4d8de, roughness: 0.18, metalness: 1 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.25, metalness: 0.5 }),
+  shaft: new THREE.MeshStandardMaterial({ color: 0xd2d6dc, roughness: 0.16, metalness: 1 }),
+  graphite: new THREE.MeshPhysicalMaterial({ color: 0x1c1e22, roughness: 0.35, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.15 }),
+  label: new THREE.MeshStandardMaterial({ color: 0xc8a030, roughness: 0.3, metalness: 0.8 }),
+  grip: new THREE.MeshStandardMaterial({ map: clubTex.grip, roughness: 0.92 }),
+  black: new THREE.MeshStandardMaterial({ color: 0x0e0e10, roughness: 0.45 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0xdfe2e6, roughness: 0.12, metalness: 1 }),
+  satin: new THREE.MeshStandardMaterial({ color: 0xc4c1ba, roughness: 0.38, metalness: 1 }),
+  driver: new THREE.MeshPhysicalMaterial({ map: clubTex.driver, roughnessMap: clubTex.driverMR, metalnessMap: clubTex.driverMR, roughness: 1, metalness: 1, clearcoat: 0.8, clearcoatRoughness: 0.08 }),
+  face: new THREE.MeshStandardMaterial({ map: clubTex.grooves, roughness: 0.42, metalness: 1 }),
+  milled: new THREE.MeshStandardMaterial({ map: clubTex.milled, roughness: 0.35, metalness: 1 }),
+  white: new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.4 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.25, metalness: 0.5 }),     // kept for anything else that uses it
   gold: new THREE.MeshStandardMaterial({ color: 0xc8a050, roughness: 0.3, metalness: 0.9 }),
 };
-// a club held at the grip: the shaft runs along -Z, the head is at the end (userData.head is the hitting spot)
+// a lathe-turned part along -Z: prof = [[radius, distance from the grip end], ...]
+const clubLathe = (prof, seg = 12) => new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), seg).rotateX(-Math.PI / 2);
+// a flat face patch (grooves) in the head's frame: x toward the toe, z up, facing -y
+function clubFacePlate(x0, x1, z0, z1, mat, y = -0.0006) {
+  const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(Math.PI / 2).translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+  return new THREE.Mesh(g, mat);
+}
+// iron/wedge head outline (x toward the toe, y up), extruded back from the face
+function ironShape(tall, inset) {
+  const sh = new THREE.Shape(), k = inset ? 0.72 : 1, cx = 0.04, cy = 0.02 * tall;
+  const P = (x, y) => [cx + (x - cx) * k, cy + (y * tall - cy) * k];
+  sh.moveTo(...P(0.001, 0.0)); sh.lineTo(...P(0.066, 0.0005));
+  sh.quadraticCurveTo(...P(0.081, 0.002), ...P(0.081, 0.022)); sh.quadraticCurveTo(...P(0.08, 0.044), ...P(0.068, 0.046));
+  sh.lineTo(...P(0.012, 0.031)); sh.quadraticCurveTo(...P(0.003, 0.029), ...P(0.0, 0.022)); sh.lineTo(...P(-0.002, 0.008));
+  sh.quadraticCurveTo(...P(-0.002, 0.0), ...P(0.001, 0.0));
+  return sh;
+}
+const ironGeoCache = {};
+function ironHeadGeo(tall) {
+  return ironGeoCache[tall] ||= (() => {
+    const ext = (shape, depth, y0) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 10 }).rotateX(Math.PI / 2).translate(0, y0 + depth, 0);
+    const blade = ext(ironShape(tall), 0.006, 0);
+    const rim = ironShape(tall); rim.holes.push(new THREE.Path(ironShape(tall, true).getPoints(10)));
+    const back = ext(rim, 0.007, 0.006);                              // the raised rim round the cavity
+    const soleShape = new THREE.Shape(); soleShape.moveTo(0.004, 0); soleShape.lineTo(0.07, 0.0005); soleShape.quadraticCurveTo(0.078, 0.004, 0.077, 0.012 * tall); soleShape.lineTo(0.004, 0.011 * tall); soleShape.lineTo(0.004, 0);
+    const sole = ext(soleShape, 0.014, 0.006);                        // the heavy bar low behind the face
+    return mergeGeometries([blade, back, sole].map(g => { g.deleteAttribute('uv'); return g; }));
+  })();
+}
+function clubBadge(text, color) {
+  const t = canvasTex(128, 64, (g, w, h) => { g.fillStyle = color; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 2); });
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.4, metalness: 0.3 });
+}
+const badgeMats = [clubBadge('7', '#1c1c20'), clubBadge('56°', '#1c1c20')];
+let driverGeo = null;
+function driverHeadGeo() {
+  if (driverGeo) return driverGeo;
+  const g = new THREE.SphereGeometry(1, 40, 24).rotateX(Math.PI / 2), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const w = 0.78 + 0.22 * (x + 1) / 2;                                  // narrower at the heel, fuller at the toe
+    if (y < -0.72) y = -0.72 + (y + 0.72) * 0.1;                          // flat face
+    if (z < -0.55) z = -0.55 + (z + 0.55) * 0.3;                          // flat-ish sole
+    if (y > 0) y *= w;
+    z *= w * (z > 0 ? 1.12 - 0.18 * y : 1);                                // the crown is tallest just behind the face
+    p.setXYZ(i, 0.062 + x * 0.06, 0.04 + y * 0.056, 0.019 + z * 0.031);
+  }
+  g.computeVertexNormals();
+  return driverGeo = g;
+}
+function clubFaceShape(w, h) {
+  const s = new THREE.Shape(); s.absellipse(0, 0, w / 2, h / 2, 0, Math.PI * 2);
+  const g = new THREE.ShapeGeometry(s, 24), uv = g.attributes.uv, p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + 0.5, p.getY(i) / h + 0.5);
+  return g;
+}
+const CLUB_LOOK = [
+  { lie: 58, loft: 11 }, { lie: 62, loft: 32 }, { lie: 64, loft: 56 }, { lie: 70, loft: 3 },
+];
+// a club held at the grip: the shaft runs along -Z, the head is at the end. userData.head = the head group (kept the
+// right size when the club is stretched), userData.spot = the middle of the face, where the ball gets hit
 function makeClub(i, len = GF_CLUBS[i].len) {
-  const g = new THREE.Group();
-  const shaft = part(new THREE.CylinderGeometry(0.0055, 0.0085, len, 8), clubMats.shaft, 0, 0, -len / 2); shaft.rotation.x = Math.PI / 2; g.add(shaft);
-  const grip = part(new THREE.CylinderGeometry(0.0125, 0.011, 0.24, 10), clubMats.grip, 0, 0, -0.1); grip.rotation.x = Math.PI / 2; g.add(grip);
+  const g = new THREE.Group(), look = CLUB_LOOK[i];
+  // grip with a rounded butt cap, then the shaft: graphite on the driver, stepped steel on the rest
+  g.add(new THREE.Mesh(clubLathe([[0, 0.004], [0.0105, 0.0005], [0.0138, 0.006], [0.0135, 0.04], [0.0121, 0.16], [0.0108, 0.255], [0.0098, 0.27], [0.0062, 0.272]], 14), clubMats.grip));
+  if (i === 0) {
+    g.add(new THREE.Mesh(clubLathe([[0.0075, 0.26], [0.0068, 0.45], [0.0052, len - 0.05], [0.0048, len]], 10), clubMats.graphite));
+    g.add(new THREE.Mesh(clubLathe([[0.0073, 0.3], [0.0072, 0.38]], 10), clubMats.label));
+  } else {
+    const prof = [[0.0078, 0.26]], steps = 7, r0 = 0.0078, r1 = 0.0048, L0 = 0.3, L1 = len - 0.14;
+    for (let k = 0; k < steps; k++) { const y = L0 + (L1 - L0) * k / steps, r = r0 + (r1 - r0) * k / steps; prof.push([r, y], [r - 0.0003, y + 0.004]); }
+    prof.push([r1 - 0.0002, len - 0.13], [r1 - 0.0003, len]);
+    g.add(new THREE.Mesh(clubLathe(prof, 10), clubMats.shaft));
+  }
   const head = new THREE.Group(); head.position.z = -len; g.add(head);
-  if (i === 0) { head.add(part(new THREE.SphereGeometry(0.05, 16, 10), clubMats.wood, 0.03, 0, -0.01, 1.15, 0.75, 0.95)); head.add(part(new THREE.BoxGeometry(0.09, 0.004, 0.06), clubMats.gold, 0.03, -0.035, -0.01)); }
-  else if (i === 3) { head.add(part(new THREE.BoxGeometry(0.11, 0.028, 0.035), clubMats.chrome, 0.035, 0, -0.012)); head.add(part(new THREE.BoxGeometry(0.004, 0.012, 0.005), clubMats.grip, 0.035, 0.015, -0.012)); }
-  else { const w = i === 2 ? 0.068 : 0.075; const blade = part(new THREE.BoxGeometry(w, 0.05, 0.014), clubMats.chrome, 0.032, 0, -0.004); blade.rotation.x = i === 2 ? 0.55 : 0.32; head.add(blade); }
+  // ferrule + hosel, along the shaft (head frame: +Z points back up the shaft)
+  const hoselL = i === 0 ? 0.045 : i === 3 ? 0.03 : 0.058;
+  head.add(new THREE.Mesh(new THREE.LatheGeometry([[0.0001, 0], [0.0088, 0], [0.0068, hoselL], [0.0058, hoselL + 0.001]].map(([r, y]) => new THREE.Vector2(r, y)), 14).rotateX(Math.PI / 2), i === 0 ? clubMats.black : i === 3 ? clubMats.satin : i === 1 ? clubMats.chrome : clubMats.satin));
+  head.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.0066, 0.016, 12).rotateX(Math.PI / 2).translate(0, 0, hoselL + 0.008), clubMats.black));
+  // the head itself, turned to the lie angle (toe out along x, z up, face toward -y), then tilted back by the loft
+  const body = new THREE.Group(); body.rotation.y = (90 - look.lie) * Math.PI / 180; head.add(body);
+  const lofted = new THREE.Group(); lofted.rotation.x = -look.loft * Math.PI / 180; body.add(lofted);
+  const spot = new THREE.Object3D(); lofted.add(spot);
+  if (i === 0) {
+    lofted.add(new THREE.Mesh(driverHeadGeo(), clubMats.driver));
+    const face = new THREE.Mesh(clubFaceShape(0.1, 0.046).rotateX(Math.PI / 2), clubMats.face); face.position.set(0.064, -0.0026, 0.027); lofted.add(face);
+    spot.position.set(0.062, 0, 0.026);
+  } else if (i === 3) {
+    const RB = (w, d, h, x, y, z, m) => { const b = new THREE.Mesh(new RoundedBoxGeometry(w, d, h, 2, 0.0025), m); b.position.set(x, y, z); lofted.add(b); };
+    RB(0.105, 0.008, 0.021, 0.0675, 0.004, 0.0105, clubMats.satin);         // face bar
+    RB(0.018, 0.028, 0.02, 0.024, 0.014, 0.01, clubMats.satin); RB(0.018, 0.028, 0.02, 0.111, 0.014, 0.01, clubMats.satin);     // heel + toe weights
+    RB(0.075, 0.026, 0.007, 0.0675, 0.014, 0.0035, clubMats.black);         // the low back flange
+    RB(0.0016, 0.016, 0.0008, 0.0675, 0.016, 0.0075, clubMats.white);       // sight line
+    RB(0.016, 0.006, 0.006, 0.008, 0.003, 0.018, clubMats.satin);           // plumber's neck into the heel
+    lofted.add(clubFacePlate(0.02, 0.115, 0.003, 0.018, clubMats.milled));
+    spot.position.set(0.0675, 0, 0.011);
+  } else {
+    const tall = i === 2 ? 1.18 : 1;
+    lofted.add(new THREE.Mesh(ironHeadGeo(tall), i === 1 ? clubMats.chrome : clubMats.satin));
+    lofted.add(clubFacePlate(0.012, 0.066, 0.004, 0.034 * tall, clubMats.face, -0.0016));
+    const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.014).rotateX(Math.PI / 2).rotateZ(Math.PI), badgeMats[i - 1]);     // in the cavity, facing back
+    badge.position.set(0.04, 0.0078, 0.021 * tall); lofted.add(badge);
+    spot.position.set(0.04, 0, 0.019 * tall);
+  }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  g.userData.head = head;
+  g.userData.head = head; g.userData.spot = spot;
   return g;
 }
 const vrClubs = GF_CLUBS.map((_, i) => { const c = makeClub(i); c.visible = false; return c; });
@@ -9029,12 +9196,13 @@ function gfPaintCourse() {
     masked(ang + 0.6, 1.4 * k, '#84b94b', '#7aae44', (ctx) => { ctx.beginPath(); ctx.arc(X(h.gx), Z(h.gz), h.gr * k, 0, 7); ctx.fill(); });
   }
   for (const e of gfHazards) {
+    if (e.kind === 'sand') {        // a collar of slightly longer, darker grass round the bunker (the sand itself is a 3D dish, see gfBuild)
+      g.fillStyle = 'rgba(70,92,36,0.45)'; gfBunkerPath(g, e, 1 + GF_LIP, X, Z); g.fill();
+      g.fillStyle = 'rgba(62,82,32,0.6)'; gfBunkerPath(g, e, 1.15, X, Z); g.fill();
+      continue;
+    }
     g.save(); g.translate(X(e.x), Z(e.z)); g.rotate(e.rot);
-    if (e.kind === 'sand') {
-      g.fillStyle = '#4a5a26'; g.beginPath(); g.ellipse(0, 0, (e.rx + 0.5) * k, (e.rz + 0.5) * k, 0, 0, 7); g.fill();   // the lip
-      g.fillStyle = '#dccca2'; g.beginPath(); g.ellipse(0, 0, e.rx * k, e.rz * k, 0, 0, 7); g.fill();
-      for (let i = 0; i < e.rx * e.rz * 40; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()); g.fillStyle = Math.random() < 0.5 ? 'rgba(160,140,100,0.35)' : 'rgba(250,240,215,0.35)'; g.fillRect(Math.cos(a) * r * e.rx * k, Math.sin(a) * r * e.rz * k, 2, 2); }
-    } else {
+    {
       g.fillStyle = '#3c4a22'; g.beginPath(); g.ellipse(0, 0, (e.rx + 1) * k, (e.rz + 1) * k, 0, 0, 7); g.fill();
       g.fillStyle = '#23464e'; g.beginPath(); g.ellipse(0, 0, e.rx * k, e.rz * k, 0, 0, 7); g.fill();
     }
@@ -9043,6 +9211,90 @@ function gfPaintCourse() {
   off.width = off.height = 1;
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   return tex;
+}
+function gfBunkerPath(ctx, e, rn, X, Z) {      // the wavy bunker outline (rn = how far out), on a canvas
+  ctx.beginPath();
+  for (let j = 0; j <= 96; j++) {
+    const th = j / 96 * Math.PI * 2, r = rn * gfSandEdge(e, th), u = Math.cos(th) * r * e.rx, v = Math.sin(th) * r * e.rz;
+    const x = e.x + u * e.c - v * e.s, z = e.z + u * e.s + v * e.c; j ? ctx.lineTo(X(x), Z(z)) : ctx.moveTo(X(x), Z(z));
+  }
+  ctx.closePath();
+}
+// sand: fine grains plus raked furrows (a normal map), tiled every 3 m
+const gfSand = (() => {
+  const S = 512, hgt = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const wob = 4 * Math.sin(x / S * Math.PI * 4) + 2 * Math.sin(x / S * Math.PI * 10 + 1);     // the rake wanders a little
+    const ph = ((y + wob) / 16) * Math.PI * 2;                                                 // 32 furrows across the tile
+    hgt[y * S + x] = Math.sin(ph) * 0.8 + Math.sin(ph * 2 + 0.6) * 0.25 + (Math.random() - 0.5) * 0.9;
+  }
+  const map = canvasTex(S, S, (g) => {
+    g.fillStyle = '#dcc9a1'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 160; i++) {                          // soft lighter and darker drifts (drawn 9x so the tile has no seam)
+      const x = Math.random() * S, y = Math.random() * S, r = 20 + Math.random() * 70, light = Math.random() < 0.5;
+      for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+        const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        gr.addColorStop(0, light ? 'rgba(248,238,212,0.18)' : 'rgba(150,125,85,0.14)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+    const img = g.getImageData(0, 0, S, S), d = img.data;
+    for (let i = 0; i < S * S; i++) {
+      const n = (Math.random() - 0.5) * 34 + hgt[i] * 7, dark = Math.random() < 0.025 ? -40 : 0;         // grains, a few dark ones, furrow tops lighter
+      d[i * 4] += n + dark; d[i * 4 + 1] += n * 0.95 + dark; d[i * 4 + 2] += n * 0.85 + dark;
+    }
+    g.putImageData(img, 0, 0);
+  });
+  const nor = canvasTex(S, S, (g) => {
+    const img = g.createImageData(S, S), d = img.data, H = (x, y) => hgt[((y + S) % S) * S + (x + S) % S];
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const nx = -(H(x + 1, y) - H(x - 1, y)) * 0.9, ny = (H(x, y + 1) - H(x, y - 1)) * 0.9, l = Math.hypot(nx, ny, 1), i = (y * S + x) * 4;
+      d[i] = (nx / l * 0.5 + 0.5) * 255; d[i + 1] = (ny / l * 0.5 + 0.5) * 255; d[i + 2] = (1 / l * 0.5 + 0.5) * 255; d[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  });
+  nor.colorSpace = THREE.NoColorSpace;
+  return { map, nor };
+})();
+// one bunker's sand dish (lip = false) or the turf lip around it (lip = true), as a ring mesh
+function gfBunkerGeo(e, lip) {
+  const SEG = 96, radii = lip ? [0.995, 1.0, 1.04, 1.1, 1.18, 1.27, 1.36, 1 + GF_LIP] : Array.from({ length: 21 }, (_, i) => (i / 20) ** 0.6);
+  const pos = [], uv = [], col = [], idx = [];
+  radii.forEach((rn, i) => {
+    for (let j = 0; j <= SEG; j++) {
+      const th = j / SEG * Math.PI * 2, r = rn * gfSandEdge(e, th), u = Math.cos(th) * r * e.rx, v = Math.sin(th) * r * e.rz;
+      const x = e.x + u * e.c - v * e.s, z = e.z + u * e.s + v * e.c, f = gfFace(e, th);
+      let y = gfBunkerY(e, Math.min(rn, 1.0001), th);
+      if (lip) {
+        if (i === 0) y = gfBunkerY(e, 0.9999, th) - 0.02;     // the cut turf edge drops to the sand: bare soil
+        const k = i === 0 ? 0.3 : i === 1 ? 0.62 : i === 2 ? 0.85 : 1 - 0.1 * f * (1 - i / radii.length);
+        col.push(k * (i === 0 ? 1.3 : 1), k * (i === 0 ? 0.9 : 1), k * (i === 0 ? 0.6 : 1));
+        uv.push((x - GFX0) / (GFX1 - GFX0), 1 - (z - GFZ0) / (GFZ1 - GFZ0));            // same painted course texture as the ground
+      } else {
+        const edge = Math.max(0, (rn - 0.7) / 0.3), k = 1 - 0.32 * edge ** 1.6 - 0.1 * f * edge;     // darker in the shade under the lip, damp brown on the steep face
+        col.push(k, k * (0.98 - 0.05 * f * edge), k * (0.95 - 0.1 * f * edge));
+        uv.push(u / 3, v / 3);                                 // raked along the bunker's own length
+      }
+      pos.push(x, y, z);
+    }
+  });
+  for (let i = 0; i < radii.length - 1; i++) for (let j = 0; j < SEG; j++) {
+    const a = i * (SEG + 1) + j, b = a + SEG + 1;
+    idx.push(a, a + 1, b, b, a + 1, b + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  let up = 0; const nrm = geo.attributes.normal; for (let i = 0; i < nrm.count; i += 7) up += nrm.getY(i);
+  if (up < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } geo.setIndex(idx); geo.computeVertexNormals(); }
+  return geo;
+}
+// a bunker rake lying on the grass
+function gfRakeGeo() {
+  const handle = new THREE.CylinderGeometry(0.014, 0.014, 1.55, 8).rotateZ(Math.PI / 2).translate(0.78, 0, 0);
+  const head = new THREE.BoxGeometry(0.05, 0.03, 0.5).translate(1.58, 0, 0);
+  const tines = []; for (let i = 0; i < 14; i++) tines.push(new THREE.CylinderGeometry(0.004, 0.004, 0.06, 4).rotateZ(Math.PI / 2).translate(1.63, -0.01, -0.23 + i * 0.0354));
+  return { handle, head: mergeGeometries([head, ...tines]) };
 }
 function gfBuild() {
   gf.built = true; gfReachInit();
@@ -9057,6 +9309,28 @@ function gfBuild() {
   // ponds: shiny water over the painted bed
   const waterM = new THREE.MeshStandardMaterial({ color: 0x2a5866, roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.88 });
   for (const e of gfHazards) if (e.kind === 'water') { const w = new THREE.Mesh(new THREE.CircleGeometry(1, 40), waterM); w.rotation.set(-Math.PI / 2, 0, -e.rot); w.scale.set(e.rx, e.rz, 1); w.position.set(e.x, 0.025, e.z); R.add(w); }
+  // bunkers: a hole is cut in the ground, a raked sand dish sits in it, and a turf lip rolls over its edge
+  { const cut = document.createElement('canvas'); cut.width = cut.height = 1024; const cg = cut.getContext('2d'), ck = 1024 / (GFX1 - GFX0);
+    cg.fillStyle = '#fff'; cg.fillRect(0, 0, 1024, 1024); cg.fillStyle = '#000';
+    for (const e of gfHazards) if (e.kind === 'sand') { gfBunkerPath(cg, e, 1.07, (x) => (x - GFX0) * ck, (z) => (z - GFZ0) * ck); cg.fill(); }
+    courseM.alphaMap = new THREE.CanvasTexture(cut); courseM.alphaTest = 0.5;
+    const lipM = new THREE.MeshStandardMaterial({ map: courseM.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+    photo(lipM, 'leafy_grass', [(GFX1 - GFX0) / 2.5, (GFZ1 - GFZ0) / 2.5], [1, 1, 1], [0, 0], true);
+    const sandM = new THREE.MeshStandardMaterial({ map: gfSand.map, normalMap: gfSand.nor, normalScale: new THREE.Vector2(0.8, 0.8), vertexColors: true, roughness: 0.96 });
+    const sands = [], lips = [], rakeH = [], rakeT = [], rk = gfRakeGeo();
+    gfHazards.filter(e => e.kind === 'sand').forEach((e, i) => {
+      sands.push(gfBunkerGeo(e, false)); lips.push(gfBunkerGeo(e, true));
+      if (i % 2) return;                                    // a rake by every other bunker, on the grass at the back
+      const th = e.front + Math.PI + 0.5, r = 1.18 * gfSandEdge(e, th), u = Math.cos(th) * r * e.rx, v = Math.sin(th) * r * e.rz;
+      const x = e.x + u * e.c - v * e.s, z = e.z + u * e.s + v * e.c, ang = Math.atan2(z - e.z, x - e.x) + Math.PI / 2 + 0.3;
+      const m4 = new THREE.Matrix4().makeRotationY(-ang).setPosition(x, gfFloorY(x, z) + 0.016, z);
+      rakeH.push(rk.handle.clone().applyMatrix4(m4)); rakeT.push(rk.head.clone().applyMatrix4(m4));
+    });
+    const sandMesh = new THREE.Mesh(mergeGeometries(sands), sandM); sandMesh.receiveShadow = true;
+    const lipMesh = new THREE.Mesh(mergeGeometries(lips), lipM); lipMesh.receiveShadow = lipMesh.castShadow = true;
+    const rakes = [new THREE.Mesh(mergeGeometries(rakeH), new THREE.MeshStandardMaterial({ color: 0xe8c22a, roughness: 0.45 })), new THREE.Mesh(mergeGeometries(rakeT), new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6 }))];
+    for (const m of rakes) m.castShadow = m.receiveShadow = true;
+    R.add(sandMesh, lipMesh, ...rakes); }
   // trees: one trunk shape and one leafy crown, copied (instanced) all over the course
   const bark = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 }); photo(bark, 'pine_bark', [1, 3], [1, 1, 1]);
   const trunkParts = [new THREE.CylinderGeometry(0.2, 0.34, 6, 8).translate(0, 3, 0)];
@@ -9207,8 +9481,17 @@ const gfBallGeo = new THREE.SphereGeometry(GBALL_R, 16, 12), gfBallMat = new THR
 function makeGolfer(id, name, kind, opt = {}) {
   const i = gf.golfers.length, color = GF_COLORS[i % 4];
   const mesh = new THREE.Mesh(gfBallGeo, gfBallMat); mesh.castShadow = true; mesh.visible = false; golfRoot.add(mesh);
-  const dot = canvasTex(32, 32, (g) => { g.fillStyle = color; g.beginPath(); g.arc(16, 16, 12, 0, 7); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 3; g.stroke(); });
-  const marker = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, sizeAttenuation: false, depthTest: false, fog: false, transparent: true })); marker.scale.set(0.014, 0.014, 1); marker.renderOrder = 19; marker.visible = false; golfRoot.add(marker);
+  // the golfer's name floats over their ball, with a dot in their colour and a little pointer down to the ball
+  const shown = String(kind === 'me' ? myName : name || 'Golfer').slice(0, 18);
+  const dot = canvasTex(512, 160, (g, W) => {
+    g.font = 'bold 60px sans-serif'; const tw = Math.min(380, g.measureText(shown).width), w = tw + 112, x0 = (W - w) / 2;
+    g.fillStyle = 'rgba(12,16,12,0.7)'; g.beginPath(); g.roundRect(x0, 12, w, 96, 48); g.fill();
+    g.beginPath(); g.moveTo(W / 2 - 18, 106); g.lineTo(W / 2 + 18, 106); g.lineTo(W / 2, 140); g.fill();
+    g.fillStyle = color; g.beginPath(); g.arc(x0 + 50, 60, 22, 0, 7); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 4; g.stroke();
+    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(shown, x0 + 86, 62, 380);
+  });
+  dot.wrapS = dot.wrapT = THREE.ClampToEdgeWrapping;
+  const marker = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, sizeAttenuation: false, depthTest: false, fog: false, transparent: true })); marker.center.set(0.5, 0.1); marker.scale.set(0.17, 0.053, 1); marker.renderOrder = 19; marker.visible = false; golfRoot.add(marker);
   const tg2 = new THREE.BufferGeometry(); tg2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3)); tg2.setDrawRange(0, 0);
   const trail = new THREE.Line(tg2, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.75, fog: false })); trail.frustumCulled = false; golfRoot.add(trail);
   const g = { id, name, kind, skill: opt.skill ?? 1, fur: opt.fur ?? 0, strokes: Array(9).fill(0), holed: false, color, lastHit: -1,
@@ -9283,19 +9566,20 @@ function gfMyTurn() {
   else if (me.strokes[gf.hole] === 0 && gfHole().par > 3 && gf.club !== 0) gfSetClub(0, true);
   else if (lie !== 'green' && lie !== 'fringe' && gf.club === 3) gfSetClub(gfDistToCup(me) > gfMaxReach(1) ? 0 : gfDistToCup(me) > gfMaxReach(2) ? 1 : 2, true);
   resetBody(); camera.getWorldPosition(headPos);
+  let spot;
   if (renderer.xr.isPresenting) {
-    const f = new THREE.Vector3(-t.z, 0, t.x), spot = b.clone().addScaledVector(f, -0.72);
+    const f = new THREE.Vector3(-t.z, 0, t.x); spot = b.clone().addScaledVector(f, -0.72);
     turnRigToward(new THREE.Vector3(spot.x + f.x * 5, headPos.y, spot.z + f.z * 5));
     camera.getWorldPosition(headPos); rig.position.x += spot.x - headPos.x; rig.position.z += spot.z - headPos.z;
   } else {
-    const spot = b.clone().addScaledVector(t, -1.5);
+    spot = b.clone().addScaledVector(t, -1.5);
     rig.position.x += spot.x - headPos.x; rig.position.z += spot.z - headPos.z;
     yaw = Math.atan2(-t.x, -t.z); pitch = -0.32;
   }
-  rig.position.y = 0;
+  rig.position.y = gfFloorY(spot.x, spot.z);
   sky.set('day', b.x + t.x * 12, b.z + t.z * 12, true, golfRoot); scene.fog.density = 0.0026;
   gf.hitCd = 0.9; gfHeadInit = false; gf.charge = -1; gf.predict = null;
-  showMessage(`Your shot! ${Math.round(gfDistToCup(me))} m to the hole\n${renderer.xr.isPresenting ? 'Swing the club · A/X switch club' : 'Hold click to power up · 1-4 clubs'}`, 2.5, '#ffe24a');
+  showMessage(`Your shot! ${Math.round(gfDistToCup(me))} m to the hole\n${renderer.xr.isPresenting ? 'Hold the TRIGGER and swing · A/X switch club' : 'Hold click to power up · 1-4 clubs'}`, 2.5, '#ffe24a');
   play(chimeBuf, 0.5, 1.4);
 }
 // a shot leaves the club
@@ -9397,7 +9681,7 @@ function gfBotStart(g) {
 // stand the bot next to its ball, side-on, with the target on its left
 function gfPoseBot(g, yaw) {
   const b = g.ball.p, tx = Math.sin(yaw), tz = Math.cos(yaw), fx = -tz, fz = tx;
-  g.gph.group.position.set(b.x - fx * 0.85, 0, b.z - fz * 0.85); g.gph.group.rotation.y = Math.atan2(fx, fz);
+  g.gph.group.position.set(b.x - fx * 0.85, gfFloorY(b.x - fx * 0.85, b.z - fz * 0.85), b.z - fz * 0.85); g.gph.group.rotation.y = Math.atan2(fx, fz);
   if (!g.swing) g.swing = { t: 0, plan: null, hit: false };
 }
 function gfUpdateBot(g, dt) {
@@ -9585,19 +9869,28 @@ function updateGolf(dt) {
       try { localStorage.setItem('lostfloors.clublen', gf.clubLen.toFixed(3)); } catch {}
     }
   }
-  // your swing (VR): the club head sweeping through your ball hits it
+  // your swing (VR): the club head sweeping through your ball hits it, but ONLY while you hold the right trigger,
+  // so bumping the ball while you line up never counts as a shot
+  gf.noTrigT -= dt;
   if (inVR && controllers.right) {
-    const club = vrClubs[gf.club]; club.updateMatrixWorld(true); club.userData.head.getWorldPosition(gfHeadNow);
+    const club = vrClubs[gf.club]; club.updateMatrixWorld(true); club.userData.spot.getWorldPosition(gfHeadNow);
+    const rpad = controllers.right.userData.source?.gamepad, trig = !!rpad?.buttons[0]?.pressed;
+    if (trig !== gf.trig && trig && canIHit()) rpad?.hapticActuators?.[0]?.pulse?.(0.25, 30);      // a small buzz: ready to hit
+    gf.trig = trig;
     if (gfHeadInit && me && canIHit()) {
       const seg = gfHeadNow.clone().sub(gfHeadPrev), speed = seg.length() / Math.max(dt, 1e-3), b = me.ball.p;
       const sx = seg.x, sz = seg.z, L2 = sx * sx + sz * sz;
-      if (speed > 0.35 && speed < 70 && L2 > 1e-8) {
+      if (speed > (gf.club === 3 ? 0.3 : 0.8) && speed < 70 && L2 > 1e-8) {
         const k = Math.max(0, Math.min(1, ((b.x - gfHeadPrev.x) * sx + (b.z - gfHeadPrev.z) * sz) / L2));
         const cx = gfHeadPrev.x + sx * k, cz = gfHeadPrev.z + sz * k, cy = gfHeadPrev.y + seg.y * k;
         if (Math.hypot(cx - b.x, cz - b.z) < 0.065 && cy < b.y + 0.1 && cy > b.y - 0.4) {
-          const c = GF_CLUBS[gf.club], lie = gfLie(b.x, b.z);
-          const sp = Math.min(c.max, speed * c.mult) * (gf.club === 3 ? 1 : GF_LIES[lie].hit);
-          gfMyShot(gfLaunchVel(gf.club, sp, sx, sz));
+          if (!trig) { if (gf.noTrigT <= 0) { gf.noTrigT = 2.5; showMessage('Hold the TRIGGER and swing to hit', 1.8, '#ffd040'); } }
+          else {
+            const c = GF_CLUBS[gf.club], lie = gfLie(b.x, b.z);
+            const sp = Math.min(c.max, speed * c.mult) * (gf.club === 3 ? 1 : GF_LIES[lie].hit);
+            gfMyShot(gfLaunchVel(gf.club, sp, sx, sz));
+            rpad?.hapticActuators?.[0]?.pulse?.(Math.min(1, 0.4 + sp / 80), 60);
+          }
         }
       }
     }
@@ -9680,7 +9973,7 @@ function updateGolf(dt) {
     if (g.holed && b.sink <= 0 && !b.moving) b.mesh.visible = false;
     else if (b.placed && !g.holed) b.mesh.visible = b.mesh.visible || !b.moving;
     b.marker.visible = b.placed && !g.holed && b.mesh.visible;
-    if (b.marker.visible) b.marker.position.set(b.mesh.position.x, b.mesh.position.y + 0.25 + Math.min(1.5, Math.hypot(b.p.x - headPos.x, b.p.z - headPos.z) * 0.02), b.mesh.position.z);
+    if (b.marker.visible) b.marker.position.set(b.mesh.position.x, b.mesh.position.y + 0.12 + Math.min(1.5, Math.hypot(b.p.x - headPos.x, b.p.z - headPos.z) * 0.02), b.mesh.position.z);
   }
   // board buttons (touch them with a paw)
   if (inVR && gf.padCd <= 0) for (const sd of ['left', 'right']) {
