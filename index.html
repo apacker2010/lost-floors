@@ -1978,8 +1978,24 @@ const spAbdM = new THREE.MeshPhysicalMaterial({ map: canvasTex(512, 512, (g, w, 
 }), roughness: 0.42, clearcoat: 0.7, clearcoatRoughness: 0.3 });
 spAbdM.normalMap = skinNormal; spAbdM.normalScale = new THREE.Vector2(0.7, 0.7);
 const spHairM = new THREE.MeshStandardMaterial({ color: 0x241c16, roughness: 0.8 });
-const spEyeM = new THREE.MeshStandardMaterial({ color: 0x040202, roughness: 0.04, metalness: 0.3, emissive: 0x6a0a06, emissiveIntensity: 0.8 });
+const spEyeM = new THREE.MeshStandardMaterial({ color: 0x040202, roughness: 0.04, metalness: 0.3, emissive: 0x3a0604, emissiveIntensity: 0.8 });
 const spFangM = new THREE.MeshStandardMaterial({ color: 0x0c0806, roughness: 0.12, metalness: 0.2 });
+// its face: pale, clammy, almost a person's. Bloodshot eyes that follow you, and a grin full of flat yellow teeth
+const spFaceM = new THREE.MeshPhysicalMaterial({ color: 0x8a8274, map: skinTex, normalMap: skinNormal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.35 });
+const spSocketM = new THREE.MeshStandardMaterial({ color: 0x1c0c0a, roughness: 0.6 });
+const spScleraM = new THREE.MeshPhysicalMaterial({ map: canvasTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#bfb28e'; g.fillRect(0, 0, w, h);
+  g.lineCap = 'round';
+  for (let i = 0; i < 70; i++) { g.strokeStyle = `rgba(${150 + Math.random() * 60 | 0},20,20,${rnd(0.3, 0.8)})`; g.lineWidth = rnd(0.6, 2); let x = Math.random() * w, y = Math.random() < 0.5 ? rnd(0, 20) : rnd(h - 20, h), a = y < h / 2 ? 1.57 : -1.57; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 7; k++) { a += rnd(-0.7, 0.7); x += Math.cos(a) * 6; y += Math.sin(a) * 6; g.lineTo(x, y); } g.stroke(); }
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(160,40,30,0.5)'); gr.addColorStop(0.3, 'rgba(0,0,0,0)'); gr.addColorStop(0.7, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(160,40,30,0.5)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+}), roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05 });
+const spIrisM = new THREE.MeshPhysicalMaterial({ map: canvasTex(64, 64, (g, w, h) => {
+  const gr = g.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, '#2a2a20'); gr.addColorStop(0.25, '#8a9478'); gr.addColorStop(0.8, '#b8bca0'); gr.addColorStop(1, '#3a3a30'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 60; i++) { const a = Math.random() * 7; g.strokeStyle = `rgba(40,40,30,${rnd(0.2, 0.6)})`; g.beginPath(); g.moveTo(32 + Math.cos(a) * 8, 32 + Math.sin(a) * 8); g.lineTo(32 + Math.cos(a) * 30, 32 + Math.sin(a) * 30); g.stroke(); }
+  g.fillStyle = '#000'; g.beginPath(); g.arc(32, 32, 4, 0, 7); g.fill();     // a tiny pinprick pupil
+}), roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0 });
+const spToothM = new THREE.MeshStandardMaterial({ color: 0xc8b070, roughness: 0.35 });
 const spDroolM = new THREE.MeshStandardMaterial({ color: 0xc8c0a0, roughness: 0.05, transparent: true, opacity: 0.55 });
 // one leg segment, length len along +y: knobbly joints, bristles pointing toward the tip
 function spSegGeo(len, r0, r1, hairs) {
@@ -1997,7 +2013,8 @@ function makeSpider() {
   const C = new THREE.Vector3(0, 0.82, 0.2);   // middle of the head-chest (cephalothorax)
   // head-chest: a flattened, ridged shell
   const ceph = part(new THREE.SphereGeometry(0.4, 20, 14), spChitinM, C.x, C.y, C.z, 0.95, 0.55, 1.2); body.add(ceph);
-  body.add(part(new THREE.SphereGeometry(0.2, 12, 10), spChitinM, 0, C.y + 0.12, C.z + 0.25, 0.9, 0.7, 1));   // raised eye mound
+  const head = new THREE.Group(); body.add(head);    // everything on the head is built in body space, then moved onto a pivot so it can turn
+  head.add(part(new THREE.SphereGeometry(0.2, 12, 10), spChitinM, 0, C.y + 0.12, C.z + 0.25, 0.9, 0.7, 1));   // raised mound behind the face
   // abdomen: huge and swollen, hanging back and up, with spinnerets at the tail
   const abd = new THREE.Group(); abd.position.set(0, C.y + 0.18, C.z - 0.5); body.add(abd);
   const ab = part(new THREE.SphereGeometry(0.62, 24, 18), spAbdM, 0, 0.12, -0.72, 0.92, 0.82, 1.25); ab.rotation.x = -0.3; abd.add(ab);
@@ -2009,13 +2026,51 @@ function makeSpider() {
     const hgeo = new THREE.ConeGeometry(0.008, rnd(len * 0.5, len), 3); const hm = new THREE.Mesh(hgeo, spHairM); hm.position.set(cx + nrm.x * rx, cy + nrm.y * ry, cz + nrm.z * rz); hm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm); parent.add(hm); } };
   sprinkle(70, C.x, C.y, C.z, 0.37, 0.21, 0.47, 0.12, body);
   sprinkle(140, 0, 0.12, -0.72, 0.56, 0.48, 0.76, 0.16, abd);
-  // eyes: two big ones in front, two beside, four small on top. Black, glossy, a dull red glint
-  for (const [x, y, z, r] of [[0.07, 0.1, 0.42, 0.065], [-0.07, 0.1, 0.42, 0.065], [0.16, 0.12, 0.36, 0.042], [-0.16, 0.12, 0.36, 0.042], [0.06, 0.2, 0.34, 0.035], [-0.06, 0.2, 0.34, 0.035], [0.13, 0.2, 0.26, 0.03], [-0.13, 0.2, 0.26, 0.03]])
-    body.add(part(new THREE.SphereGeometry(r, 12, 10), spEyeM, x, C.y + y, C.z + z));
+  // the face: a pale, sweaty, almost human face stretched over the front of its head
+  const FY = C.y + 0.16, FZ = C.z + 0.42;
+  const faceGeo = new THREE.SphereGeometry(0.2, 28, 22), fp = faceGeo.attributes.position, fv = new THREE.Vector3();
+  for (let i = 0; i < fp.count; i++) { fv.fromBufferAttribute(fp, i); const n = fv.clone().normalize();
+    let k = 1;
+    for (const sx of [-1, 1]) { const d = (n.x - sx * 0.38) ** 2 + (n.y - 0.2) ** 2; k -= 0.2 * Math.exp(-d / 0.03) * Math.max(0, n.z); }   // deep sunken sockets
+    k += 0.09 * Math.exp(-((n.y - 0.42) ** 2) / 0.01) * Math.max(0, n.z);                                                              // heavy brow
+    for (const sx of [-1, 1]) k += 0.08 * Math.exp(-((n.x - sx * 0.62) ** 2 + (n.y + 0.05) ** 2) / 0.02) * Math.max(0, n.z);         // sharp cheekbones
+    k -= 0.08 * Math.exp(-((n.y + 0.3) ** 2) / 0.02) * Math.max(0, n.z) * (1 - Math.abs(n.x));                                          // hollow under the cheeks
+    k += (Math.random() - 0.5) * 0.015;                                                                                                // lumpy
+    fp.setXYZ(i, fv.x * k, fv.y * k, fv.z * k); }
+  faceGeo.computeVertexNormals();
+  head.add(part(faceGeo, spFaceM, 0, FY, FZ - 0.06, 1.1, 1.15, 0.62));
+  // human eyes deep in the sockets: bloodshot, pale irises, pinprick pupils. They turn to follow you
+  const eyes = [];
+  for (const sx of [-1, 1]) {
+    head.add(part(new THREE.SphereGeometry(0.075, 12, 10), spSocketM, sx * 0.082, FY + 0.035, FZ + 0.004, 1.05, 1.2, 0.55));   // dark, bruised hollows
+    const tear = part(new THREE.CylinderGeometry(0.003, 0.005, 0.08, 5), goreMat, sx * 0.085 + rnd(-0.01, 0.01), FY - 0.02, FZ + 0.05); tear.rotation.x = -0.5; head.add(tear);   // blood running from the eyes
+    const eye = new THREE.Group(); eye.position.set(sx * 0.08, FY + 0.04, FZ + 0.016); head.add(eye);
+    eye.add(new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), spScleraM));
+    const iris = part(new THREE.CircleGeometry(0.011, 16), spIrisM, 0, 0, 0.0396); eye.add(iris);
+    eyes.push(eye);
+  }
+  // and spider eyes too: small, black and glossy, scattered over the brow and one cheek
+  for (const [x, y, z, r] of [[0.03, 0.15, 0.08, 0.022], [-0.035, 0.16, 0.075, 0.018], [0.0, 0.2, 0.06, 0.016], [0.1, 0.14, 0.05, 0.014], [-0.11, 0.15, 0.045, 0.02], [0.15, -0.03, 0.04, 0.017], [0.05, 0.24, 0.02, 0.013], [-0.06, 0.23, 0.02, 0.015]])
+    head.add(part(new THREE.SphereGeometry(r * 0.8, 10, 8), spEyeM, x, FY + y, FZ + z - 0.01, 1, 1, 0.6));
+  // a grin from cheek to cheek, no lips, rows of flat yellow human teeth (some missing) on bloody gums
+  const grinY = FY - 0.09, grin = (t, r = 0.175, lift = 0.05) => [Math.sin(t) * r, grinY + (1 - Math.cos(t)) * lift * 3, FZ + 0.05 - (1 - Math.cos(t)) * 0.1];
+  for (let i = 0; i <= 14; i++) { const t = (i / 14 - 0.5) * 1.9, [x, y, z] = grin(t);
+    head.add(part(new THREE.SphereGeometry(0.022, 8, 6), monsterGumM, x, y, z, 1.3, 0.9, 0.8));
+    if (Math.random() < 0.88) { const th = part(new THREE.BoxGeometry(0.022, 0.032 + Math.random() * 0.012, 0.01), spToothM, x, y + 0.02, z + 0.014); th.rotation.y = -t * 0.9; th.rotation.z = rnd(-0.15, 0.15); head.add(th); } }
+  head.add(part(new THREE.SphereGeometry(0.15, 14, 8), spSocketM, 0, grinY - 0.005, FZ - 0.01, 1.15, 0.28, 0.45));   // the black inside of the mouth
+  const jawLow = new THREE.Group(); jawLow.position.set(0, grinY, FZ - 0.05); head.add(jawLow);
+  for (let i = 0; i <= 12; i++) { const t = (i / 12 - 0.5) * 1.7, [x, y, z] = grin(t, 0.14, 0.03);
+    jawLow.add(part(new THREE.SphereGeometry(0.02, 8, 6), monsterGumM, x, y - grinY - 0.03, z - FZ + 0.05, 1.3, 0.8, 0.8));
+    if (Math.random() < 0.85) { const th = part(new THREE.BoxGeometry(0.02, 0.03, 0.01), spToothM, x, y - grinY - 0.012, z - FZ + 0.064); th.rotation.y = -t * 0.9; th.rotation.z = rnd(-0.2, 0.2); jawLow.add(th); } }
+  jawLow.add(part(new THREE.SphereGeometry(0.1, 12, 8), spFaceM, 0, -0.07, 0.02, 1.25, 0.5, 0.8));   // chin
+  // a few long greasy hairs hanging down over the face
+  for (let i = 0; i < 16; i++) { const x = rnd(-0.16, 0.16), z = FZ - 0.05 + rnd(-0.06, 0.02), len = rnd(0.2, 0.42);
+    const strand = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(x, FY + 0.2, z), new THREE.Vector3(x * 1.2, FY + 0.12, z + 0.1), new THREE.Vector3(x * 1.1 + rnd(-0.03, 0.03), FY + 0.2 - len, z + 0.11)), 6, 0.0035, 3);
+    head.add(new THREE.Mesh(strand, spHairM)); }
   // jaws: two bulging hairy chelicerae with long curved fangs that open and stab
   const fangs = [];
   for (const s of [-1, 1]) {
-    const che = new THREE.Group(); che.position.set(s * 0.085, C.y - 0.04, C.z + 0.42); body.add(che);
+    const che = new THREE.Group(); che.position.set(s * 0.085, C.y - 0.04, C.z + 0.42); head.add(che);
     che.add(part(new THREE.SphereGeometry(0.09, 10, 8), spChitinM, 0, -0.08, 0.04, 0.9, 1.4, 0.9));
     sprinkle(14, 0, -0.08, 0.04, 0.08, 0.12, 0.08, 0.1, che);
     const fang = new THREE.Group(); fang.position.set(0, -0.2, 0.06); che.add(fang);
@@ -2026,17 +2081,19 @@ function makeSpider() {
     fang.add(part(new THREE.CylinderGeometry(0.003, 0.001, 0.22, 4), spDroolM, -s * 0.02, -0.25, -0.02));   // drool
     fang.userData.s = s; fangs.push(fang);
   }
-  body.add(part(new THREE.SphereGeometry(0.06, 8, 6), monsterGumM, 0, C.y - 0.12, C.z + 0.4, 1.4, 0.5, 0.6));   // wet mouth
+  head.add(part(new THREE.SphereGeometry(0.06, 8, 6), monsterGumM, 0, C.y - 0.12, C.z + 0.4, 1.4, 0.5, 0.6));   // wet mouth
   // feelers (pedipalps): short, jointed, never still
   const palps = [];
   for (const s of [-1, 1]) {
-    const p = new THREE.Group(); p.position.set(s * 0.18, C.y - 0.06, C.z + 0.38); body.add(p);
+    const p = new THREE.Group(); p.position.set(s * 0.18, C.y - 0.06, C.z + 0.38); head.add(p);
     const a = part(new THREE.CylinderGeometry(0.03, 0.025, 0.3, 7), spChitinM, 0, 0, 0.15); a.rotation.x = Math.PI / 2; p.add(a);
     const knee = new THREE.Group(); knee.position.set(0, 0, 0.3); p.add(knee);
     const b = part(new THREE.CylinderGeometry(0.025, 0.035, 0.26, 7), spChitinM, 0, -0.12, 0.04); b.rotation.x = 0.35; knee.add(b);
     sprinkle(10, 0, -0.1, 0.04, 0.03, 0.12, 0.03, 0.09, knee);
     p.userData.knee = knee; p.userData.s = s; palps.push(p);
   }
+  const HP = new THREE.Vector3(0, C.y + 0.05, C.z + 0.25);   // the neck pivot
+  head.children.forEach(c => c.position.sub(HP)); head.position.copy(HP);
   // eight legs: hips around the head-chest, feet planted in a wide ring
   const legs = [], ANG = [0.55, 1.2, 1.95, 2.6], REACH = [2.15, 1.95, 1.9, 2.05];
   for (let i = 0; i < 8; i++) {
@@ -2045,13 +2102,13 @@ function makeSpider() {
       foot: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, gait: (pair + (s > 0 ? 0 : 1)) % 2, local: new THREE.Vector3(), override: null });
   }
   const thighs = new THREE.InstancedMesh(spSegGeo(SP_L1, 0.075, 0.05, 40), spChitinM, 8), shins = new THREE.InstancedMesh(spSegGeo(SP_L2, 0.05, 0.012, 50), spChitinM, 8);
-  const knees = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 8, 6), spChitinM, 8);
+  const knees = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 8, 6), spChitinM, 16);   // knee and hip knobs
   [thighs, shins, knees].forEach(m => { m.castShadow = true; m.frustumCulled = false; group.add(m); });
   // fewer draw calls: one mesh per material in each moving part
-  [body, abd, ...fangs, ...palps, ...palps.map(p => p.userData.knee), ...fangs.map(f => f.parent)].forEach(mergeOwn);
+  [body, head, jawLow, abd, ...fangs, ...palps, ...palps.map(p => p.userData.knee), ...fangs.map(f => f.parent)].forEach(mergeOwn);
   body.traverse(o => { if (o.isMesh && (o.material === spChitinM || o.material === spAbdM)) o.castShadow = true; });
   group.traverse(o => { if (o.geometry) o.userData.keepGeo = true; });
-  return { group, body, abd, fangs, palps, legs, thighs, shins, knees, C, mode: 'lurk', ceiling: true, heading: 0, vel: new THREE.Vector3(), path: [], target: null, lastSeen: null, lost: 0, idle: 0, phase: 0, air: 0, airFrom: 0, hissAt: 0, burst: 0, stepSnd: 0 };
+  return { group, body, head, eyes, jawLow, HP, twitchT: 1, twitch: 0, twitchRot: new THREE.Euler(), abd, fangs, palps, legs, thighs, shins, knees, C, mode: 'lurk', ceiling: true, heading: 0, vel: new THREE.Vector3(), path: [], target: null, lastSeen: null, lost: 0, idle: 0, phase: 0, air: 0, airFrom: 0, hissAt: 0, burst: 0, stepSnd: 0 };
 }
 const spider = makeSpider();
 
@@ -2099,7 +2156,7 @@ function spiderLegs(dt, speed, sp = spider) {
     const foot = new THREE.Vector3().copy(hip).addScaledVector(dirF, d);
     const seg = (mesh, p0, p1) => { const dv = p1.clone().sub(p0).normalize(); mesh.setMatrixAt(i, _spd.m.compose(p0, _spd.q.setFromUnitVectors(_spd.up, dv), _spd.one)); };
     seg(sp.thighs, hip, knee); seg(sp.shins, knee, foot);
-    sp.knees.setMatrixAt(i, _spd.m.compose(knee, _spd.q.identity(), _spd.one));
+    sp.knees.setMatrixAt(i, _spd.m.compose(knee, _spd.q.identity(), _spd.one)); sp.knees.setMatrixAt(i + 8, _spd.m.compose(hip, _spd.q, _spd.one));
   });
   sp.thighs.instanceMatrix.needsUpdate = sp.shins.instanceMatrix.needsUpdate = sp.knees.instanceMatrix.needsUpdate = true;
 }
@@ -2111,6 +2168,17 @@ function spiderBody(dt, speed, angry, sp = spider) {
   sp.body.rotation.x = angry ? -0.12 : 0;
   sp.abd.scale.setScalar(1 + Math.sin(p * 0.7) * 0.03); sp.abd.rotation.x = Math.sin(p * 0.5) * 0.05 + (angry ? -0.15 : 0);
   sp.fangs.forEach(f => { f.rotation.x = angry ? 0.4 + Math.max(0, Math.sin(p * 9 + f.userData.s)) * 0.6 : 0.1 + Math.sin(p * 1.3 + f.userData.s) * 0.08; f.rotation.z = f.userData.s * (angry ? 0.3 : 0.05); });
+  // the head: turns toward you, snaps to strange angles (sometimes sideways), the grin opens; the eyes never leave you
+  sp.twitchT -= dt;
+  if (sp.twitchT <= 0) { sp.twitchT = angry ? rnd(0.3, 1.1) : rnd(0.8, 3); sp.twitch = rnd(0.15, 0.5);
+    sp.twitchRot.set(rnd(-0.3, 0.3), rnd(-0.5, 0.5), (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.3 ? rnd(1.1, 1.6) : rnd(0.2, 0.6))); }
+  const hl = sp.group.worldToLocal(_spd.k.copy(headPos));
+  let ty = Math.max(-0.9, Math.min(0.9, Math.atan2(hl.x - sp.HP.x, hl.z - sp.HP.z))), tx = -Math.max(-0.35, Math.min(0.35, Math.atan2(hl.y - sp.HP.y, Math.hypot(hl.x - sp.HP.x, hl.z - sp.HP.z)))), tz = Math.sin(p * 0.4) * 0.2;
+  if (sp.twitch > 0) { sp.twitch -= dt; tx += sp.twitchRot.x; ty += sp.twitchRot.y; tz = sp.twitchRot.z; }
+  const snap = sp.twitch > 0 ? Math.min(1, dt * 30) : Math.min(1, dt * 2.5);
+  sp.head.rotation.x += (tx - sp.head.rotation.x) * snap; sp.head.rotation.y += (ty - sp.head.rotation.y) * snap; sp.head.rotation.z += (tz + Math.sin(p * 21) * 0.01 - sp.head.rotation.z) * snap;
+  sp.jawLow.rotation.x = angry ? 0.35 + Math.abs(Math.sin(p * 6)) * 0.25 : 0.04 + Math.max(0, Math.sin(p * 0.3)) * 0.08;
+  sp.eyes.forEach(e => e.lookAt(headPos));
   sp.palps.forEach(pp => { const s = pp.userData.s; pp.rotation.x = -0.2 + Math.sin(p * 3.1 + s) * 0.35; pp.rotation.y = s * (0.25 + Math.sin(p * 2.3 + s * 2) * 0.2); pp.userData.knee.rotation.x = 0.4 + Math.sin(p * 4.7 + s) * 0.4; });
 }
 // is the head inside the warehouse (or in its door tunnel)?
@@ -2563,9 +2631,9 @@ function updateSpiderDeath(dt) {
     sp.heading = face; sg.rotation.set(-0.85, face, 0); sg.position.y = 0;
     const want = d.at.clone().addScaledVector(d.fromDir, 0.42 + (1 - k) * 1.4);
     sg.position.set(want.x, 0, want.z); sg.updateMatrixWorld(true);
-    const eye = new THREE.Vector3(0, sp.C.y + 0.1, sp.C.z + 0.42); sg.localToWorld(eye);   // put its eyes right in front of yours
+    const eye = sp.eyes[0].getWorldPosition(new THREE.Vector3()).add(sp.eyes[1].getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);   // put its eyes right in front of yours
     const along = (eye.x - d.at.x) * d.fromDir.x + (eye.z - d.at.z) * d.fromDir.z;
-    sg.position.addScaledVector(d.fromDir, 0.62 + (1 - k) * 1.4 - along); sg.position.y += d.headY + 0.04 - eye.y;   // eyes just above yours, fangs right in front
+    sg.position.addScaledVector(d.fromDir, 0.6 + (1 - k) * 1.4 - along); sg.position.y += d.headY - 0.04 - eye.y;   // eyes just above yours, fangs right in front
     sg.position.x += jit(); sg.position.y += jit(); sg.position.z += jit(); sg.updateMatrixWorld(true);
     const side = new THREE.Vector3(-d.fromDir.z, 0, d.fromDir.x);
     sp.legs.forEach((l, i) => {                      // the front four wrap round your head, the back four grip the floor
