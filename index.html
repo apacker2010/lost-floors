@@ -2046,10 +2046,10 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 6, GRAVITY = 17, AIR_DRAG = 0.7, MAX_JUMP_UP = 12;   // springy: push off the floor to run and jump, still not floaty
+const HAND_R = 0.06, MAX_SPEED = 5.5, LAUNCH = 1.0, GROUND_FRICTION = 6, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m
 // Jumps: the higher you lift your arms before slamming them down on the floor, and the faster you bring them down, the higher you go
-// (a small hop for a little push, up to about 4 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
-const SWING_HEIGHT_K = 5, SWING_SPEED_K = 0.55, STILL_SPEED = 0.3;
+// (a small hop for a little push, up to about 1 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
+const SWING_HEIGHT_K = 3.5, SWING_SPEED_K = 0.45, STILL_SPEED = 0.3;
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
@@ -6505,7 +6505,7 @@ function updateMine(dt) {
     const g = caveGround(headPos.x, headPos.z, rig.position.y);
     mineGrounded = rig.position.y <= g + 0.02;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
-    if (keysDown.Space && mineGrounded) body.vel.y = 6.2;
+    if (keysDown.Space && mineGrounded) body.vel.y = 8.2;
   }
   camera.getWorldPosition(headPos);
   const hd = caveD(headPos.x, headPos.y + 0.12, headPos.z);      // head against the rock above
@@ -7782,7 +7782,7 @@ function updateGunGame(dt) {
     camera.getWorldPosition(headPos);
     body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
     const g = groundAt(headPos.x, headPos.z, rig.position.y);   // low steps are just walked up
-    if (rig.position.y <= g + 0.02 && keysDown.Space) body.vel.y = 6.5;
+    if (rig.position.y <= g + 0.02 && keysDown.Space) body.vel.y = 8.6;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
   camera.getWorldPosition(headPos);
@@ -8551,7 +8551,7 @@ function updateTag(dt) {
     const g = groundAt(headPos.x, headPos.z, rig.position.y);
     tagGrounded = rig.position.y <= g + 0.02;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
-    if (keysDown.Space && tagGrounded) body.vel.y = 7.6;
+    if (keysDown.Space && tagGrounded) body.vel.y = 10.1;
     camera.getWorldPosition(headPos);
   }
   // everyone the bots care about: you plus online players
