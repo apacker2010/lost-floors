@@ -2008,6 +2008,7 @@ function updateDeath(dt) {
 function escaped() {
   if (state !== 'play') return;
   state = 'escaped';
+  questProgress('escape');
   play(chimeBuf, 1, 0.75);
   showMessage(`YOU ESCAPED in ${Math.round(roundTime)}s\nPress trigger or R to go back to the lobby`, 999, '#b8ff6a');
   restartSoon(8);
@@ -3319,7 +3320,7 @@ function ripLive(c, holderSide, fling) {
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 200);
   if (k === 'head') {                                       // the head is gone: it dies and the body drops
     for (const sd of ['left', 'right']) if (hunt.carry[sd]?.b === b) hunt.carry[sd] = null;
-    b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
+    b.alive = false; b.mark.material.opacity = 0; hunt.caught++; questProgress('hunt');
     hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: 'fall', s0: b.g.scale.x };
   } else {                                                  // an arm: it screams and runs, bleeding from the socket
     (b.stumps ||= []).push(stand); play(squealBuf, 2.2, 1.9 + Math.random() * 0.2); play(squealBuf, 1.2, 1.4);
@@ -3513,7 +3514,7 @@ function huntGrab() {
   if (best) huntKill(best); else deskRip();
 }
 function huntKill(b) {
-  b.alive = false; b.mark.material.opacity = 0; hunt.caught++;
+  b.alive = false; b.mark.material.opacity = 0; hunt.caught++; questProgress('hunt');
   hunt.killing = { b, t: 0, stage: 0, from: b.g.position.clone(), vel: new THREE.Vector3(), style: GORE ? { stalker: 'rake', butcher: 'slice', impaler: 'skewer', reaper: 'pierce', crusher: 'crush' }[curMonster().id] : null, s0: b.g.scale.x };
   play(squealBuf, 1.3, 1.1); play(growlBuf, 2, 1.2);
   if (GORE) for (const h of [huntClaws.left, huntClaws.right]) for (let i = 0; i < 4; i++) h.add(part(new THREE.SphereGeometry(0.012 + Math.random() * 0.012, 6, 4), bloodWetM, (Math.random() - 0.5) * 0.08, -0.01 + Math.random() * 0.03, -0.02 - Math.random() * 0.16, 1.4, 0.35, 2.2));   // your hands get bloodier with every kill
@@ -3849,7 +3850,8 @@ function updateLobby(dt) {
   poolLights[3].intensity = 12 + Math.sin(tt * 9) * 2 + Math.random() * 3;
   updateComputer(dt);
   updateLeaderboard(dt);
-  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: COSMETICS SHOP through the door on the left (click a price tag) · walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME, TAG, CHESS or GOLF door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
+  updateQuestBoard(dt);
+  desktopHud.textContent = `Lv ${profile.level} · ${profile.coins} coins · ${profile.golf} golf balls  |  ` + 'Lobby: DAILY QUESTS board on the right wall · COSMETICS SHOP through the door on the left (click a price tag) · walk into the BE THE MONSTER, NORMAL, BASKETBALL, SANDBOX, MINING, GUN GAME, TAG, CHESS or GOLF door to play' + (Math.hypot(headPos.x - PCX, headPos.z - PCZ) < 2.5 ? '  |  Computer: type numbers, Enter = join, N = new code, P = public' : '');
 }
 
 
@@ -4031,7 +4033,7 @@ function deskGrabOrThrow() {
 function scored(hoop) {
   const far = ball.shotFrom && Math.hypot(ball.shotFrom.x - hoop.rim.x, ball.shotFrom.z - hoop.rim.z) > 6.0;
   const pts = far ? 3 : 2;
-  gymScore += pts; gymMakes++; gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
+  gymScore += pts; gymMakes++; questProgress('hoops'); gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
   drawScoreboard(); play(chimeBuf, 1, far ? 1.25 : 1);
   showMessage(`+${pts}`, 1.2, far ? '#7fd0ff' : '#ffd040');
   ball.shotFrom = null;
@@ -5536,7 +5538,7 @@ function drawBagLabel() {
 }
 drawBagLabel();
 function putInBag(type) {
-  mineInv[type.id] = (mineInv[type.id] || 0) + 1; saveMine(); drawBagLabel();
+  mineInv[type.id] = (mineInv[type.id] || 0) + 1; saveMine(); drawBagLabel(); questProgress('mine');
   play(chimeBuf, 0.35, 1 + Math.min(1.2, type.value / 40));
   showMessage(`+1 ${type.name} in your bag  (${bagCount()} ore)`, 1.4, '#' + new THREE.Color(type.color).offsetHSL(0, 0, type.id === 'coal' ? 0.5 : 0.1).getHexString());
 }
@@ -5629,7 +5631,7 @@ function shopPress(i) {
   if (i === 0) {
     const v = bagValue(), n = bagCount();
     if (!n) showMessage('Your bag is empty.\nMine some ore first!', 2, '#e8a060');
-    else { profile.coins += v; mineInv = {}; saveMine(); saveProfile(); drawBagLabel(); play(chimeBuf, 1, 1.2); showMessage(`Sold ${n} ore for ${v} coins!`, 2.5, '#ffd25a'); }
+    else { profile.coins += v; mineInv = {}; saveMine(); saveProfile(); drawBagLabel(); questProgress('sell'); play(chimeBuf, 1, 1.2); showMessage(`Sold ${n} ore for ${v} coins!`, 2.5, '#ffd25a'); }
   } else buyXP(i - 1);
   drawShop();
 }
@@ -6757,6 +6759,8 @@ function kill(victim, killer, head) {
   if (gg.phase !== 'fight') return;
   const vTeam = victim === 'player' ? 'blue' : victim.team, kTeam = vTeam === 'blue' ? 'red' : 'blue';
   gg.score[kTeam]++;
+  if (killer === 'player') questProgress('gunkills');
+  if (gg.score[kTeam] >= 5 && kTeam === 'blue') questProgress('gunwin');
   const kName = killer === 'player' ? 'You' : `${TEAM[killer.team].name} ${killer.gun ? GUNS[killer.gun].name.toLowerCase() : ''}`.trim();
   const vName = victim === 'player' ? 'you' : `a ${TEAM[vTeam].name.toLowerCase()} gopher`;
   if (victim === 'player') {
@@ -7463,6 +7467,99 @@ function updateLeaderboard(dt) {
   }
 }
 
+// ---------- Daily quest board: 3 new quests every day; each one you finish pays 50 XP and 10 golf balls ----------
+const QUEST_XP = 50, QUEST_BALLS = 10, QUESTS_PER_DAY = 3;
+const QUEST_POOL = [
+  { id: 'mine', text: 'Put 20 ore in your backpack', where: 'Mining', goal: 20 },
+  { id: 'sell', text: 'Sell ore at the Trading Post', where: 'Mining', goal: 1 },
+  { id: 'hoops', text: 'Score 5 baskets', where: 'Basketball', goal: 5 },
+  { id: 'gunkills', text: 'Get 5 kills', where: 'Gun Game', goal: 5 },
+  { id: 'gunwin', text: 'Win a match', where: 'Gun Game', goal: 1 },
+  { id: 'tagsurvive', text: 'Stay un-tagged for 60 seconds', where: 'Tag', goal: 60 },
+  { id: 'tagger', text: 'Tag 3 gophers', where: 'Tag', goal: 3 },
+  { id: 'hunt', text: 'Catch 3 gophers', where: 'Be the Monster', goal: 3 },
+  { id: 'golfholes', text: 'Finish 3 holes', where: 'Golf', goal: 3 },
+  { id: 'chess', text: 'Win a game', where: 'Chess', goal: 1 },
+  { id: 'escape', text: 'Find the exit and escape', where: 'Normal', goal: 1 },
+];
+const QBX = LX1 - 0.06, QBZ = 11.5, QB_W = 1.4, QB_H = 1.6, QB_CW = 448, QB_CH = 512;   // on the right wall past the big screen, facing into the room
+const qb = { mesh: null, drawT: 0 };
+const questDay = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+function questsToday() {
+  // everyone gets the same 3 quests on the same day (picked from the date)
+  const day = questDay(); let h = 2166136261; for (const ch of day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+  const pool = QUEST_POOL.slice(), out = [];
+  while (out.length < QUESTS_PER_DAY) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+  return out;
+}
+let questState = (() => { try { return JSON.parse(localStorage.getItem('lostfloors.quests')) || {}; } catch { return {}; } })();
+function questCheckDay() {
+  if (questState.day === questDay()) return;
+  questState = { day: questDay(), prog: {}, done: [] }; saveQuests();
+}
+function saveQuests() { localStorage.setItem('lostfloors.quests', JSON.stringify(questState)); }
+// call this when the player does something a quest counts
+function questProgress(id, n = 1) {
+  questCheckDay();
+  const q = questsToday().find(q => q.id === id);
+  if (!q || questState.done.includes(id)) return;
+  questState.prog[id] = Math.min(q.goal, (questState.prog[id] || 0) + n);
+  if (questState.prog[id] >= q.goal) {
+    questState.done.push(id); saveQuests();
+    const lv = profile.level; addXP(QUEST_XP); profile.golf += QUEST_BALLS; saveProfile();
+    play(chimeBuf, 1, 1); setTimeout(() => play(chimeBuf, 1, 1.5), 160);
+    showMessage(`QUEST DONE!\n${q.text}\n+${QUEST_XP} XP  +${QUEST_BALLS} golf balls` + (profile.level > lv ? `\nLEVEL UP! Level ${profile.level}` : ''), 4, '#ffd25a');
+  } else if (n >= 1 || Math.floor(questState.prog[id]) !== Math.floor(questState.prog[id] - n)) saveQuests();
+  qb.drawT = 0;
+}
+function buildQuestBoard() {
+  const g = new THREE.Group(); g.position.set(QBX, 0, QBZ); g.rotation.y = -Math.PI / 2; lobby.add(g);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5a3a1e, roughness: 0.7 }), cork = new THREE.MeshStandardMaterial({ color: 0x9a7448, roughness: 1 });
+  g.add(part(new THREE.BoxGeometry(QB_W + 0.16, QB_H + 0.16, 0.05), wood, 0, 1.55, 0.02));
+  g.add(part(new THREE.BoxGeometry(QB_W + 0.24, 0.08, 0.12), wood, 0, 1.55 - QB_H / 2 - 0.1, 0.06));     // little shelf under it
+  const c = document.createElement('canvas'); c.width = QB_CW; c.height = QB_CH; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  qb.mesh = new THREE.Mesh(new THREE.PlaneGeometry(QB_W, QB_H), new THREE.MeshStandardMaterial({ map: t, roughness: 0.9, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 }));
+  qb.mesh.position.set(0, 1.55, 0.05); qb.mesh.userData.canvas = c; g.add(qb.mesh);
+  // a sign on top
+  const sign = textPlane('DAILY QUESTS', 1.3, 0.28, '#ffe08a', '#3a2210', 70); sign.position.set(0, 1.55 + QB_H / 2 + 0.24, 0.05); g.add(sign);
+  g.add(part(new THREE.BoxGeometry(1.4, 0.34, 0.04), cork, 0, 1.55 + QB_H / 2 + 0.24, 0.02));
+  lobbyBoxes.push([QBX - 0.2, LX1, QBZ - QB_W / 2 - 0.1, QBZ + QB_W / 2 + 0.1, 2.5]);
+}
+function drawQuestBoard() {
+  questCheckDay();
+  const c = qb.mesh.userData.canvas, g = c.getContext('2d'), w = QB_CW, h = QB_CH;
+  // cork board with pinned paper notes
+  g.fillStyle = '#8a6438'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(${i % 2 ? 60 : 180},${i % 2 ? 35 : 130},${i % 2 ? 15 : 80},0.25)`; g.fillRect((i * 97) % w, (i * 53) % h, 3, 3); }
+  g.textAlign = 'center'; g.fillStyle = '#fff4d0'; g.font = 'bold 22px sans-serif';
+  g.fillText(`Each quest: +${QUEST_XP} XP  +${QUEST_BALLS} golf balls`, w / 2, 32);
+  const qs = questsToday();
+  qs.forEach((q, i) => {
+    const y = 52 + i * 128, done = questState.done.includes(q.id), p = Math.floor(questState.prog[q.id] || 0);
+    g.save(); g.translate(w / 2, y + 56); g.rotate((i - 1) * 0.015);
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(-194, -50, 396, 112);
+    g.fillStyle = done ? '#d8f0c8' : '#f6eed8'; g.fillRect(-200, -56, 396, 112);
+    g.fillStyle = '#c03030'; g.beginPath(); g.arc(0, -48, 7, 0, 7); g.fill();     // pin
+    g.textAlign = 'left'; g.fillStyle = '#7a5a30'; g.font = 'bold 17px sans-serif'; g.fillText(q.where.toUpperCase(), -184, -22);
+    g.fillStyle = '#2a2018'; g.font = 'bold 23px sans-serif'; g.fillText(q.text, -184, 8);
+    if (done) { g.fillStyle = '#2a9a3a'; g.font = 'bold 26px sans-serif'; g.fillText('DONE!', -184, 44); g.strokeStyle = '#2a9a3a'; g.lineWidth = 7; g.beginPath(); g.moveTo(130, 10); g.lineTo(150, 32); g.lineTo(184, -16); g.stroke(); }
+    else {
+      g.fillStyle = '#ccc0a0'; g.fillRect(-184, 26, 260, 18); g.fillStyle = '#e8a020'; g.fillRect(-184, 26, 260 * p / q.goal, 18);
+      g.fillStyle = '#2a2018'; g.font = 'bold 20px sans-serif'; g.fillText(`${p} / ${q.goal}`, 90, 43);
+    }
+    g.restore();
+  });
+  const now = new Date(), mid = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), left = Math.max(0, mid - now) / 60000;
+  g.textAlign = 'center'; g.fillStyle = '#fff4d0'; g.font = '19px sans-serif';
+  g.fillText(questState.done.length >= qs.length ? `All done! New quests in ${Math.floor(left / 60)}h ${Math.floor(left % 60)}m` : `New quests in ${Math.floor(left / 60)}h ${Math.floor(left % 60)}m`, w / 2, h - 14);
+  qb.mesh.material.map.needsUpdate = true;
+}
+function updateQuestBoard(dt) {
+  if (!qb.mesh) buildQuestBoard();
+  qb.drawT -= dt; if (qb.drawT <= 0) { qb.drawT = 5; drawQuestBoard(); }
+}
+
 function updateVoice(dt) {
   if (!ONLINE) return;
   if (!voiceSwitch) { drawVoiceSwitch(); voiceSwitch.position.set((LX0 + LX1) / 2 + 6, 1.6, LZ1 - 0.06); voiceSwitch.rotation.y = Math.PI; lobby.add(voiceSwitch); }
@@ -7773,7 +7870,7 @@ function updateTag(dt) {
   // everyone the bots care about: you plus online players
   tg.humans = [{ id: 'you', pos: headPos.clone().setY(rig.position.y), it: tg.youIt }];
   if (netActive()) for (const p of net.peers.values()) { p.it = !!tg.remoteIt.get(p.id); if (p.pose) tg.humans.push({ id: p.id, pos: peerFeet(p), it: p.it, peer: p }); }
-  if (tg.phase === 'play' && !tg.youIt) tg.youSurvive += dt;
+  if (tg.phase === 'play' && !tg.youIt) { tg.youSurvive += dt; questProgress('tagsurvive', dt); }
   if (netIsHost()) {
     // this game runs the round: timers, bots and who tagged whom
     if (tg.phase === 'play') {
@@ -7788,6 +7885,7 @@ function updateTag(dt) {
       for (const a of ents) if (a.it) for (const c of ents) if (!c.it && c !== a && tagTouches(a, c, inVR)) {
         c.it = true;
         if (c.b) infectBot(c.b, a.you ? 'you' : a);
+        if (a.you) questProgress('tagger');
         else if (c.you) infectYou();
         else { tg.remoteIt.set(c.h.id, true); play(tagBuf, 0.8, 1); checkAllTagged(); }
       }
@@ -8469,6 +8567,7 @@ function chEnd(winner, why) {
   ch.over = draw ? `Draw: ${why}` : youWin ? `${why}: YOU WIN!` : `${why}: you lose`;
   if (ch !== chAt) { }          // a game at a table you walked away from: no fanfare
   else if (youWin) {
+    questProgress('chess');
     play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.2), 180);
     const xp = ch.mode === 'online' ? 25 : [5, 15, 40][ch.level];
     if (why !== 'They resigned' && why !== 'They left' || ch.names.length >= 10) { addXP(xp); showMessage(`${ch.over}\n+${xp} XP`, 4, '#7aff9a'); }
@@ -9610,6 +9709,7 @@ function gfBallDone(g, res) {
     g.holed = true; b.p.set(h.cupX, GBALL_R, h.cupZ); b.sink = 0.5; play(cupBuf, 1, 1);
     const d = n - h.par, word = n === 1 ? 'HOLE IN ONE!' : ({ '-3': 'Albatross!', '-2': 'Eagle!', '-1': 'Birdie!', 0: 'Par' })[d] || (d === 1 ? 'Bogey' : d === 2 ? 'Double bogey' : `+${d}`);
     showMessage(`${mine ? 'In the hole!' : g.name + ' holed out'}\n${n} stroke${n > 1 ? 's' : ''} · ${word}`, 3, mine ? '#7aff9a' : '#c8e0ff');
+    if (mine) questProgress('golfholes');
     if (mine && n === 1) { play(clapBuf, 1, 1); addXP(50); } else if (n <= h.par - 1) play(clapBuf, 0.6, 1.1);
   } else if (res === 'water' || res === 'ob') {
     g.strokes[gf.hole]++; b.p.copy(b.from); b.v.set(0, 0, 0);
@@ -10110,7 +10210,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
