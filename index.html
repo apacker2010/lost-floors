@@ -961,12 +961,13 @@ const GOPHER_CLAW_GEO = (() => {
   geo.computeVertexNormals(); return geo;
 })();
 // chisel-shaped incisors: flat at the front with a groove down the middle (pocket gophers really have grooved teeth)
-// mouth line: down from the nose, then curving out to both sides like a soft 'w' (lies just over the fur)
+// mouth: a short line down from the nose, then one straight lip line across (Andrew: straight, not a smile). Lies just over the fur
 const GOPHER_MOUTH_GEO = (() => {
-  const pts = (sx) => [[0, -0.04, 0.27], [0, -0.06, 0.269], [0, -0.079, 0.259], [sx * 0.017, -0.089, 0.25], [sx * 0.034, -0.088, 0.241], [sx * 0.049, -0.079, 0.236], [sx * 0.058, -0.069, 0.232]].map(v => new THREE.Vector3(...v));
-  const tube = (arr) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arr), 24, 0.0026, 6, false);
-  const L = pts(-1), R = pts(1);
-  return mergeGeometries([tube(L), tube(R.slice(2))]);
+  const tube = (arr) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arr.map(v => new THREE.Vector3(...v))), 24, 0.0026, 6, false);
+  const y = -0.084;
+  return mergeGeometries([
+    tube([[0, -0.04, 0.27], [0, -0.06, 0.269], [0, y, 0.259]]),
+    tube([[-0.05, y, 0.232], [-0.034, y, 0.243], [-0.017, y, 0.252], [0, y, 0.256], [0.017, y, 0.252], [0.034, y, 0.243], [0.05, y, 0.232]])]);
 })();
 const GOPHER_TOOTH_GEO = (() => {
   const geo = new RoundedBoxGeometry(0.0115, 0.036, 0.007, 2, 0.0028), P = geo.attributes.position;
@@ -1045,8 +1046,8 @@ function makeGopher(fur = 0) {
   }
   head.add(part(S(0.02), noseM, 0, -0.027, 0.258, 1.35, 0.8, 0.7));                          // leathery nose pad
   for (const sx of [-1, 1]) { const n = part(new THREE.SphereGeometry(0.0075, 8, 6), lid, sx * 0.012, -0.032, 0.2735, 0.65, 0.9, 0.5); n.rotation.z = sx * 0.5; head.add(n); }   // comma-shaped nostrils
-  head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: a split upper lip running down from the nose, curving out into a little smile (Andrew)
-  head.add(part(S(1), GOPHER_FACE.mouthM, 0, -0.095, 0.226, 0.024, 0.009, 0.012));   // dark gap where the big teeth come out
+  head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: split upper lip down from the nose + a straight lip line (Andrew)
+  head.add(part(S(1), GOPHER_FACE.mouthM, 0, -0.092, 0.226, 0.018, 0.007, 0.012));   // dark gap where the big teeth come out
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
   for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; head.add(t); }   // big teeth (Andrew)
 
