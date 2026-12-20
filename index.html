@@ -5254,6 +5254,31 @@ function canvasPlane(cw, ch, w, h) {
   const c = document.createElement('canvas'); c.width = cw; c.height = ch; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t })); m.userData.canvas = c; return m;
 }
+// A mirror: a gold-framed glass that really reflects (three.js Reflector) when you're the closest one to it.
+// (x, y, z) is the middle of the glass, on the wall; ry turns it (0 = facing +z). stand: true makes a free-standing
+// floor mirror with a wooden back and feet. Mirrors see layer 5 (your own gopher) but not layer 6 (your first-person body).
+function addMirror(parent, w, h, x, y, z, ry, frameMat, stand = false) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; parent.add(g);
+  const part = (geo, mat, px, py, pz) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); return m; };
+  for (const dy of [h / 2 + 0.04, -h / 2 - 0.04]) part(new THREE.BoxGeometry(w + 0.16, 0.08, 0.05), frameMat, 0, dy, 0.025);
+  for (const dx of [w / 2 + 0.04, -w / 2 - 0.04]) part(new THREE.BoxGeometry(0.08, h, 0.05), frameMat, dx, 0, 0.025);
+  if (stand) {   // wooden back board and two feet, so it stands on the floor and looks right from behind
+    const wood = new THREE.MeshStandardMaterial({ color: 0x3a2214, roughness: 0.5 });
+    part(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.03), wood, 0, 0, -0.012);
+    for (const dx of [w / 2 - 0.05, -w / 2 + 0.05]) part(new THREE.BoxGeometry(0.08, 0.06, 0.6), wood, dx, -y + 0.03, -0.02);
+  }
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.15, metalness: 0.25 }));
+  back.position.z = 0.012; g.add(back);
+  let refl = null;
+  if (Reflector) {
+    refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xc8c8c8, clipBias: 0.003 });
+    refl.position.z = 0.018; refl.visible = false; g.add(refl);
+    const orig = refl.getReflectionCamera.bind(refl);
+    refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
+  }
+  const m = { refl, back, pos: new THREE.Vector3(x, y, z) };
+  cshop.mirrors.push(m); return m;
+}
 function buildCosShop(Reflector) {
   const G = new THREE.Group(); lobby.add(G); cshop.group = G;
   const statics = new THREE.Group(); G.add(statics);
@@ -5325,23 +5350,10 @@ function buildCosShop(Reflector) {
   drawPanel();
   const stool = add(part(new THREE.CylinderGeometry(0.22, 0.2, 0.3, 16), std(0x6a0e12, 0.9), tx + 1.3, 0.15, tz + 0.9));
   lobbyBoxes.push([tx + 1.08, tx + 1.52, tz + 0.68, tz + 1.12, 0.3]);
-  const mirror = (w, h, x, y, z) => {
-    for (const [fw, fh, dy] of [[w + 0.16, 0.08, h / 2 + 0.04], [w + 0.16, 0.08, -h / 2 - 0.04]]) add(part(new THREE.BoxGeometry(0.05, fh, fw), trim, x + 0.025, y + dy, z));
-    for (const dz of [w / 2 + 0.04, -w / 2 - 0.04]) add(part(new THREE.BoxGeometry(0.05, h, 0.08), trim, x + 0.025, y, z + dz));
-    const back = part(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.15, metalness: 0.25 }), x + 0.012, y, z); back.rotation.y = Math.PI / 2; G.add(back);
-    let refl = null;
-    if (Reflector) {
-      const tw = 512, th = Math.round(512 * h / w);
-      refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: tw, textureHeight: th, color: 0xc8c8c8, clipBias: 0.003 });
-      refl.position.set(x + 0.018, y, z); refl.rotation.y = Math.PI / 2; refl.visible = false; G.add(refl);
-      const orig = refl.getReflectionCamera.bind(refl);   // mirrors also see layer 5 (your own gopher) but not layer 6 (your first-person body)
-      refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
-    }
-    cshop.mirrors.push({ refl, back, pos: new THREE.Vector3(x, y, z) });
-  };
-  mirror(2.0, 1.25, CSX0, 1.35, tz);
-  mirror(1.2, 2.3, CSX0, 1.25, tz - 3.4);
-  mirror(1.2, 2.3, CSX0, 1.25, tz + 3.4);
+  addMirror(G, 2.0, 1.25, CSX0, 1.35, tz, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX0, 1.25, tz - 3.4, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX0, 1.25, tz + 3.4, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX1, 1.25, 16.8, -Math.PI / 2, trim);          // a 4th one on the door wall, by the north stands (Andrew, 2026-12-20)
   // golf ball counter by the door
   cshop.golfSign = canvasPlane(512, 288, 1.4, 0.79); cshop.golfSign.position.set(CSX1 - 0.04, 1.6, CSZ0 + 2.6); cshop.golfSign.rotation.y = -Math.PI / 2; G.add(cshop.golfSign); drawGolfSign();
   mergeStatic(statics);
@@ -5407,7 +5419,7 @@ function updateShop(dt, t) {
   for (const tg of cshop.tags) if (tg.armT > 0) { tg.armT -= dt; if (tg.armT <= 0) tagCanvasDraw(tg); }
   // only the closest mirror really reflects (each one costs a whole extra picture)
   let best = null, bd = 49;
-  if (near) for (const m of cshop.mirrors) { const d = m.pos.distanceToSquared(headPos); if (m.refl && d < bd) { bd = d; best = m; } }
+  for (const m of cshop.mirrors) { const d = m.pos.distanceToSquared(headPos); if (m.refl && d < bd) { bd = d; best = m; } }
   for (const m of cshop.mirrors) if (m.refl) { m.refl.visible = m === best; m.back.visible = m !== best; }
   // your gopher for the mirrors: stands where you are, turns and looks where you look, arms reach your paws
   const av = cshop.selfAv; av.group.visible = !!best;
@@ -5434,6 +5446,12 @@ function updateShop(dt, t) {
   }
 }
 buildCosShop(Reflector);
+// more mirrors out in the lobby (Andrew, 2026-12-20): a floor mirror just behind the spawn, and one on the hangout's back wall
+{ const gold = new THREE.MeshStandardMaterial({ color: 0xb08a40, roughness: 0.35, metalness: 0.9 });
+  const sx = SPAWN_X, sz = SPAWN_Z + 2.6;
+  addMirror(lobby, 1.0, 1.9, sx, 1.07, sz, Math.PI, gold, true);          // turn round at the spawn to see yourself
+  lobbyBoxes.push([sx - 0.62, sx + 0.62, sz - 0.3, sz + 0.35, 2.1]);
+  addMirror(lobby, 1.2, 2.0, (LX0 + LX1) / 2 + 11, 1.2, LZ1 - 0.03, Math.PI, gold); }   // hangout back wall, beside the right painting
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
   if (profile.level >= MAX_LEVEL) { showMessage('You are already max level!', 2, '#ffd25a'); return; }
