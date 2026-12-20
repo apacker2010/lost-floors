@@ -967,6 +967,43 @@ const GOPHER_TOOTH_GEO = (() => {
     P.setZ(i, P.getZ(i) + (0.018 - y) * (0.018 - y) * 3.5); }             // curves back at the root
   geo.computeVertexNormals(); return geo;
 })();
+// ONE continuous shape from the shoulder, down the arm, bending at the wrist into a flat chunky mitten hand (Andrew: "fully connect it").
+// A tube is swept along that path; its cross-section morphs from the round arm into the wide, flat, squarish hand, and the front end is
+// rounded off where the fingers come out. palm=true builds just the pink sole that covers the underside of the hand part.
+function armHandGeo(sx, palm) {
+  const A = 0.88, ho = new THREE.Vector3(0, -0.8, 0);
+  const up = new THREE.Vector3(sx * Math.sin(A), Math.cos(A), 0), side = new THREE.Vector3(Math.cos(A), -sx * Math.sin(A), 0), fwd = new THREE.Vector3(0, 0, 1);
+  const hp = (y, z) => ho.clone().addScaledVector(up, y).addScaledVector(fwd, z);
+  // path: down the arm (leaning back a touch), a smooth round wrist bend (radius 8 cm, so the thick tube never folds), then forward along the hand
+  const hy = -0.794, Rb = 0.08, zb = -0.06, pts = [];
+  for (let k = 0; k <= 12; k++) { const t = k / 12; pts.push(new THREE.Vector3(0, THREE.MathUtils.lerp(0.03, hy + Rb, t), THREE.MathUtils.lerp(0, zb, t * t))); }
+  for (let k = 1; k <= 10; k++) { const a = k / 10 * Math.PI / 2; pts.push(new THREE.Vector3(0, hy + Rb - Math.sin(a) * Rb, zb + Rb - Math.cos(a) * Rb)); }
+  for (let k = 1; k <= 6; k++) pts.push(new THREE.Vector3(0, hy, zb + Rb + k / 6 * (0.1 - zb - Rb)));
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const N = 90, M = 28, L = curve.getLength(), pos = [], uv = [], idx = [];
+  const C = new THREE.Vector3(), T = new THREE.Vector3(), W = new THREE.Vector3(), Th = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
+  const bend0 = 0.76, bend1 = 0.9;                        // where along the length the arm turns into the hand
+  const j0 = palm ? Math.round(M * 0.6) : 0, j1 = palm ? Math.round(M * 0.9) : M;   // the sole: only the bottom of the ring
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, d = t * L; curve.getPointAt(t, C); curve.getTangentAt(t, T);
+    const sb = THREE.MathUtils.smoothstep(t, bend0, bend1);
+    W.copy(X).lerp(side, sb); W.addScaledVector(T, -W.dot(T)).normalize(); Th.crossVectors(T, W).normalize();
+    let rw = THREE.MathUtils.lerp(0.075, 0.06, sb), rt = THREE.MathUtils.lerp(0.058, 0.024, sb);
+    const n = THREE.MathUtils.lerp(2, 3.4, sb);          // round arm -> rounded-square hand
+    const fromEnd = L - d, cap = 0.05;                  // round off the front of the hand
+    if (fromEnd < cap) { const k = Math.pow(Math.max(0, 1 - (1 - fromEnd / cap) ** 3), 0.5); rw *= k; rt *= k; }
+    if (d < 0.05) { const k = Math.sqrt(Math.max(0, d / 0.05)); rw *= k; rt *= k; }   // closed top end (it's inside the body)
+    if (palm) { rw *= 1.015; rt *= 1.06; }
+    for (let j = j0; j <= j1; j++) { const a = j / M * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const cx = Math.sign(ca) * Math.abs(ca) ** (2 / n), cy = Math.sign(sa) * Math.abs(sa) ** (2 / n);
+      pos.push(C.x + W.x * rw * cx + Th.x * rt * cy, C.y + W.y * rw * cx + Th.y * rt * cy, C.z + W.z * rw * cx + Th.z * rt * cy); uv.push(j / M * 2, d * 6); }
+  }
+  const R = j1 - j0 + 1;
+  for (let i = 0; i < N; i++) for (let j = 0; j < R - 1; j++) { const a = i * R + j, b = a + R; idx.push(a, a + 1, b, a + 1, b + 1, b); }   // wound so the faces point outward
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 // A pocket gopher, stood upright: stout pear-shaped body, short neck, cheek pouches,
 // tiny eyes and ears, orange incisors, big digging claws and a short naked tail.
 function makeGopher(fur = 0) {
@@ -1010,17 +1047,15 @@ function makeGopher(fur = 0) {
     // the shoulder joint sits INSIDE the body, so the top of the arm is buried in it and there's never a gap (Andrew)
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.608, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
-    const armGeo = new THREE.CapsuleGeometry(0.068, 0.677, 8, 18); armGeo.translate(0, -0.3785, 0);   // the arm ends tucked into the top of the hand, so they touch all the way round   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
+    const armGeo = armHandGeo(sx, false);   // the arm ends tucked into the top of the hand, so they touch all the way round   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
     // a hand on the end of the arm (Andrew), lying flat on the floor: furry back of the hand, a bare pink palm underneath,
     // and three short furry fingers pointing forward with small pads under them and curved claws at the tips
     const hand = new THREE.Group(); hand.position.set(0, -0.8, 0.0); hand.rotation.z = -sx * 0.88; pivot.add(hand);   // turned so up is up: the hand sits flat
-    hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.0, 0.03));
-    hand.add(part(GOPHER_WRIST_GEO, furMat, 0, 0.014, -0.008, 0.061, 0.03, 0.04));                 // the wrist: fills the corner where the arm meets the hand                                  // its own chunky hand, clearly outside the arm
-    hand.add(part(GOPHER_PALMCAP_GEO, palmSkin, 0, 0.0, 0.03, 1.01, 1.05, 1.01));   // the whole underside of the hand is bare pink palm, hugging its shape
+    pivot.add(new THREE.Mesh(armHandGeo(sx, true), palmSkin));   // the pink sole under the hand part
     for (let k = -1; k <= 1; k++) {
       const len = k ? 0.045 : 0.055;                                                                 // chunky fingers spread wide, like Andrew's reference
-      const f = new THREE.Group(); f.position.set(k * 0.036, 0.004, 0.088 - Math.abs(k) * 0.006); f.rotation.set(Math.PI / 2 + 0.1, k * 0.3, 0, 'YXZ');
+      const f = new THREE.Group(); f.position.set(k * 0.036, 0.006, 0.07 - Math.abs(k) * 0.006); f.rotation.set(Math.PI / 2 + 0.1, k * 0.3, 0, 'YXZ');
       f.add(part(GOPHER_FINGER_GEO, furMat, 0, 0, 0, 1, len / 0.05, 1));
       f.add(part(GOPHER_PAD_GEO, palmSkin, 0, len * 1.05, 0.017));                                  // fat pad under the fingertip
       const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len * 1.5 - 0.012, 0.006, 0.9, 0.75, 0.9); cl.rotation.set(0.2, Math.PI, 0); f.add(cl);   // short claw that curls down
