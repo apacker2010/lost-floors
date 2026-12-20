@@ -963,18 +963,30 @@ const GOPHER_CLAW_GEO = (() => {
 })();
 // chisel-shaped incisors: flat at the front with a groove down the middle (pocket gophers really have grooved teeth)
 // mouth: a short line down from the nose, then one straight lip line across (Andrew: straight, not a smile). Lies just over the fur
+const GOPHER_UPLIP_PTS = [[-0.088, -0.07, 0.2032], [-0.075, -0.0679, 0.2141], [-0.063, -0.066, 0.2241], [-0.05, -0.0639, 0.2353], [-0.034, -0.0614, 0.2482], [-0.017, -0.0593, 0.2595], [0, -0.0572, 0.2705], [0.017, -0.0593, 0.2595], [0.034, -0.0614, 0.2482], [0.05, -0.0639, 0.2353], [0.063, -0.066, 0.2241], [0.075, -0.0679, 0.2141], [0.088, -0.07, 0.2032]];   // top lip line (head space)
+const GOPHER_LOWLIP_PTS = [[-0.088, -0.07, 0.2032], [-0.082, -0.069, 0.2085], [-0.07, -0.0674, 0.2165], [-0.06, -0.0655, 0.2265], [-0.046, -0.0633, 0.2385], [-0.034, -0.0614, 0.2482], [-0.017, -0.0593, 0.2595], [0, -0.0572, 0.2705], [0.017, -0.0593, 0.2595], [0.034, -0.0614, 0.2482], [0.046, -0.0633, 0.2385], [0.06, -0.0655, 0.2265], [0.07, -0.0674, 0.2165], [0.082, -0.069, 0.2085], [0.088, -0.07, 0.2032]];   // bottom lip line, shut
 const GOPHER_MOUTH_GEO = (() => {
   const tube = (arr) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arr.map(v => new THREE.Vector3(...v))), 24, 0.0026, 6, false);
   const y = -0.07;   // moved up closer to the nose (Andrew); the middle sits a bit higher so the line looks straight on the rounded muzzle
   return mergeGeometries([
     tube([[0, -0.04, 0.271], [0, -0.05, 0.272], [0, -0.0572, 0.2705]]),
-    tube([[-0.088, -0.07, 0.2032], [-0.075, -0.0679, 0.2141], [-0.063, -0.066, 0.2241], [-0.05, -0.0639, 0.2353], [-0.034, -0.0614, 0.2482], [-0.017, -0.0593, 0.2595], [0, -0.0572, 0.2705], [0.017, -0.0593, 0.2595], [0.034, -0.0614, 0.2482], [0.05, -0.0639, 0.2353], [0.063, -0.066, 0.2241], [0.075, -0.0679, 0.2141], [0.088, -0.07, 0.2032]])]);
+    tube(GOPHER_UPLIP_PTS)]);
 })();
 // lower lip: same straight line, on a jaw that swings down when the gopher talks. Hinge sits up and back inside the head
 // so the lip slides down along the face instead of popping out of it
 const GOPHER_JAW_HINGE = new THREE.Vector3(0, 0.014, 0.21);
-const GOPHER_LOWLIP_GEO = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.088, -0.07, 0.2032], [-0.082, -0.069, 0.2085], [-0.07, -0.0674, 0.2165], [-0.06, -0.0655, 0.2265], [-0.046, -0.0633, 0.2385], [-0.034, -0.0614, 0.2482], [-0.017, -0.0593, 0.2595], [0, -0.0572, 0.2705], [0.017, -0.0593, 0.2595], [0.034, -0.0614, 0.2482], [0.046, -0.0633, 0.2385], [0.06, -0.0655, 0.2265], [0.07, -0.0674, 0.2165], [0.082, -0.069, 0.2085], [0.088, -0.07, 0.2032]]
+const GOPHER_LOWLIP_GEO = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(GOPHER_LOWLIP_PTS
   .map(v => new THREE.Vector3(...v).sub(GOPHER_JAW_HINGE))), 24, 0.0028, 6, false);
+// the dark inside of the mouth: a strip of 3 rows between the top lip and the bottom lip, reshaped by setMouth
+function mouthHoleGeo() {
+  const n = 25, uc = new THREE.CatmullRomCurve3(GOPHER_UPLIP_PTS.map(v => new THREE.Vector3(...v))), lc = new THREE.CatmullRomCurve3(GOPHER_LOWLIP_PTS.map(v => new THREE.Vector3(...v)));
+  const g = new THREE.BufferGeometry(), idx = [];
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 9), 3));
+  for (let j = 0; j < n - 1; j++) for (let r = 0; r < 2; r++) { const a = j * 3 + r, b = a + 3; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+  g.setIndex(idx);
+  g.userData = { n, up: [...Array(n)].map((_, j) => uc.getPoint(j / (n - 1)).toArray()), lo: [...Array(n)].map((_, j) => lc.getPoint(j / (n - 1)).toArray()) };
+  return g;
+}
 // open = 0 (shut) .. 1 (wide open)
 function setMouth(gph, open) {
   const M = gph?.mouth; if (!M) return;
@@ -983,10 +995,13 @@ function setMouth(gph, open) {
     const ll = M.jaw.children[0], pa = ll.geometry.attributes.position, b = ll.userData.base;
     for (let i = 0; i < pa.count; i++) { const x = b[i * 3], w = Math.max(0, 1 - (x / 0.088) ** 2); pa.setXYZ(i, x, b[i * 3 + 1] - open * 0.032 * w, b[i * 3 + 2] - open * 0.012 * w); }
     pa.needsUpdate = true;
+    { const H = M.hole.geometry.userData, pa = M.hole.geometry.attributes.position;   // dark part: top edge on the top lip, bottom edge on the bent bottom lip
+      for (let j = 0; j < H.n; j++) { const [ux, uy, uz] = H.up[j], [lx, ly, lz] = H.lo[j], w = Math.max(0, 1 - (lx / 0.088) ** 2), by = ly - open * 0.032 * w, bz = lz - open * 0.012 * w;
+        pa.setXYZ(j * 3, ux, uy, uz + 0.0015); pa.setXYZ(j * 3 + 1, (ux + lx) / 2, (uy + by) / 2, (uz + bz) / 2 + 0.003 + 0.004 * open * w); pa.setXYZ(j * 3 + 2, lx, by, bz + 0.0015); }
+      pa.needsUpdate = true; M.hole.geometry.computeBoundingSphere(); }
     const tg = M.jaw.children[1]; tg.position.set(0, tg.userData.p0.y - open * 0.032, tg.userData.p0.z - open * 0.012); }
   M.hole.visible = open > 0.03;
   for (const t of M.teeth) t.position.set(t.userData.p0.x, t.userData.p0.y - open * 0.005, t.userData.p0.z - open * 0.002);
-  M.hole.scale.y = 0.001 + open * 0.0145; M.hole.position.y = -0.06 - open * 0.0135; M.hole.position.z = 0.257 - open * 0.01;
   M.jaw.children[1].visible = open > 0.15;   // tongue
 }
 const GOPHER_TOOTH_GEO = (() => {
@@ -1071,7 +1086,7 @@ function makeGopher(fur = 0) {
   const jaw = new THREE.Group(); jaw.position.copy(GOPHER_JAW_HINGE); jaw.userData.keep = true; { const ll = new THREE.Mesh(GOPHER_LOWLIP_GEO.clone(), lipM); ll.userData.base = ll.geometry.attributes.position.array.slice(); ll.renderOrder = 2; jaw.add(ll);
     const tg = part(S(1), GOPHER_FACE.tongueM, 0, -0.067, 0.05, 0.03, 0.008, 0.022); tg.renderOrder = 1.5; tg.visible = false; tg.userData.p0 = tg.position.clone(); jaw.add(tg); }   // pink tongue resting on the lower jaw
   head.add(jaw);   // lower lip drawn over the dark mouth so you see it go down
-  const hole = part(S(1), GOPHER_FACE.mouthM, 0, -0.06, 0.257, 0.077, 0.001, 0.02); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the open mouth (dark inside)
+  const hole = new THREE.Mesh(mouthHoleGeo(), GOPHER_FACE.mouthM); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the dark open mouth, filling exactly the space between the two lip lines
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
   for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0075, -0.0715, 0.262, 1.15, 0.8, 1.1); t.rotation.x = 0.12; t.userData.keep = true; t.userData.p0 = t.position.clone(); t.renderOrder = 2; head.add(t); teeth.push(t); }   // tucked up under the lip when quiet, slide down a little when talking (Andrew)   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
 
