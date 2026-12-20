@@ -906,7 +906,7 @@ const GOPHER_FACE = {
   whiskM: new THREE.MeshStandardMaterial({ color: 0x1c1814, roughness: 0.4 }),
   whiskPale: new THREE.MeshStandardMaterial({ color: 0x9c9384, roughness: 0.4 }),
   lipM: new THREE.MeshStandardMaterial({ color: 0x3a2620, roughness: 0.7 }),
-  mouthM: new THREE.MeshStandardMaterial({ color: 0x1a0a08, roughness: 0.9 }),
+  mouthM: new THREE.MeshStandardMaterial({ color: 0x1a0a08, roughness: 0.9, depthWrite: false }),
   tooth: new THREE.MeshPhysicalMaterial({ color: 0xc27a2a, roughness: 0.35, clearcoat: 0.4, clearcoatRoughness: 0.3 }),
 };
 GOPHER_FACE.noseM.bumpMap = canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#888'; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.fillStyle = Math.random() < 0.5 ? '#555' : '#bbb'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 1.5, 0, 7); g.fill(); } }); GOPHER_FACE.noseM.bumpScale = 1.5;   // pebbly nose leather
@@ -969,6 +969,18 @@ const GOPHER_MOUTH_GEO = (() => {
     tube([[0, -0.04, 0.27], [0, -0.06, 0.269], [0, y, 0.259]]),
     tube([[-0.05, y, 0.232], [-0.034, y, 0.243], [-0.017, y, 0.252], [0, y, 0.256], [0.017, y, 0.252], [0.034, y, 0.243], [0.05, y, 0.232]])]);
 })();
+// lower lip: same straight line, on a jaw that swings down when the gopher talks. Hinge sits up and back inside the head
+// so the lip slides down along the face instead of popping out of it
+const GOPHER_JAW_HINGE = new THREE.Vector3(0, 0, 0.196);
+const GOPHER_LOWLIP_GEO = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.046, -0.084, 0.233], [-0.034, -0.084, 0.243], [-0.017, -0.084, 0.252], [0, -0.084, 0.256], [0.017, -0.084, 0.252], [0.034, -0.084, 0.243], [0.046, -0.084, 0.233]]
+  .map(v => new THREE.Vector3(...v).sub(GOPHER_JAW_HINGE))), 24, 0.0028, 6, false);
+// open = 0 (shut) .. 1 (wide open)
+function setMouth(gph, open) {
+  const M = gph?.mouth; if (!M) return;
+  M.jaw.rotation.x = open * 0.35;
+  M.hole.visible = open > 0.03;
+  M.hole.scale.y = 0.001 + open * 0.012; M.hole.position.y = -0.085 - open * 0.0105; M.hole.position.z = 0.236 - open * 0.01;
+}
 const GOPHER_TOOTH_GEO = (() => {
   const geo = new RoundedBoxGeometry(0.0115, 0.036, 0.007, 2, 0.0028), P = geo.attributes.position;
   for (let i = 0; i < P.count; i++) { const y = P.getY(i), z = P.getZ(i), x = P.getX(i);
@@ -1047,9 +1059,10 @@ function makeGopher(fur = 0) {
   head.add(part(S(0.02), noseM, 0, -0.027, 0.258, 1.35, 0.8, 0.7));                          // leathery nose pad
   for (const sx of [-1, 1]) { const n = part(new THREE.SphereGeometry(0.0075, 8, 6), lid, sx * 0.012, -0.032, 0.2735, 0.65, 0.9, 0.5); n.rotation.z = sx * 0.5; head.add(n); }   // comma-shaped nostrils
   head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: split upper lip down from the nose + a straight lip line (Andrew)
-  head.add(part(S(1), GOPHER_FACE.mouthM, 0, -0.092, 0.226, 0.018, 0.007, 0.012));   // dark gap where the big teeth come out
+  const jaw = new THREE.Group(); jaw.position.copy(GOPHER_JAW_HINGE); jaw.userData.keep = true; jaw.add(new THREE.Mesh(GOPHER_LOWLIP_GEO, lipM)); head.add(jaw);
+  const hole = part(S(1), GOPHER_FACE.mouthM, 0, -0.085, 0.236, 0.042, 0.001, 0.02); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the open mouth (dark inside)
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
-  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; head.add(t); }   // big teeth (Andrew)
+  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; t.userData.keep = true; t.renderOrder = 2; head.add(t); }   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
 
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
@@ -1097,7 +1110,7 @@ function makeGopher(fur = 0) {
   g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
   g.userData.creature = true;   // moves around: left out of baked sun shadows
   if (eyeBalls.length) eyeOwners.push({ group: g, balls: eyeBalls });
-  return { group: g, head, armL, armR, legL, legR };
+  return { group: g, head, armL, armR, legL, legR, mouth: { jaw, hole } };
 }
 // Rounded box (box with soft corners), for the chunky VR hand
 function roundBoxGeo(w, h, d, r, seg = 4) {
@@ -7461,7 +7474,8 @@ async function peerVoice(p) {
   const panner = actx.createPanner(); panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse'; panner.refDistance = 1.2; panner.maxDistance = 22; panner.rolloffFactor = 1.4;
   const gain = actx.createGain(); gain.gain.value = 1.6;
   node.connect(panner).connect(gain).connect(actx.destination);
-  p.voice = { node, panner, gain };
+  const an = actx.createAnalyser(); an.fftSize = 256; node.connect(an);   // how loud they are right now: moves their mouth
+  p.voice = { node, panner, gain, an, buf: new Float32Array(256) };
   return p.voice;
 }
 function voiceChunk(buf) {
@@ -7693,6 +7707,9 @@ function updateVoice(dt) {
   muteTouchCd -= dt;
   for (const p of net.peers.values()) {
     p.talkT = (p.talkT || 0) - dt;
+    // mouth goes up and down with how loud their voice is
+    { let lvl = 0; if (p.voice && p.talkT > 0) { p.voice.an.getFloatTimeDomainData(p.voice.buf); let e = 0; for (const v of p.voice.buf) e += v * v; lvl = Math.min(1, Math.sqrt(e / 256) * 9); }
+      p.mouthO = (p.mouthO || 0) + (lvl - (p.mouthO || 0)) * Math.min(1, dt * (lvl > (p.mouthO || 0) ? 25 : 12)); setMouth(p.gph, p.mouthO); }
     if (p.voice) { const h = p.cur.h; p.voice.panner.positionX.value = h.x; p.voice.panner.positionY.value = h.y; p.voice.panner.positionZ.value = h.z; }
     drawPeerLabel(p);
     // touch a name tag with a paw to mute / unmute that player
