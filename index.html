@@ -104,7 +104,7 @@ camera.position.y = 1.6;
 // so your hands reach the ground for arm-swing movement without crouching.
 const GOPHER_DROP = 0.75;
 const GOPHER_SCALE = 0.75;
-const ARM_REACH = 1.04;   // shoulder joint to paw, before GOPHER_SCALE   // whole gopher model size (bots, other players, statue)
+const ARM_REACH = 0.88;   // shoulder joint to paw, before GOPHER_SCALE   // whole gopher model size (bots, other players, statue)
 const vrBody = new THREE.Group(); rig.add(vrBody);
 vrBody.add(camera);
 
@@ -929,6 +929,10 @@ const GOPHER_HEAD_GEO = (() => {
   }
   geo.computeVertexNormals(); return geo;
 })();
+const GOPHER_PALM_GEO = new THREE.SphereGeometry(0.06, 20, 12).scale(1.05, 0.32, 0.95);   // a flat, round palm pad
+const palmSkin = new THREE.MeshPhysicalMaterial({ color: 0x8e5e58, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 });
+const GOPHER_HANDBACK_GEO = new THREE.SphereGeometry(0.062, 20, 12).scale(1.1, 0.5, 1.15);   // furry back of the hand
+const GOPHER_PAD_GEO = new THREE.SphereGeometry(0.012, 10, 6).scale(1, 0.6, 1.2);
 const GOPHER_FINGER_GEO = (() => { const g = new THREE.CapsuleGeometry(0.017, 0.05, 6, 12); g.translate(0, 0.025, 0); g.scale(1, 1, 0.85); return g; })();   // base at 0, reaching up +y
 // eyeball with the iris mapped flat onto its front (so the pupil looks straight out)
 const GOPHER_EYE_GEO = (() => { const geo = new THREE.SphereGeometry(0.018, 28, 20), P = geo.attributes.position, U = geo.attributes.uv;
@@ -991,15 +995,20 @@ function makeGopher(fur = 0) {
     // the shoulder joint sits INSIDE the body, so the top of the arm is buried in it and there's never a gap (Andrew)
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.608, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
-    const armGeo = new THREE.CapsuleGeometry(0.068, 0.93, 8, 18); armGeo.translate(0, -0.505, 0); armGeo.scale(1.1, 1, 0.85);
+    const armGeo = new THREE.CapsuleGeometry(0.068, 0.752, 8, 18); armGeo.translate(0, -0.416, 0);   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
-    // three short furry fingers, each with a curved claw (Andrew), coming out of the front of the paw where it meets the floor
+    // a hand on the end of the arm (Andrew), lying flat on the floor: furry back of the hand, a bare pink palm underneath,
+    // and three short furry fingers pointing forward with small pads under them and curved claws at the tips
+    const hand = new THREE.Group(); hand.position.set(0, -0.8, 0.01); hand.rotation.z = -sx * 0.88; pivot.add(hand);   // turned so up is up: the hand sits flat
+    hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.012, 0.012));
+    hand.add(part(GOPHER_PALM_GEO, palmSkin, 0, -0.006, 0.016, 0.92, 1, 0.95));
     for (let k = -1; k <= 1; k++) {
-      const f = new THREE.Group(); f.position.set(k * 0.036, -0.86 - Math.abs(k) * 0.012, 0.035); f.rotation.set(Math.PI / 2 + 0.5, 0, k * 0.22);
       const len = k ? 0.04 : 0.05;
+      const f = new THREE.Group(); f.position.set(k * 0.03, 0.0, 0.058 - Math.abs(k) * 0.008); f.rotation.set(Math.PI / 2 + 0.12, k * 0.3, 0, 'YXZ');
       f.add(part(GOPHER_FINGER_GEO, furMat, 0, 0, 0, 1, len / 0.05, 1));
-      const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len + 0.012, 0.002, 1.2, 1.15, 1.2); cl.rotation.set(0.25, Math.PI, 0); f.add(cl);   // turned so it curls down toward the floor
-      pivot.add(f);
+      f.add(part(GOPHER_PAD_GEO, palmSkin, 0, len * 0.75, 0.011));                                  // toe pad under the fingertip
+      const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len + 0.012, 0.002, 1.15, 1.1, 1.15); cl.rotation.set(0.2, Math.PI, 0); f.add(cl);   // curls down toward the floor
+      hand.add(f);
     }
     return pivot;
   };
