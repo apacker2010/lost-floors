@@ -931,9 +931,10 @@ const GOPHER_HEAD_GEO = (() => {
 })();
 const GOPHER_PALM_GEO = new THREE.SphereGeometry(0.06, 20, 12).scale(1.05, 0.32, 0.95);   // a flat, round palm pad
 const palmSkin = new THREE.MeshPhysicalMaterial({ color: 0x8e5e58, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 });
-const GOPHER_HANDBACK_GEO = new THREE.SphereGeometry(0.062, 20, 12).scale(1.1, 0.5, 1.15);   // furry back of the hand
-const GOPHER_PAD_GEO = new THREE.SphereGeometry(0.012, 10, 6).scale(1, 0.6, 1.2);
-const GOPHER_FINGER_GEO = (() => { const g = new THREE.CapsuleGeometry(0.017, 0.05, 6, 12); g.translate(0, 0.025, 0); g.scale(1, 1, 0.85); return g; })();   // base at 0, reaching up +y
+const GOPHER_HANDBACK_GEO = new THREE.SphereGeometry(0.066, 24, 14).scale(1.25, 0.6, 1.1);   // broad, chunky back of the hand   // furry back of the hand
+const GOPHER_PAD_GEO = new THREE.SphereGeometry(0.016, 10, 6).scale(1, 0.6, 1.2);
+const GOPHER_FINGER_GEO = (() => { const g = new THREE.CapsuleGeometry(0.025, 0.05, 8, 14);   // thick, rounded fingers
+   g.translate(0, 0.025, 0); g.scale(1, 1, 0.85); return g; })();   // base at 0, reaching up +y
 // eyeball with the iris mapped flat onto its front (so the pupil looks straight out)
 const GOPHER_EYE_GEO = (() => { const geo = new THREE.SphereGeometry(0.018, 28, 20), P = geo.attributes.position, U = geo.attributes.uv;
   for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / 0.036 + 0.5, P.getY(i) / 0.036 + 0.5); return geo; })();
@@ -1003,11 +1004,11 @@ function makeGopher(fur = 0) {
     hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.012, 0.012));
     hand.add(part(GOPHER_PALM_GEO, palmSkin, 0, -0.006, 0.016, 0.92, 1, 0.95));
     for (let k = -1; k <= 1; k++) {
-      const len = k ? 0.04 : 0.05;
-      const f = new THREE.Group(); f.position.set(k * 0.03, 0.0, 0.058 - Math.abs(k) * 0.008); f.rotation.set(Math.PI / 2 + 0.12, k * 0.3, 0, 'YXZ');
+      const len = k ? 0.045 : 0.055;                                                                 // chunky fingers spread wide, like Andrew's reference
+      const f = new THREE.Group(); f.position.set(k * 0.04, 0.004, 0.045 - Math.abs(k) * 0.012); f.rotation.set(Math.PI / 2 + 0.1, k * 0.55, 0, 'YXZ');
       f.add(part(GOPHER_FINGER_GEO, furMat, 0, 0, 0, 1, len / 0.05, 1));
-      f.add(part(GOPHER_PAD_GEO, palmSkin, 0, len * 0.75, 0.011));                                  // toe pad under the fingertip
-      const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len + 0.012, 0.002, 1.15, 1.1, 1.15); cl.rotation.set(0.2, Math.PI, 0); f.add(cl);   // curls down toward the floor
+      f.add(part(GOPHER_PAD_GEO, palmSkin, 0, len * 1.05, 0.017));                                  // fat pad under the fingertip
+      const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len * 1.5 - 0.012, 0.006, 0.9, 0.75, 0.9); cl.rotation.set(0.2, Math.PI, 0); f.add(cl);   // short claw that curls down
       hand.add(f);
     }
     return pivot;
