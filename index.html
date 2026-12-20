@@ -993,13 +993,13 @@ function setMouth(gph, open) {
   // lower lip bends down in the middle while its ends stay joined to the top lip at the mouth corners (Andrew)
   if (M.last !== open) { M.last = open;
     const ll = M.jaw.children[0], pa = ll.geometry.attributes.position, b = ll.userData.base;
-    for (let i = 0; i < pa.count; i++) { const x = b[i * 3], w = Math.max(0, 1 - (x / 0.088) ** 2); pa.setXYZ(i, x, b[i * 3 + 1] - open * 0.032 * w, b[i * 3 + 2] - open * 0.012 * w); }
+    for (let i = 0; i < pa.count; i++) { const x = b[i * 3], w = Math.max(0, 1 - (x / 0.088) ** 2); pa.setXYZ(i, x, b[i * 3 + 1] - open * 0.05 * w, b[i * 3 + 2] - open * 0.024 * w); }
     pa.needsUpdate = true;
     { const H = M.hole.geometry.userData, pa = M.hole.geometry.attributes.position;   // dark part: top edge on the top lip, bottom edge on the bent bottom lip
-      for (let j = 0; j < H.n; j++) { const [ux, uy, uz] = H.up[j], [lx, ly, lz] = H.lo[j], w = Math.max(0, 1 - (lx / 0.088) ** 2), by = ly - open * 0.032 * w, bz = lz - open * 0.012 * w;
-        pa.setXYZ(j * 3, ux, uy, uz + 0.0015); pa.setXYZ(j * 3 + 1, (ux + lx) / 2, (uy + by) / 2, (uz + bz) / 2 + 0.003 + 0.004 * open * w); pa.setXYZ(j * 3 + 2, lx, by, bz + 0.0015); }
+      for (let j = 0; j < H.n; j++) { const [ux, uy, uz] = H.up[j], [lx, ly, lz] = H.lo[j], w = Math.max(0, 1 - (lx / 0.088) ** 2), by = ly - open * 0.05 * w, bz = lz - open * 0.024 * w;
+        pa.setXYZ(j * 3, ux, uy, uz + 0.0015); pa.setXYZ(j * 3 + 1, (ux + lx) / 2, (uy + by) / 2, (uz + bz) / 2 + 0.003 + 0.008 * open * w); pa.setXYZ(j * 3 + 2, lx, by, bz + 0.0015); }
       pa.needsUpdate = true; M.hole.geometry.computeBoundingSphere(); }
-    const tg = M.jaw.children[1]; tg.position.set(0, tg.userData.p0.y - open * 0.032, tg.userData.p0.z - open * 0.012); }
+    const tg = M.jaw.children[1]; tg.position.set(0, tg.userData.p0.y - open * 0.05, tg.userData.p0.z - open * 0.024); }
   M.hole.visible = open > 0.03;
   for (const t of M.teeth) t.position.set(t.userData.p0.x, t.userData.p0.y - open * 0.005, t.userData.p0.z - open * 0.002);
   M.jaw.children[1].visible = open > 0.15;   // tongue
@@ -1084,7 +1084,7 @@ function makeGopher(fur = 0) {
   head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: split upper lip down from the nose + a straight lip line (Andrew)
   const teeth = [];
   const jaw = new THREE.Group(); jaw.position.copy(GOPHER_JAW_HINGE); jaw.userData.keep = true; { const ll = new THREE.Mesh(GOPHER_LOWLIP_GEO.clone(), lipM); ll.userData.base = ll.geometry.attributes.position.array.slice(); ll.renderOrder = 2; jaw.add(ll);
-    const tg = part(S(1), GOPHER_FACE.tongueM, 0, -0.067, 0.05, 0.03, 0.008, 0.022); tg.renderOrder = 1.5; tg.visible = false; tg.userData.p0 = tg.position.clone(); jaw.add(tg); }   // pink tongue resting on the lower jaw
+    const tg = part(S(1), GOPHER_FACE.tongueM, 0, -0.061, 0.048, 0.03, 0.008, 0.022); tg.renderOrder = 1.5; tg.visible = false; tg.userData.p0 = tg.position.clone(); jaw.add(tg); }   // pink tongue resting on the lower jaw
   head.add(jaw);   // lower lip drawn over the dark mouth so you see it go down
   const hole = new THREE.Mesh(mouthHoleGeo(), GOPHER_FACE.mouthM); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the dark open mouth, filling exactly the space between the two lip lines
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
