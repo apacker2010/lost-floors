@@ -3316,6 +3316,7 @@ function ripLive(c, holderSide, fling) {
   const { b, k, o } = c, gph = b.gph;
   const stand = new THREE.Object3D(); stand.position.copy(o.position); stand.rotation.copy(o.rotation); stand.userData.gone = true; b.g.add(stand);   // the animation keeps moving this empty stand-in
   ripPart(c, holderSide, fling); gph[k] = stand;
+  if (k !== 'head') questProgress('rip');
   play(crackBuf, 1.4, 0.9 + Math.random() * 0.3); screenSplash(0.6);
   for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(1, 200);
   if (k === 'head') {                                       // the head is gone: it dies and the body drops
@@ -3746,7 +3747,7 @@ function endHunt(win) {
   hunt.phase = 'over'; state = 'huntover';
   for (const sd of ['left', 'right']) dropCarried(sd, false);
   const left = hunt.bots.filter(b => b.alive).length, tl = Math.max(0, Math.ceil(hunt.timer));
-  if (win) { play(growlBuf, 3, 0.7); showMessage(`YOU CAUGHT EVERY GOPHER\nwith ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')} left\nTrigger or R = lobby`, 999, '#ff4040'); }
+  if (win) { questProgress('huntwin'); play(growlBuf, 3, 0.7); showMessage(`YOU CAUGHT EVERY GOPHER\nwith ${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')} left\nTrigger or R = lobby`, 999, '#ff4040'); }
   else { play(chimeBuf, 1, 0.75); showMessage(`TIME'S UP\n${left} gopher${left === 1 ? '' : 's'} got away\nTrigger or R = lobby`, 999, '#e8d77a'); }
   restartSoon(10);
 }
@@ -4033,7 +4034,7 @@ function deskGrabOrThrow() {
 function scored(hoop) {
   const far = ball.shotFrom && Math.hypot(ball.shotFrom.x - hoop.rim.x, ball.shotFrom.z - hoop.rim.z) > 6.0;
   const pts = far ? 3 : 2;
-  gymScore += pts; gymMakes++; questProgress('hoops'); gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
+  gymScore += pts; gymMakes++; questProgress('hoops'); questProgress('hoops15'); if (far) questProgress('threes'); gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
   drawScoreboard(); play(chimeBuf, 1, far ? 1.25 : 1);
   showMessage(`+${pts}`, 1.2, far ? '#7fd0ff' : '#ffd040');
   ball.shotFrom = null;
@@ -4273,7 +4274,7 @@ function pressPad(id) {
     at.y = hy + 0.05;
     camera.getWorldPosition(headPos);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(headPos.x - at.x, headPos.z - at.z));
-    spawnProp(id, at, q, sbFreeze); play(chimeBuf, 0.5, 1.8);
+    spawnProp(id, at, q, sbFreeze); play(chimeBuf, 0.5, 1.8); questProgress('spawn');
   } else if (id === 'freeze') { sbFreeze = !sbFreeze; setFreezeLabel(); showMessage(sbFreeze ? 'Freeze ON: things stay where you let go' : 'Freeze OFF: things fall', 2, '#9f9'); }
   else if (id === 'save') showMessage(saveBuild() ? 'Build saved' : 'Could not save', 2, '#ffd040');
   else if (id === 'load') showMessage(`Loaded ${loadBuild()} things`, 2, '#ffd040');
@@ -4475,6 +4476,7 @@ function trapHits(p, pt, r) {
 }
 const TRAP_NAMES = { spikes: 'The spikes', saw: 'The saw', crusher: 'The crusher', flames: 'The flames' };
 function triggerTraps() {
+  if (props.some(p => PROP_TYPES[p.type].button)) questProgress('traps');
   let n = 0;
   for (const p of props) if (PROP_TYPES[p.type].button && !(p.trap.on && p.trap.t < 1.5)) { p.trap.on = true; p.trap.t = 0; n++; }
   play(alarmBuf, 0.9, 1);
@@ -5371,7 +5373,7 @@ function pressTag(t) {
   if (profile.owned.includes(it.id)) { wearToggle(it); return; }
   if (profile.golf < it.price) { showMessage(`${it.name} costs ${it.price} golf balls\nYou have ${profile.golf}. Level up to get more!`, 2.5, '#ff8060'); play(clickBuf, 0.8, 0.5); return; }
   if (t.armT <= 0) { for (const o of cshop.tags) if (o.armT > 0) { o.armT = 0; tagCanvasDraw(o); } t.armT = 3; tagCanvasDraw(t); play(clickBuf, 0.8, 1); showMessage(`${it.name}: ${it.price} golf balls\nTouch again to buy`, 2, '#ffb040'); return; }
-  t.armT = 0; profile.golf -= it.price; profile.owned.push(it.id); profile.wear[it.slot] = it.id;
+  t.armT = 0; profile.golf -= it.price; profile.owned.push(it.id); profile.wear[it.slot] = it.id; questProgress('shop');
   play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.1), 150);
   showMessage(`You bought the ${it.name}!\nYou're wearing it. Look in a mirror!`, 3, '#7aff9a'); cosChanged();
 }
@@ -5448,7 +5450,7 @@ function addXP(n) {
 function buyXP(i) {
   const [cost, xp] = XP_DEALS[i];
   if (profile.coins < cost) { showMessage(`Not enough coins\n(you have ${profile.coins}, need ${cost})`, 2, '#ff8060'); play(clickBuf, 0.8, 0.5); return; }
-  profile.coins -= cost; saveProfile(); addXP(xp);
+  profile.coins -= cost; saveProfile(); addXP(xp); questProgress('buyxp');
 }
 const loot = [];
 // mineInv = the ore in your backpack (not sold yet). Old saves counted ore straight into cash: that cash becomes coins.
@@ -5538,7 +5540,7 @@ function drawBagLabel() {
 }
 drawBagLabel();
 function putInBag(type) {
-  mineInv[type.id] = (mineInv[type.id] || 0) + 1; saveMine(); drawBagLabel(); questProgress('mine');
+  mineInv[type.id] = (mineInv[type.id] || 0) + 1; saveMine(); drawBagLabel(); questProgress('mine'); questProgress('bigbag');
   play(chimeBuf, 0.35, 1 + Math.min(1.2, type.value / 40));
   showMessage(`+1 ${type.name} in your bag  (${bagCount()} ore)`, 1.4, '#' + new THREE.Color(type.color).offsetHSL(0, 0, type.id === 'coal' ? 0.5 : 0.1).getHexString());
 }
@@ -5631,7 +5633,7 @@ function shopPress(i) {
   if (i === 0) {
     const v = bagValue(), n = bagCount();
     if (!n) showMessage('Your bag is empty.\nMine some ore first!', 2, '#e8a060');
-    else { profile.coins += v; mineInv = {}; saveMine(); saveProfile(); drawBagLabel(); questProgress('sell'); play(chimeBuf, 1, 1.2); showMessage(`Sold ${n} ore for ${v} coins!`, 2.5, '#ffd25a'); }
+    else { profile.coins += v; mineInv = {}; saveMine(); saveProfile(); drawBagLabel(); questProgress('sell'); questProgress('coins', v); play(chimeBuf, 1, 1.2); showMessage(`Sold ${n} ore for ${v} coins!`, 2.5, '#ffd25a'); }
   } else buyXP(i - 1);
   drawShop();
 }
@@ -6759,7 +6761,7 @@ function kill(victim, killer, head) {
   if (gg.phase !== 'fight') return;
   const vTeam = victim === 'player' ? 'blue' : victim.team, kTeam = vTeam === 'blue' ? 'red' : 'blue';
   gg.score[kTeam]++;
-  if (killer === 'player') questProgress('gunkills');
+  if (killer === 'player') { questProgress('gunkills'); questProgress('gunkills15'); if (head) questProgress('headshots'); }
   if (gg.score[kTeam] >= 5 && kTeam === 'blue') questProgress('gunwin');
   const kName = killer === 'player' ? 'You' : `${TEAM[killer.team].name} ${killer.gun ? GUNS[killer.gun].name.toLowerCase() : ''}`.trim();
   const vName = victim === 'player' ? 'you' : `a ${TEAM[vTeam].name.toLowerCase()} gopher`;
@@ -7481,17 +7483,47 @@ const QUEST_POOL = [
   { id: 'golfholes', text: 'Finish 3 holes', where: 'Golf', goal: 3 },
   { id: 'chess', text: 'Win a game', where: 'Chess', goal: 1 },
   { id: 'escape', text: 'Find the exit and escape', where: 'Normal', goal: 1 },
+  { id: 'bigbag', text: 'Put 50 ore in your backpack', where: 'Mining', goal: 50 },
+  { id: 'coins', text: 'Sell ore for 200 coins', where: 'Mining', goal: 200 },
+  { id: 'buyxp', text: 'Buy XP at the Trading Post', where: 'Mining', goal: 1 },
+  { id: 'threes', text: 'Make 2 three-pointers', where: 'Basketball', goal: 2 },
+  { id: 'hoops15', text: 'Score 15 baskets', where: 'Basketball', goal: 15 },
+  { id: 'headshots', text: 'Get 2 headshots', where: 'Gun Game', goal: 2 },
+  { id: 'gunkills15', text: 'Get 15 kills', where: 'Gun Game', goal: 15 },
+  { id: 'tagwin', text: 'Last a whole round without being tagged', where: 'Tag', goal: 1 },
+  { id: 'tag8', text: 'Tag 8 gophers', where: 'Tag', goal: 8 },
+  { id: 'huntwin', text: 'Catch every gopher before time runs out', where: 'Be the Monster', goal: 1 },
+  { id: 'rip', text: 'Pull 2 arms off gophers', where: 'Be the Monster', goal: 2 },
+  { id: 'golfpar', text: 'Get par or better on 2 holes', where: 'Golf', goal: 2 },
+  { id: 'golfwin', text: 'Win a golf match', where: 'Golf', goal: 1 },
+  { id: 'chesshard', text: 'Beat the hardest chess bot', where: 'Chess', goal: 1 },
+  { id: 'spawn', text: 'Spawn 10 things', where: 'Sandbox', goal: 10 },
+  { id: 'traps', text: 'Set off the death traps', where: 'Sandbox', goal: 1 },
+  { id: 'shop', text: 'Buy something new', where: 'Cosmetics Shop', goal: 1 },
 ];
 const QBX = LX1 - 0.06, QBZ = 11.5, QB_W = 1.4, QB_H = 1.6, QB_CW = 448, QB_CH = 512;   // on the right wall past the big screen, facing into the room
 const qb = { mesh: null, drawT: 0 };
 const questDay = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-function questsToday() {
-  // everyone gets the same 3 quests on the same day (picked from the date)
-  const day = questDay(); let h = 2166136261; for (const ch of day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+// everyone gets the same 3 quests on the same day (picked from the date), each from a different mode,
+// and none of the quests picked for yesterday
+function questPick(date, skip = []) {
+  const day = questDay(date); let h = 2166136261; for (const ch of day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
-  const pool = QUEST_POOL.slice(), out = [];
-  while (out.length < QUESTS_PER_DAY) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+  const pool = QUEST_POOL.filter(q => !skip.includes(q.id)), out = [];
+  while (out.length < QUESTS_PER_DAY && pool.length) {
+    const q = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
+    if (!out.some(o => o.where === q.where)) out.push(q);
+  }
   return out;
+}
+let questCache = null;
+function questsToday(now = new Date()) {
+  const day = questDay(now);
+  if (questCache?.day !== day) {
+    const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    questCache = { day, list: questPick(now, questPick(y).map(q => q.id)) };
+  }
+  return questCache.list;
 }
 let questState = (() => { try { return JSON.parse(localStorage.getItem('lostfloors.quests')) || {}; } catch { return {}; } })();
 function questCheckDay() {
@@ -7875,7 +7907,7 @@ function updateTag(dt) {
     // this game runs the round: timers, bots and who tagged whom
     if (tg.phase === 'play') {
       tg.timer -= dt; tg.grace -= dt;
-      if (tg.timer <= 0) { tg.phase = 'over'; tg.timer = 5; const left = tagLeft(); showMessage(`Time! ${left} survived${tg.youIt ? '' : ', including YOU'}\nNew round in 5...`, 5, '#ffd040'); }
+      if (tg.timer <= 0) { tg.phase = 'over'; tg.timer = 5; if (!tg.youIt) questProgress('tagwin'); const left = tagLeft(); showMessage(`Time! ${left} survived${tg.youIt ? '' : ', including YOU'}\nNew round in 5...`, 5, '#ffd040'); }
     } else if (tg.phase === 'over') { tg.timer -= dt; if (tg.timer <= 0) tagNewRound(); }
     for (const b of tg.bots) updateTagBot(b, dt, t);
     if (tg.phase === 'play' && tg.grace <= 0) {
@@ -7885,7 +7917,7 @@ function updateTag(dt) {
       for (const a of ents) if (a.it) for (const c of ents) if (!c.it && c !== a && tagTouches(a, c, inVR)) {
         c.it = true;
         if (c.b) infectBot(c.b, a.you ? 'you' : a);
-        if (a.you) questProgress('tagger');
+        if (a.you) { questProgress('tagger'); questProgress('tag8'); }
         else if (c.you) infectYou();
         else { tg.remoteIt.set(c.h.id, true); play(tagBuf, 0.8, 1); checkAllTagged(); }
       }
@@ -8567,7 +8599,7 @@ function chEnd(winner, why) {
   ch.over = draw ? `Draw: ${why}` : youWin ? `${why}: YOU WIN!` : `${why}: you lose`;
   if (ch !== chAt) { }          // a game at a table you walked away from: no fanfare
   else if (youWin) {
-    questProgress('chess');
+    questProgress('chess'); if (ch.mode === 'bot' && ch.level === 2) questProgress('chesshard');
     play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.2), 180);
     const xp = ch.mode === 'online' ? 25 : [5, 15, 40][ch.level];
     if (why !== 'They resigned' && why !== 'They left' || ch.names.length >= 10) { addXP(xp); showMessage(`${ch.over}\n+${xp} XP`, 4, '#7aff9a'); }
@@ -9709,7 +9741,7 @@ function gfBallDone(g, res) {
     g.holed = true; b.p.set(h.cupX, GBALL_R, h.cupZ); b.sink = 0.5; play(cupBuf, 1, 1);
     const d = n - h.par, word = n === 1 ? 'HOLE IN ONE!' : ({ '-3': 'Albatross!', '-2': 'Eagle!', '-1': 'Birdie!', 0: 'Par' })[d] || (d === 1 ? 'Bogey' : d === 2 ? 'Double bogey' : `+${d}`);
     showMessage(`${mine ? 'In the hole!' : g.name + ' holed out'}\n${n} stroke${n > 1 ? 's' : ''} · ${word}`, 3, mine ? '#7aff9a' : '#c8e0ff');
-    if (mine) questProgress('golfholes');
+    if (mine) { questProgress('golfholes'); if (n <= h.par) questProgress('golfpar'); }
     if (mine && n === 1) { play(clapBuf, 1, 1); addXP(50); } else if (n <= h.par - 1) play(clapBuf, 0.6, 1.1);
   } else if (res === 'water' || res === 'ob') {
     g.strokes[gf.hole]++; b.p.copy(b.from); b.v.set(0, 0, 0);
@@ -9742,7 +9774,7 @@ function gfGameOver() {
   if (me && gf.xpGid !== gf.gid) {
     gf.xpGid = gf.gid;
     if (won) {         // 1st place pays 100 golf balls (the cosmetics shop money), once per match
-      profile.golf += GF_WIN_BALLS; saveProfile();
+      profile.golf += GF_WIN_BALLS; saveProfile(); setTimeout(() => questProgress('golfwin'), 12600);
       setTimeout(() => { play(chimeBuf, 1, 1.2); showMessage(`1st place!\n+${GF_WIN_BALLS} golf balls (you have ${profile.golf})`, 3, '#ffd25a'); }, 7200);
     }
     setTimeout(() => addXP(20 + (won ? 30 : 0)), won ? 10400 : 7200);
