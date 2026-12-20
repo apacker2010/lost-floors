@@ -929,6 +929,7 @@ const GOPHER_HEAD_GEO = (() => {
   }
   geo.computeVertexNormals(); return geo;
 })();
+const GOPHER_FINGER_GEO = (() => { const g = new THREE.CapsuleGeometry(0.017, 0.05, 6, 12); g.translate(0, 0.025, 0); g.scale(1, 1, 0.85); return g; })();   // base at 0, reaching up +y
 // eyeball with the iris mapped flat onto its front (so the pupil looks straight out)
 const GOPHER_EYE_GEO = (() => { const geo = new THREE.SphereGeometry(0.018, 28, 20), P = geo.attributes.position, U = geo.attributes.uv;
   for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / 0.036 + 0.5, P.getY(i) / 0.036 + 0.5); return geo; })();
@@ -992,10 +993,13 @@ function makeGopher(fur = 0) {
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
     const armGeo = new THREE.CapsuleGeometry(0.068, 0.93, 8, 18); armGeo.translate(0, -0.505, 0); armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
-    for (let k = 0; k < 5; k++) {
-      // the claws come out of the front of the paw where it meets the floor (lower down they'd be hidden under the ground)
-      const cl = part(GOPHER_CLAW_GEO, clawMat, (k - 2) * 0.026, -0.87 - Math.abs(k - 2) * 0.008, 0.045, 1.15 - Math.abs(k - 2) * 0.12, 1.2 - Math.abs(k - 2) * 0.14, 1.1);
-      cl.rotation.x = Math.PI / 2 + 0.5; cl.rotation.z = (k - 2) * 0.08; pivot.add(cl);
+    // three short furry fingers, each with a curved claw (Andrew), coming out of the front of the paw where it meets the floor
+    for (let k = -1; k <= 1; k++) {
+      const f = new THREE.Group(); f.position.set(k * 0.036, -0.86 - Math.abs(k) * 0.012, 0.035); f.rotation.set(Math.PI / 2 + 0.5, 0, k * 0.22);
+      const len = k ? 0.04 : 0.05;
+      f.add(part(GOPHER_FINGER_GEO, furMat, 0, 0, 0, 1, len / 0.05, 1));
+      const cl = part(GOPHER_CLAW_GEO, clawMat, 0, len + 0.012, 0.002, 1.2, 1.15, 1.2); cl.rotation.set(0.25, Math.PI, 0); f.add(cl);   // turned so it curls down toward the floor
+      pivot.add(f);
     }
     return pivot;
   };
