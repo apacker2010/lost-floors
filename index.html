@@ -993,8 +993,9 @@ function makeGopher(fur = 0) {
     const armGeo = new THREE.CapsuleGeometry(0.068, 0.93, 8, 18); armGeo.translate(0, -0.505, 0); armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
     for (let k = 0; k < 5; k++) {
-      const cl = part(GOPHER_CLAW_GEO, clawMat, (k - 2) * 0.021, -1.015, 0.035, 1 - Math.abs(k - 2) * 0.12, 1 - Math.abs(k - 2) * 0.14, 1);
-      cl.rotation.x = Math.PI * 0.82; cl.rotation.z = (k - 2) * 0.06; pivot.add(cl);
+      // the claws come out of the front of the paw where it meets the floor (lower down they'd be hidden under the ground)
+      const cl = part(GOPHER_CLAW_GEO, clawMat, (k - 2) * 0.026, -0.87 - Math.abs(k - 2) * 0.008, 0.045, 1.15 - Math.abs(k - 2) * 0.12, 1.2 - Math.abs(k - 2) * 0.14, 1.1);
+      cl.rotation.x = Math.PI / 2 + 0.5; cl.rotation.z = (k - 2) * 0.08; pivot.add(cl);
     }
     return pivot;
   };
