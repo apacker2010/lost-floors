@@ -104,7 +104,7 @@ camera.position.y = 1.6;
 // so your hands reach the ground for arm-swing movement without crouching.
 const GOPHER_DROP = 0.75;
 const GOPHER_SCALE = 0.75;
-const ARM_REACH = 0.88;   // shoulder joint to paw, before GOPHER_SCALE   // whole gopher model size (bots, other players, statue)
+const ARM_REACH = 0.85;   // shoulder joint to paw, before GOPHER_SCALE   // whole gopher model size (bots, other players, statue)
 const vrBody = new THREE.Group(); rig.add(vrBody);
 vrBody.add(camera);
 
@@ -996,12 +996,12 @@ function makeGopher(fur = 0) {
     // the shoulder joint sits INSIDE the body, so the top of the arm is buried in it and there's never a gap (Andrew)
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.608, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
-    const armGeo = new THREE.CapsuleGeometry(0.068, 0.752, 8, 18); armGeo.translate(0, -0.416, 0);   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
+    const armGeo = new THREE.CapsuleGeometry(0.068, 0.68, 8, 18); armGeo.translate(0, -0.38, 0);   // stops at the wrist: the hand is the very end of the arm   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
     // a hand on the end of the arm (Andrew), lying flat on the floor: furry back of the hand, a bare pink palm underneath,
     // and three short furry fingers pointing forward with small pads under them and curved claws at the tips
-    const hand = new THREE.Group(); hand.position.set(0, -0.8, 0.01); hand.rotation.z = -sx * 0.88; pivot.add(hand);   // turned so up is up: the hand sits flat
-    hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.012, 0.012));
+    const hand = new THREE.Group(); hand.position.set(0, -0.79, 0.0); hand.rotation.z = -sx * 0.88; pivot.add(hand);   // turned so up is up: the hand sits flat
+    hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.016, 0.004));
     hand.add(part(GOPHER_PALM_GEO, palmSkin, 0, -0.006, 0.016, 0.92, 1, 0.95));
     for (let k = -1; k <= 1; k++) {
       const len = k ? 0.045 : 0.055;                                                                 // chunky fingers spread wide, like Andrew's reference
