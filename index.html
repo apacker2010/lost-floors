@@ -930,7 +930,14 @@ const GOPHER_HEAD_GEO = (() => {
   geo.computeVertexNormals(); return geo;
 })();
 const GOPHER_HANDBACK_GEO = new THREE.SphereGeometry(0.064, 24, 14).scale(1.2, 0.62, 1.05);   // furry back of the hand
-const GOPHER_PALM_GEO = new THREE.SphereGeometry(0.06, 20, 12).scale(1.05, 0.32, 0.95);   // a flat, round palm pad
+// the palm pad: shaped like a real paw pad, narrow at the heel and wide at the front with three soft bumps toward the fingers
+const GOPHER_PALM_GEO = (() => {
+  const g = new THREE.SphereGeometry(1, 48, 16), P = g.attributes.position;
+  for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i), t = Math.atan2(z, x), fz = Math.sin(t);
+    const r = 1 + 0.16 * Math.cos(6 * (t - Math.PI / 2)) * Math.max(0, fz) ** 1.2;            // three bumps along the front edge
+    P.setXYZ(i, x * 0.05 * r * (1 - 0.5 * Math.max(0, -fz)), y * 0.009, z * 0.044 * r); }    // flat, with a narrow heel
+  g.computeVertexNormals(); return g;
+})();
 const palmSkin = new THREE.MeshPhysicalMaterial({ color: 0x8e5e58, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 });
 const GOPHER_PAD_GEO = new THREE.SphereGeometry(0.016, 10, 6).scale(1, 0.6, 1.2);
 const GOPHER_FINGER_GEO = (() => { const g = new THREE.CapsuleGeometry(0.025, 0.05, 8, 14);   // thick, rounded fingers
@@ -1002,7 +1009,7 @@ function makeGopher(fur = 0) {
     // and three short furry fingers pointing forward with small pads under them and curved claws at the tips
     const hand = new THREE.Group(); hand.position.set(0, -0.8, 0.0); hand.rotation.z = -sx * 0.88; pivot.add(hand);   // turned so up is up: the hand sits flat
     hand.add(part(GOPHER_HANDBACK_GEO, furMat, 0, 0.014, 0.006));                                  // its own chunky hand, clearly outside the arm
-    hand.add(part(GOPHER_PALM_GEO, palmSkin, 0, -0.014, 0.01, 0.9, 1, 0.9));
+    hand.add(part(GOPHER_PALM_GEO, palmSkin, 0, -0.021, 0.008));
     for (let k = -1; k <= 1; k++) {
       const len = k ? 0.045 : 0.055;                                                                 // chunky fingers spread wide, like Andrew's reference
       const f = new THREE.Group(); f.position.set(k * 0.04, 0.004, 0.045 - Math.abs(k) * 0.012); f.rotation.set(Math.PI / 2 + 0.1, k * 0.55, 0, 'YXZ');
