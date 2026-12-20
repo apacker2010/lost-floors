@@ -979,6 +979,7 @@ function setMouth(gph, open) {
   const M = gph?.mouth; if (!M) return;
   M.jaw.rotation.x = open * 0.35;
   M.hole.visible = open > 0.03;
+  for (const t of M.teeth) t.position.set(t.userData.p0.x, t.userData.p0.y - open * 0.02, t.userData.p0.z - open * 0.004);   // teeth ride down with the lower lip
   M.hole.scale.y = 0.001 + open * 0.012; M.hole.position.y = -0.085 - open * 0.0105; M.hole.position.z = 0.236 - open * 0.01;
 }
 const GOPHER_TOOTH_GEO = (() => {
@@ -1059,10 +1060,11 @@ function makeGopher(fur = 0) {
   head.add(part(S(0.02), noseM, 0, -0.027, 0.258, 1.35, 0.8, 0.7));                          // leathery nose pad
   for (const sx of [-1, 1]) { const n = part(new THREE.SphereGeometry(0.0075, 8, 6), lid, sx * 0.012, -0.032, 0.2735, 0.65, 0.9, 0.5); n.rotation.z = sx * 0.5; head.add(n); }   // comma-shaped nostrils
   head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: split upper lip down from the nose + a straight lip line (Andrew)
+  const teeth = [];
   const jaw = new THREE.Group(); jaw.position.copy(GOPHER_JAW_HINGE); jaw.userData.keep = true; jaw.add(new THREE.Mesh(GOPHER_LOWLIP_GEO, lipM)); head.add(jaw);
   const hole = part(S(1), GOPHER_FACE.mouthM, 0, -0.085, 0.236, 0.077, 0.001, 0.02); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the open mouth (dark inside)
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
-  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; t.userData.keep = true; t.renderOrder = 2; head.add(t); }   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
+  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.115, 0.232, 1.5, 1.5, 1.4); t.rotation.x = 0.12; t.userData.keep = true; t.userData.p0 = t.position.clone(); t.renderOrder = 2; head.add(t); teeth.push(t); }   // they go down and up with the mouth (setMouth, Andrew)   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
 
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
@@ -1110,7 +1112,7 @@ function makeGopher(fur = 0) {
   g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
   g.userData.creature = true;   // moves around: left out of baked sun shadows
   if (eyeBalls.length) eyeOwners.push({ group: g, balls: eyeBalls });
-  return { group: g, head, armL, armR, legL, legR, mouth: { jaw, hole } };
+  return { group: g, head, armL, armR, legL, legR, mouth: { jaw, hole, teeth } };
 }
 // Rounded box (box with soft corners), for the chunky VR hand
 function roundBoxGeo(w, h, d, r, seg = 4) {
