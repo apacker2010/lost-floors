@@ -996,7 +996,7 @@ function makeGopher(fur = 0) {
     // the shoulder joint sits INSIDE the body, so the top of the arm is buried in it and there's never a gap (Andrew)
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.608, 0.02); pivot.rotation.z = sx * 0.88;   // spread out like a gorilla's so the hands reach the floor
     // one smooth arm: a single rounded oval-rectangle (capsule) from shoulder to paw, same width all the way, claws at the end
-    const armGeo = new THREE.CapsuleGeometry(0.068, 0.627, 8, 18); armGeo.translate(0, -0.3535, 0);   // the arm stops at the wrist; the hand is attached past its end   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
+    const armGeo = new THREE.CapsuleGeometry(0.068, 0.677, 8, 18); armGeo.translate(0, -0.3785, 0);   // the arm ends tucked into the top of the hand, so they touch all the way round   // ends right at the floor, so the hand shows armGeo.scale(1.1, 1, 0.85);
     pivot.add(furry(new THREE.Mesh(armGeo, furMat)));
     // a hand on the end of the arm (Andrew), lying flat on the floor: furry back of the hand, a bare pink palm underneath,
     // and three short furry fingers pointing forward with small pads under them and curved claws at the tips
