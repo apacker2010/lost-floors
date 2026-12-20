@@ -980,7 +980,6 @@ function setMouth(gph, open) {
   const M = gph?.mouth; if (!M) return;
   M.jaw.rotation.x = 0; M.jaw.position.set(GOPHER_JAW_HINGE.x, GOPHER_JAW_HINGE.y - open * 0.032, GOPHER_JAW_HINGE.z - open * 0.012);   // lower lip slides straight down to the bottom of the open mouth
   M.hole.visible = open > 0.03;
-  for (const t of M.teeth) t.position.set(t.userData.p0.x, t.userData.p0.y - open * 0.02, t.userData.p0.z - open * 0.004);   // teeth ride down with the lower lip
   M.hole.scale.y = 0.001 + open * 0.017; M.hole.position.y = -0.06 - open * 0.015; M.hole.position.z = 0.257 - open * 0.01;
   M.jaw.children[1].visible = open > 0.15;   // tongue
 }
@@ -1068,7 +1067,7 @@ function makeGopher(fur = 0) {
   head.add(jaw);   // lower lip drawn over the dark mouth so you see it go down
   const hole = part(S(1), GOPHER_FACE.mouthM, 0, -0.06, 0.257, 0.077, 0.001, 0.02); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the open mouth (dark inside)
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
-  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.085, 0.258, 1.5, 1.5, 1.4); t.rotation.x = 0.12; t.userData.keep = true; t.userData.p0 = t.position.clone(); t.renderOrder = 2; head.add(t); teeth.push(t); }   // they go down and up with the mouth (setMouth, Andrew)   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
+  for (const sx of [-1, 1]) { const t = part(GOPHER_TOOTH_GEO, GOPHER_FACE.tooth, sx * 0.0094, -0.085, 0.258, 1.5, 1.5, 1.4); t.rotation.x = 0.12; t.userData.keep = true; t.userData.p0 = t.position.clone(); t.renderOrder = 2; head.add(t); teeth.push(t); }   // teeth stay up under the top lip even while talking (Andrew)   // kept apart + drawn last so they show in front of the open mouth   // big teeth (Andrew)
 
   // no hat: Andrew asked for bare heads (2026-12-14)
   // arms: thick forearms, pink palms, long pale digging claws
