@@ -1089,16 +1089,61 @@ function makeGopher(fur = 0) {
   if (eyeBalls.length) eyeOwners.push({ group: g, balls: eyeBalls });
   return { group: g, head, armL, armR, legL, legR };
 }
-// Your paw in VR: furry wrist, pink palm, five long digging claws
-function makePaw() {
-  const g = new THREE.Group();
-  g.add(furry(part(new THREE.SphereGeometry(0.045, 16, 12), furMat, 0, 0.006, 0.04, 1, 0.75, 1.5)));
-  g.add(part(new THREE.SphereGeometry(0.038, 14, 10), skinPink, 0, -0.012, 0.005, 1.05, 0.5, 1.3));
-  for (let k = 0; k < 5; k++) {
-    const cl = part(new THREE.ConeGeometry(0.0075, 0.06, 6), clawMat, (k - 2) * 0.015, -0.012, -0.055 + Math.abs(k - 2) * 0.008);
-    cl.rotation.x = -Math.PI / 2 - 0.25; g.add(cl);
+// Rounded box (box with soft corners), for the chunky VR hand
+function roundBoxGeo(w, h, d, r, seg = 4) {
+  const g = new THREE.BoxGeometry(w, h, d, seg * 2, seg * 2, seg * 2), pa = g.attributes.position, v = new THREE.Vector3(), c = new THREE.Vector3();
+  const hx = w / 2 - r, hy = h / 2 - r, hz = d / 2 - r;
+  for (let i = 0; i < pa.count; i++) {
+    v.fromBufferAttribute(pa, i);
+    c.set(THREE.MathUtils.clamp(v.x, -hx, hx), THREE.MathUtils.clamp(v.y, -hy, hy), THREE.MathUtils.clamp(v.z, -hz, hz));
+    v.sub(c).normalize().multiplyScalar(r).add(c); pa.setXYZ(i, v.x, v.y, v.z);
   }
+  g.computeVertexNormals(); return g;
+}
+const PAW_BACK_GEO = roundBoxGeo(0.074, 0.034, 0.068, 0.016);
+const PAW_SEG1_GEO = new THREE.CapsuleGeometry(0.0125, 0.022, 4, 10).rotateX(Math.PI / 2).translate(0, 0, -0.016);
+const PAW_SEG2_GEO = new THREE.CapsuleGeometry(0.0115, 0.014, 4, 10).rotateX(Math.PI / 2).translate(0, 0, -0.012);
+const PAW_TIP_GEO = new THREE.SphereGeometry(0.0095, 10, 6).scale(1, 0.55, 1.3);
+const PAW_CLAW_GEO = new THREE.ConeGeometry(0.0062, 0.024, 7).rotateX(-Math.PI / 2 - 0.35).translate(0, -0.002, -0.012);
+// Your paw in VR: the same chunky 3-finger hand as the gopher (fur back, pink palm, fingers with pads + claws).
+// Each finger has 2 joints so it can curl: side 'left'/'right' puts the trigger finger on the thumb side.
+function makePaw(side) {
+  const g = new THREE.Group();
+  g.add(furry(part(PAW_BACK_GEO, furMat, 0, 0.004, 0.006)));
+  g.add(part(PAW_BACK_GEO, skinPink, 0, 0.0005, 0.006, 0.985, 0.93, 0.985));   // pink sole: same shape, peeks out underneath
+  const fingers = [];
+  for (let k = -1; k <= 1; k++) {
+    const j1 = new THREE.Group(); j1.position.set(k * 0.024, -0.002, -0.024 + Math.abs(k) * 0.004); j1.rotation.y = -k * 0.08;
+    j1.add(part(PAW_SEG1_GEO, furMat, 0, 0, 0));
+    const j2 = new THREE.Group(); j2.position.z = -0.033; j1.add(j2);
+    j2.add(part(PAW_SEG2_GEO, furMat, 0, 0, 0));
+    j2.add(part(PAW_TIP_GEO, skinPink, 0, -0.007, -0.016));
+    j2.add(part(PAW_CLAW_GEO, clawMat, 0, 0.002, -0.026));
+    g.add(j1);
+    fingers.push({ j1, j2, k, curl: 0 });
+  }
+  // trigger = the finger next to where your thumb is, grip = the other two
+  const thumbK = side === 'left' ? 1 : -1;
+  g.userData.paw = { fingers, thumbK };
   return g;
+}
+// curl a paw's fingers: trig and grip go 0 (open) .. 1 (fully bent)
+function curlPaw(paw, trig, grip, dt) {
+  const P = paw?.userData.paw; if (!P) return;
+  const a = dt == null ? 1 : Math.min(1, dt * 18);
+  for (const f of P.fingers) {
+    const want = f.k === P.thumbK ? trig : grip;
+    f.curl += (want - f.curl) * a;
+    f.j1.rotation.x = -f.curl * 1.25; f.j2.rotation.x = -f.curl * 1.45;
+  }
+}
+// read the trigger and grip of both controllers each frame
+function updatePawCurl(dt) {
+  const L = paws.left.children[0], R = flashPaw;
+  for (const [sd, paw] of [['left', L], ['right', R]]) {
+    const gp = controllers[sd]?.userData.source?.gamepad;
+    curlPaw(paw, gp?.buttons[0]?.value || 0, gp?.buttons[1]?.value || 0, dt);
+  }
 }
 
 // ---------- Gore helpers ----------
@@ -1847,7 +1892,7 @@ flashlight.target = flashTarget;
 const flashBody = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.18, 10), new THREE.MeshLambertMaterial({ color: 0x222222 }));
 flashBody.rotation.x = Math.PI / 2; flashBody.position.z = 0.04;
 const flashHolder = new THREE.Group();
-const flashPaw = makePaw(); flashPaw.position.set(0, -0.03, 0.06);
+const flashPaw = makePaw('right'); flashPaw.position.set(0, -0.03, 0.06);
 flashHolder.add(flashlight, flashTarget, flashBody, flashPaw);
 camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
 
@@ -1855,7 +1900,7 @@ camera.add(flashHolder); flashHolder.position.set(0.15, -0.15, -0.1);
 const controllers = { left: null, right: null };
 // Paws live in the world (not on the controllers) so they can stop on surfaces while your real hand keeps going
 const paws = { left: new THREE.Group(), right: new THREE.Group() };
-paws.left.add(makePaw()); scene.add(paws.left, paws.right); paws.left.visible = paws.right.visible = false;
+paws.left.add(makePaw('left')); scene.add(paws.left, paws.right); paws.left.visible = paws.right.visible = false;
 for (let i = 0; i < 2; i++) {
   const grip = renderer.xr.getController(i);
   grip.addEventListener('connected', (e) => {
@@ -7265,7 +7310,7 @@ function addPeer(id, name) {
   if (net.peers.has(id)) return;
   const gph = makeGopher(), g = gph.group; scene.add(g);
   const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.1; g.add(label);
-  const pawL = makePaw(), pawR = makePaw(); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
+  const pawL = makePaw('left'), pawR = makePaw('right'); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
   net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, fur: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
 }
@@ -7296,7 +7341,7 @@ function updatePeers(dt, t) {
     p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
     p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
     for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armR], [p.pawR, m.r, p.gph.armL]]) {
-      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; arm.visible = true; reachArm(p.g, arm, paw); }
+      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt); arm.visible = true; reachArm(p.g, arm, paw); }
       else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
     }
     const speed = p.cur.h.distanceTo(before) / Math.max(dt, 1e-3);
@@ -7321,8 +7366,10 @@ function netUpdate(dt, t) {
     const r2 = (v) => Math.round(v * 100) / 100;
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
     const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(',') };
-    if (paws.left.visible) m.l = paws.left.position.toArray().map(r2);
-    if (paws.right.visible) m.r = paws.right.position.toArray().map(r2);
+    // position + how bent the fingers are (trigger finger, grip fingers)
+    const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const tf = P.fingers.find(f => f.k === P.thumbK), gf = P.fingers.find(f => f.k !== P.thumbK); return [r2(tf.curl), r2(gf.curl)]; };
+    if (paws.left.visible) m.l = [...paws.left.position.toArray().map(r2), ...fc(paws.left.children[0])];
+    if (paws.right.visible) m.r = [...paws.right.position.toArray().map(r2), ...fc(flashPaw)];
     netSend(m);
   }
   updatePeers(dt, t);
@@ -10183,7 +10230,7 @@ function tick() {
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed();
   if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
-  updateShellLOD(dt); updateEyes(dt);
+  updateShellLOD(dt); updateEyes(dt); updatePawCurl(dt);
 
   if (state === 'play') {
     roundTime += dt;
