@@ -57,6 +57,7 @@ const GORE = new URLSearchParams(location.search).get('gore') !== 'off';   // ad
 
 // ---------- Renderer, scene, player rig ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+let frameNo = 0;                                  // counts drawn frames
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
@@ -3368,11 +3369,13 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 5.5, LAUNCH = 1.0, GROUND_FRICTION = 6, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m
+const HAND_R = 0.06, MAX_SPEED = 6, LAUNCH = 1.3, GROUND_FRICTION = 3.5, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m. 2026-12-21 "very hard to move": pushes carry you further along the floor, falling is unchanged
 // Jumps: the higher you lift your arms before slamming them down on the floor, and the faster you bring them down, the higher you go
 // (a small hop for a little push, up to about 1 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
 const SWING_HEIGHT_K = 3.5, SWING_SPEED_K = 0.45, STILL_SPEED = 0.3;
+const PUSH_SLACK = 0.008, PUSH_SMOOTH = 60;   // a resting paw may wobble 8 mm before it moves you; pushes are smoothed over about a frame so hand shake doesn't shake your view
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
+const stick = { x: 0, z: 0 };   // the left stick, eased
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
 // If point p is inside the world, return where it should be pushed out to; otherwise null
@@ -3478,16 +3481,14 @@ function updateArmMovement(dt) {
   }
   if (touching) {
     push.divideScalar(touching);
-    // standing still with a paw resting on something: little wobbles and tracking jitter don't move you
+    // standing still with a paw resting on something: tiny wobbles and tracking jitter don't move you, but any real push does, even a slow one
     const onGround = rig.position.y <= groundAt(rig.position.x, rig.position.z, rig.position.y) + 0.02;
-    if (onGround && push.length() / Math.max(dt, 1e-3) < STILL_SPEED && body.vel.length() < STILL_SPEED) {
-      for (const side of ['left', 'right']) { const h = handState[side]; if (h.touch) { h.anchor.sub(h.push); h.vis.copy(h.anchor); } }
-      push.set(0, 0, 0);
-    }
+    const plen = push.length(), slack = onGround ? PUSH_SLACK * Math.max(0, 1 - body.vel.length() / (STILL_SPEED * 3)) : 0;   // the slack fades out once you're moving
+    push.multiplyScalar(plen > slack ? (1 - slack / plen) * (1 - Math.exp(-PUSH_SMOOTH * dt)) : 0);
     rig.position.add(push);
     body.hist.push(push.clone().divideScalar(Math.max(dt, 1e-3)));
-    if (body.hist.length > 3) body.hist.shift();
-    body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length).multiplyScalar(LAUNCH);
+    if (body.hist.length > 5) body.hist.shift();
+    body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length); body.vel.x *= LAUNCH; body.vel.z *= LAUNCH;
   } else {
     body.hist.length = 0;
     // both paws just left the floor while pushing up: launch as high as the swing earned
@@ -3510,17 +3511,20 @@ function updateArmMovement(dt) {
   camera.getWorldPosition(headPos);
   const ceil = (curRoom()?.h ?? mazeCeil(headPos.x, headPos.z)) - 0.15;
   if (headPos.y > ceil) { rig.position.y -= headPos.y - ceil; if (body.vel.y > 0) body.vel.y = 0; }
-  // paws follow the controllers' rotation, sitting where they hit
+  const hs = Math.hypot(body.vel.x, body.vel.z);
+  return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
+}
+// paws follow the controllers, sitting where they hit. Runs last, once you've stopped moving for this frame, so they never trail behind you
+function placePaws() {
   rig.updateMatrixWorld(true);
   for (const side of ['left', 'right']) {
     const c = controllers[side]; if (!c) continue;
     if (!handState[side].touch) c.getWorldPosition(handState[side].vis);
     paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
   }
-  const hs = Math.hypot(body.vel.x, body.vel.z);
-  return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
 }
-function resetBody() { body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
+function resetBody() { stick.x = stick.z = 0; for (const h of Object.values(handState)) { h.touch = false; h.swing = null; }
+  body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
 
 // ---------- Monster arm-swing walking (Be the Monster, VR) ----------
 // The monster stands tall, so it can't push off the floor like a gopher. Swing your arms back and forth like you're
@@ -3565,12 +3569,7 @@ function updateMonsterSwing(dt) {
     noise = monSwing.speed > 3 ? 14 : 5;
   }
   // claws follow your real hands (no sticking to walls as the monster)
-  rig.updateMatrixWorld(true);
-  for (const side of ['left', 'right']) {
-    const c = controllers[side]; if (!c) continue;
-    handState[side].touch = false;
-    c.getWorldPosition(handState[side].vis); paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
-  }
+  handState.left.touch = handState.right.touch = false;   // placePaws() puts them there
   return noise;
 }
 
@@ -3590,6 +3589,7 @@ function updatePlayer(dt) {
         const ang = -Math.sign(turn) * Math.PI / 6;
         rig.position.sub(headPos).applyAxisAngle(new THREE.Vector3(0, 1, 0), ang).add(headPos);
         rig.rotation.y += ang;
+        handState.left.touch = handState.right.touch = false;   // a planted paw lets go, or it would drag you back
       } else if (Math.abs(turn) < 0.3) snapReady = true;
     }
   } else {
@@ -3599,8 +3599,8 @@ function updatePlayer(dt) {
     rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ');
   }
 
-  const mag = Math.min(1, Math.hypot(mx, mz));
-  if (mag < (inVR ? 0.25 : 0.15)) { mx = mz = 0; }     // a bigger dead zone in VR so a worn stick doesn't walk you around
+  let mag = Math.min(1, Math.hypot(mx, mz));
+  if (mag < (inVR ? 0.25 : 0.15)) { mx = mz = mag = 0; }     // a bigger dead zone in VR so a worn stick doesn't walk you around
   if (stamina < 5) exhausted = true;
   if (exhausted && stamina > 35) exhausted = false;
   running = running && !exhausted && mag > 0.15;
@@ -3610,13 +3610,14 @@ function updatePlayer(dt) {
   camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
   const fwd = tmpV.clone(), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const speed = running ? RUN : WALK;
+  if (inVR) { const k = 1 - Math.exp(-(mag ? 12 : 25) * dt); stick.x += (mx - stick.x) * k; stick.z += (mz - stick.z) * k;   // ease in and out of walking, no jerks
+    if (!mag && Math.hypot(stick.x, stick.z) < 0.02) stick.x = stick.z = 0; mx = stick.x; mz = stick.z; }
   const move = right.multiplyScalar(mx).add(fwd.multiplyScalar(-mz));
   if (move.lengthSq() > 1) move.normalize();
   move.multiplyScalar(speed * dt);
 
   // arm-swing movement (VR only)
   const armNoise = inVR ? (state === 'hunt' ? updateMonsterSwing(dt) : updateArmMovement(dt)) : 0;
-  updateFpBody(dt);
 
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
@@ -3627,7 +3628,14 @@ function updatePlayer(dt) {
   const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
   if (Math.abs(bx) > 1e-4) body.vel.x = 0;
   if (Math.abs(bz) > 1e-4) body.vel.z = 0;
-  rig.position.x += p.x - headPos.x; rig.position.z += p.z - headPos.z;
+  const sx = p.x - headPos.x, sz = p.z - headPos.z;
+  rig.position.x += sx; rig.position.z += sz;
+  if (inVR) {
+    // walking with the stick carries planted paws along (they used to hold you in place)
+    if (mx || mz) for (const h of Object.values(handState)) if (h.touch) { h.anchor.x += sx; h.anchor.z += sz; h.vis.copy(h.anchor); }
+    placePaws();
+  }
+  updateFpBody(dt);
 
   // footsteps and noise
   let noise = armNoise;
@@ -7382,9 +7390,47 @@ const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSO
 saveProfile();
 // First-person body (VR): your own gopher body under you and an arm from each shoulder to each paw, so the paws don't float
 const fpBody = makeGopher(0); fpBody.head.visible = fpBody.armL.visible = fpBody.armR.visible = false; fpBody.group.visible = false; scene.add(fpBody.group);
-const fpArmGeo = new THREE.CylinderGeometry(0.036, 0.042, 1, 16, 1, true); fpArmGeo.translate(0, 0.5, 0); fpArmGeo.scale(1.1, 1, 0.85);
-const fpArms = { left: new THREE.Mesh(fpArmGeo, furMat), right: new THREE.Mesh(fpArmGeo, furMat) };
-for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; scene.add(a); }
+// Each arm is one smooth tube, bent fresh every frame: round at the shoulder, then flattening into the exact shape of the back of
+// the paw and ending inside it, so arm and hand are always joined however you turn your wrist (Andrew: no gap)
+const FP_RINGS = 14, FP_SIDES = 16;
+function fpArmGeo() {
+  const g = new THREE.BufferGeometry(), uv = [], idx = [], R = FP_SIDES + 1;
+  for (let i = 0; i <= FP_RINGS; i++) for (let j = 0; j <= FP_SIDES; j++) uv.push(j / FP_SIDES, i / FP_RINGS);
+  for (let i = 0; i < FP_RINGS; i++) for (let j = 0; j < FP_SIDES; j++) { const a = i * R + j, b = a + R; idx.push(a, b, a + 1, a + 1, b, b + 1); }   // wound so the faces point outward
+  for (const k of ['position', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array((FP_RINGS + 1) * R * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); return g;
+}
+const fpArms = { left: new THREE.Mesh(fpArmGeo(), furMat), right: new THREE.Mesh(fpArmGeo(), furMat) };
+for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; a.frustumCulled = false; scene.add(a); }
+const _faP1 = new THREE.Vector3(), _faP2 = new THREE.Vector3(), _faC = new THREE.Vector3(), _faT = new THREE.Vector3(), _faW = new THREE.Vector3(), _faH = new THREE.Vector3(), _faX = new THREE.Vector3(), _faX0 = new THREE.Vector3(), _faZ = new THREE.Vector3(), _faN = new THREE.Vector3(), _faQ = new THREE.Quaternion();
+// S = shoulder, E = a point inside the back of the hand (both world space), hand = the paw model the arm joins
+function bendFpArm(arm, S, E, hand) {
+  hand.getWorldQuaternion(_faQ); _faX.set(1, 0, 0).applyQuaternion(_faQ); _faZ.set(0, 0, 1).applyQuaternion(_faQ);   // the hand's side, and straight out of its back
+  const len = S.distanceTo(E);
+  arm.position.copy(S);                                                    // points below are measured from the shoulder
+  _faP2.copy(E).sub(S); _faT.copy(_faP2).normalize();
+  _faP1.copy(_faT).multiplyScalar(len * 0.35);                             // leaves the shoulder toward the hand...
+  const bend = Math.min(0.11, len * 0.4), ex = _faP2.x, ey = _faP2.y, ez = _faP2.z;
+  _faP2.addScaledVector(_faZ, bend);                                       // ...and comes into the hand from straight behind it
+  _faX0.crossVectors(_faT, _fpUp); if (_faX0.lengthSq() < 1e-4) _faX0.copy(_faX); _faX0.normalize(); if (_faX0.dot(_faX) < 0) _faX0.negate();
+  const P = arm.geometry.attributes.position, N = arm.geometry.attributes.normal; let v = 0;
+  for (let i = 0; i <= FP_RINGS; i++) {
+    const t = i / FP_RINGS, u = 1 - t, a = 3 * u * u * t, b = 3 * u * t * t, c = t * t * t;
+    _faC.set(_faP1.x * a + _faP2.x * b + ex * c, _faP1.y * a + _faP2.y * b + ey * c, _faP1.z * a + _faP2.z * b + ez * c);
+    const da = 3 * u * u, db = 6 * u * t, dc = 3 * t * t;                  // direction of the arm here
+    _faT.set(_faP1.x * da + (_faP2.x - _faP1.x) * db + (ex - _faP2.x) * dc, _faP1.y * da + (_faP2.y - _faP1.y) * db + (ey - _faP2.y) * dc, _faP1.z * da + (_faP2.z - _faP1.z) * db + (ez - _faP2.z) * dc);
+    if (_faT.lengthSq() < 1e-10) _faT.copy(_faZ).negate(); _faT.normalize();
+    _faW.copy(_faX0).lerp(_faX, THREE.MathUtils.smoothstep(t, 0, 0.85)); _faW.addScaledVector(_faT, -_faW.dot(_faT));
+    if (_faW.lengthSq() < 1e-6) _faW.copy(_faX); _faW.normalize(); _faH.crossVectors(_faW, _faT);
+    const k = THREE.MathUtils.smoothstep(t, 0.55, 0.97), rw = THREE.MathUtils.lerp(0.045, 0.0385, k), rh = THREE.MathUtils.lerp(0.038, 0.0195, k), n = THREE.MathUtils.lerp(2, 3, k);
+    for (let j = 0; j <= FP_SIDES; j++) {
+      const an = j / FP_SIDES * Math.PI * 2, ca = Math.cos(an), sa = Math.sin(an), x = Math.sign(ca) * Math.abs(ca) ** (2 / n), y = Math.sign(sa) * Math.abs(sa) ** (2 / n);
+      P.setXYZ(v, _faC.x + _faW.x * rw * x + _faH.x * rh * y, _faC.y + _faW.y * rw * x + _faH.y * rh * y, _faC.z + _faW.z * rw * x + _faH.z * rh * y);
+      _faN.copy(_faW).multiplyScalar(ca / rw).addScaledVector(_faH, sa / rh).normalize(); N.setXYZ(v++, _faN.x, _faN.y, _faN.z);
+    }
+  }
+  P.needsUpdate = N.needsUpdate = true;
+}
 // your first-person body is on layer 6: you see it, the shop mirrors don't (they show a full gopher of you instead)
 camera.layers.enable(6); for (const o of [fpBody.group, ...Object.values(fpArms)]) o.traverse(c => c.layers.set(6));
 let fpYaw;
@@ -7405,9 +7451,10 @@ function updateFpBody(dt) {
     a.visible = paw.visible; if (!a.visible) continue;
     // shoulder on the same side as the paw
     _fpE.set(sx * 0.1 * sc, 0.608 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);   // same shoulder joint as makeGopher: inside the body, no gap
-    _fpD.set(0, 0, 0.1); paw.localToWorld(_fpD);            // the back end of the paw
-    _fpD.sub(_fpE); const len = _fpD.length(); if (len < 1e-3) { a.visible = false; continue; }
-    a.quaternion.setFromUnitVectors(_fpUp, _fpD.divideScalar(len)); a.scale.set(1, len, 1);
+    const hand = side === 'left' ? paw.children[0] : flashPaw;   // the hand model itself (the right one sits lower, holding the flashlight)
+    hand.updateWorldMatrix(true, false); _fpD.set(0, 0.0025, 0.02); hand.localToWorld(_fpD);   // the fur wraps over the back edge of the hand, so there's no seam
+    if (_fpD.distanceToSquared(_fpE) < 1e-6) { a.visible = false; continue; }
+    bendFpArm(a, _fpE, _fpD, hand);
   }
 }
 const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); refur(fpBody.group, profile.fur); for (const a of Object.values(fpArms)) refur(a, profile.fur); };
@@ -7715,6 +7762,8 @@ function addMirror(parent, w, h, x, y, z, ry, frameMat, stand = false) {
     refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xc8c8c8, clipBias: 0.003 });
     refl.position.z = 0.018; refl.visible = false; g.add(refl);
     const orig = refl.getReflectionCamera.bind(refl);
+    const draw = refl.onBeforeRender; let drawn = -1;   // in VR both eyes share one reflection: a second one costs a whole extra picture of the room
+    refl.onBeforeRender = function (...a) { if (renderer.xr.isPresenting) { if (drawn === frameNo) return; drawn = frameNo; } draw.apply(this, a); };
     refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
   }
   const m = { refl, back, pos: new THREE.Vector3(x, y, z) };
@@ -12746,7 +12795,8 @@ const roomLook = (() => {
   };
 })();
 function tick() {
-  timer.update();
+  timer.update(); frameNo++;
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // use this frame's head position (not the last one's), so your body and arms don't trail your head
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed(); gTime.value = t;
   if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
