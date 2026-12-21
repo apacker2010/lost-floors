@@ -7526,10 +7526,9 @@ function buildArena() {
     cy(coneMat, 0.03, 0.17, 0.7, x, 0.37, z, 14); cy(coneBand, 0.085, 0.11, 0.1, x, 0.38, z, 14); bx(coneMat, 0.4, 0.03, 0.4, x, 0.015, z);
   }
 
-  // ----- floodlights: real poles with two lamp heads, glowing lenses and faint beams -----
+  // ----- floodlights: real poles with two lamp heads, glowing lenses, soft beams and halos -----
   const poleM = new THREE.MeshStandardMaterial({ color: 0x4a4c4f, metalness: 0.8, roughness: 0.45 });
   const lensM = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
-  const beamM = new THREE.MeshBasicMaterial({ color: 0xffe6b0, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
   gunLamps.length = 0;
   for (const [x, z] of [[ACX - 12, AZ0 + 1], [ACX + 12, AZ1 - 1], [AX0 + 1, AZ1 - 1], [AX1 - 1, AZ0 + 1], [AX0 + 1, AZ0 + 1], [AX1 - 1, AZ1 - 1]]) {
     cy(barrierMat, 0.35, 0.4, 0.4, x, 0.2, z, 12);                                      // concrete footing
@@ -7543,8 +7542,6 @@ function buildArena() {
       const hb = new THREE.BoxGeometry(0.5, 0.36, 0.16), ln = new THREE.PlaneGeometry(0.44, 0.3);
       head.updateMatrix(); hb.applyMatrix4(head.matrix); put(poleM, hb);
       const lm = new THREE.Matrix4().multiplyMatrices(head.matrix, new THREE.Matrix4().makeTranslation(0, 0, 0.081)); ln.applyMatrix4(lm); put(lensM, ln);
-      const beam = new THREE.CylinderGeometry(2.6, 0.22, 9, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0, 4.6);
-      beam.applyMatrix4(head.matrix); put(beamM, beam);
     }
     gunLamps.push(new THREE.Vector3(x, 8.6, z));
     const head = new THREE.Vector3(x, 8.85, z), aim = new THREE.Vector3(ACX + (x - ACX) * 0.25, 0, (AZ0 + AZ1) / 2 + (z - (AZ0 + AZ1) / 2) * 0.25);
@@ -7556,7 +7553,7 @@ function buildArena() {
   // merge
   for (const [mat, geos] of bag) {
     const merged = mergeGeometries(geos.map(g => { if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; }));
-    if (!merged) continue; const m = new THREE.Mesh(merged, mat); const glow = mat === beamM || mat === lensM || mat.transparent;
+    if (!merged) continue; const m = new THREE.Mesh(merged, mat); const glow = mat === lensM || mat.transparent;
     m.castShadow = !glow && mat !== wireMat; m.receiveShadow = !glow || mat === puddleMat || mat === crackMat || mat === stainMat; arena.add(m);
   }
   // force-field walls that hold each team in its spawn during the countdown
