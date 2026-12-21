@@ -62,7 +62,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);                       // sharper centre, cheaper edges on Quest
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NeutralToneMapping;   // keeps real colours (ACES turned cream walls pink and grass yellow)
 renderer.toneMappingExposure = 1.25;
 renderer.shadowMap.enabled = true;              // the flashlight casts real shadows
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -282,6 +282,55 @@ const glowTex = canvasTex(64, 64, (g, w, h) => {
   g.fillStyle = gr; g.fillRect(0, 0, w, h);
 });
 
+// one clock shared by every animated shader (portals, grass wind)
+const gTime = { value: 0 };
+// Mode doors: a swirling, glowing gateway instead of a flat picture. Pure shader, one draw call each.
+function portalMat(color, doubleSide = false) {
+  return new THREE.ShaderMaterial({
+    uniforms: { col: { value: new THREE.Color(color) }, time: gTime },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 col; uniform float time; varying vec2 vUv;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      void main() {
+        vec2 p = (vUv - vec2(0.5, 0.52)) * vec2(1.0, 1.6);
+        float r = length(p), a = atan(p.y, p.x);
+        float sw = a + r * 6.0 - time * 0.9;                       // spiral arms turning slowly
+        vec2 q = vec2(cos(sw), sin(sw)) * r * 3.0;
+        float f = n(q * 2.0 + time * 0.3) * 0.6 + n(q * 5.0 - time * 0.5) * 0.4;
+        float core = exp(-r * 4.5);
+        float edge = smoothstep(0.62, 0.35, r);                    // fades out toward the frame
+        vec3 c = col * (0.35 + f * 0.9) * edge + col * core * 1.4 + vec3(1.0) * pow(core, 3.0) * 0.9;
+        c += col * 0.18 * smoothstep(0.5, 0.0, abs(fract(r * 5.0 - time * 0.6) - 0.5)) * edge;   // rings flowing inward
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+  });
+}
+
+// A soft cone of light in the air (floodlights at night). Brightest near the lamp, fading along the beam and at its
+// edges, so it reads as light in hazy air. Additive, no lighting maths: very cheap.
+function lightBeam(from, to, r0, r1, color, strength = 0.22) {
+  const len = from.distanceTo(to);
+  const geo = new THREE.CylinderGeometry(r0, r1, len, 24, 1, true).translate(0, -len / 2, 0);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { col: { value: new THREE.Color(color) }, k: { value: strength } },
+    vertexShader: `varying float vY; varying vec3 vN, vV; void main() { vY = -position.y / ${len.toFixed(3)};
+      vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 col; uniform float k; varying float vY; varying vec3 vN, vV;
+      void main() { float rim = pow(abs(dot(normalize(vN), normalize(vV))), 1.6); float a = k * rim * pow(1.0 - vY, 1.7);
+        gl_FragColor = vec4(col * a, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const m = new THREE.Mesh(geo, mat); m.position.copy(from);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize());
+  m.renderOrder = 5; return m;
+}
+
 // Blood decals: thick dark pools with a drier rim, clots, splash droplets with tails, and runs. Drawn twice from the same seed:
 // once in colour, once in grey as a height map so the blood stands up off the floor and catches the light (wet and glossy).
 function seeded(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -455,9 +504,9 @@ function photo(mat, id, repeat, tint, offset = [0, 0], detailOnly = false) {   /
   get('nor_gl', t => { mat.normalMap = t; mat.normalScale.set(1, 1); });
   get('rough', t => { mat.roughnessMap = t; mat.roughness = 1; });
 }
-photo(wallMats[0], 'decrepit_wallpaper', [1, 1.25], [1.45, 1.2, 0.55]);
-photo(wallMats[1], 'decrepit_wallpaper', [1, 1.25], [1.4, 1.15, 0.5], [0.5, 0.3]);
-photo(wallMats[2], 'decrepit_wallpaper', [1, 1.25], [1.35, 1.1, 0.45], [0.25, 0.6]);
+photo(wallMats[0], 'decrepit_wallpaper', [1, 1.25], [1.4, 1.27, 0.68]);
+photo(wallMats[1], 'decrepit_wallpaper', [1, 1.25], [1.36, 1.23, 0.64], [0.5, 0.3]);
+photo(wallMats[2], 'decrepit_wallpaper', [1, 1.25], [1.32, 1.19, 0.6], [0.25, 0.6]);
 photo(floorMat, 'dirty_carpet', [N * TILE / 2, N * TILE / 2], [1.9, 1.6, 0.8]);
 photo(lobbyFloorMat, 'old_wood_floor', [12, 8], [1.1, 1, 0.95]);
 
@@ -859,6 +908,18 @@ const clawMat = new THREE.MeshStandardMaterial({ color: 0xd9ccb0, roughness: 0.3
 
 // A pocket gopher, stood upright: stout pear-shaped body, short neck, cheek pouches,
 // tiny eyes and ears, orange incisors, big digging claws and a short naked tail.
+// Soft contact shadow under creatures (they're left out of the baked sun shadows, so this keeps them from looking
+// like they float). It always lies flat on the ground under its owner, even when the owner is knocked over.
+const blobShadowMat = new THREE.MeshBasicMaterial({ map: canvasTex(64, 64, (g, w, h) => {
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.75)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.4)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h); }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: true });
+const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+function addBlobShadow(owner, size) {
+  const b = new THREE.Mesh(blobGeo, blobShadowMat); b.frustumCulled = false; b.matrixAutoUpdate = false; b.renderOrder = 1;
+  const wp = new THREE.Vector3(), one = new THREE.Quaternion(), sc = new THREE.Vector3(size, 1, size);
+  b.onBeforeRender = () => { owner.getWorldPosition(wp); wp.y += 0.012; b.matrixWorld.compose(wp, one, sc); };
+  owner.add(b); return b;
+}
 function makeGopher(fur = 0) {
   const g = new THREE.Group();
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
@@ -924,6 +985,7 @@ function makeGopher(fur = 0) {
   const shells = []; g.traverse(o => { if (o.isMesh) { o.castShadow = !allShellMats.has(o.material); if (!o.castShadow) { shells.push(o); o.visible = false; } } });
   if (shells.length) shellOwners.push({ group: g, shells, on: false });
   if (fur) refur(g, fur);
+  addBlobShadow(g, 0.62);
   g.scale.setScalar(GOPHER_SCALE);                 // Andrew: smaller gopher
   g.userData.creature = true;   // moves around: left out of baked sun shadows
   return { group: g, head, armL, armR, legL, legR };
@@ -1549,6 +1611,7 @@ function makeMonster() {
   const maw = new THREE.Group(); maw.visible = false; head.add(maw);
   const groups = []; group.traverse(o => { if (!o.isMesh) groups.push(o); }); groups.forEach(mergeOwn);   // one mesh per material per moving part (Quest draw calls)
   group.traverse(o => { if (o.isMesh && o.material === skin) o.castShadow = true; });   // only the body casts shadows (cheaper)
+  addBlobShadow(group, 1.1);
   return { group, head, jaw, maw, skin, spine, armL, armR, legL, legR, mode: 'wander', path: [], target: null, lastSeen: null, lostTimer: 0, phase: 0, twitchT: 2, twitch: 0, twitchRot: new THREE.Euler() };
 }
 const monster = makeMonster();
@@ -2635,14 +2698,13 @@ function buildLobby() {
     { mode: 'Chess', open: true, color: 0xe8dcc0, start: () => startChess() },
     { mode: 'Golf', open: true, color: 0x8ad860, start: () => startGolf() },
   ];
-  const portalTex = canvasTex(128, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h * 0.55, 4, w / 2, h * 0.55, h * 0.6); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#bbbbbb'); gr.addColorStop(1, '#222222'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   modes.forEach((m, i) => {
     const x = LX0 + 3 + i * ((W - 6) / (modes.length - 1)), z = LZ0;
     box(0.4, 3.4, 0.5, stone, x - 1.2, 1.7, z + 0.25, false);
     box(0.4, 3.4, 0.5, stone, x + 1.2, 1.7, z + 0.25, false);
     box(2.8, 0.45, 0.55, stone, x, 3.55, z + 0.27, false);
     if (m.open) {
-      const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), new THREE.MeshBasicMaterial({ map: portalTex, color: m.color, fog: false }));
+      const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), portalMat(m.color));
       portal.position.set(x, 1.6, z + 0.03); lobby.add(portal); m.portal = portal;
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: m.color, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
       glow.scale.set(4, 4.5, 1); glow.position.set(x, 1.6, z + 0.4); lobby.add(glow);
@@ -6767,6 +6829,10 @@ function buildArena() {
       beam.applyMatrix4(head.matrix); put(beamM, beam);
     }
     gunLamps.push(new THREE.Vector3(x, 8.6, z));
+    const head = new THREE.Vector3(x, 8.85, z), aim = new THREE.Vector3(ACX + (x - ACX) * 0.25, 0, (AZ0 + AZ1) / 2 + (z - (AZ0 + AZ1) / 2) * 0.25);
+    arena.add(lightBeam(head, aim, 0.35, 5.5, 0xfff0d8, 0.1));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e0, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    halo.scale.set(3, 3, 1); halo.position.set(x, 9, z); arena.add(halo);
   }
   { const im = new THREE.InstancedMesh(bagGeo, sbMat, sbAll.length); sbAll.forEach((M, i) => im.setMatrixAt(i, M)); im.castShadow = im.receiveShadow = true; arena.add(im); }
   // merge
@@ -7855,7 +7921,7 @@ function greenOf(m) {
 }
 function setGreen(root, on) {
   root.traverse(o => {
-    if (!o.isMesh) return;
+    if (!o.isMesh || o.material === blobShadowMat) return;
     if (on) { if (!o.userData.origMat) o.userData.origMat = o.material; o.material = greenOf(o.userData.origMat); }
     else if (o.userData.origMat) o.material = o.userData.origMat;
   });
@@ -7871,13 +7937,40 @@ const leafClusterTex = canvasTex(256, 256, (g, w, h) => {
     g.beginPath(); g.ellipse(0, 0, 7 + Math.random() * 6, 3.5 + Math.random() * 2.5, 0, 0, 7); g.fill(); g.restore();
   }
 });
-const grassTuftTex = canvasTex(128, 96, (g, w, h) => {
-  for (let i = 0; i < 40; i++) {
-    const x = 10 + Math.random() * (w - 20), lean = (Math.random() - 0.5) * 30, top = Math.random() * h * 0.5;
-    g.strokeStyle = `hsl(${70 + Math.random() * 35}, ${35 + Math.random() * 20}%, ${22 + Math.random() * 20}%)`; g.lineWidth = 2 + Math.random() * 2;
-    g.beginPath(); g.moveTo(x, h); g.quadraticCurveTo(x + lean * 0.3, h * 0.6, x + lean, top); g.stroke();
+const grassTuftTex = canvasTex(256, 192, (g, w, h) => {
+  for (let i = 0; i < 90; i++) {               // tapered blades: wide at the root, pointed tip, darker at the bottom
+    const x = 16 + Math.random() * (w - 32), lean = (Math.random() - 0.5) * 70, top = h * (0.05 + Math.random() * 0.55), bw = 2.5 + Math.random() * 3.5;
+    const hue = 68 + Math.random() * 32, sat = 30 + Math.random() * 25, lit = 32 + Math.random() * 22;
+    const gr = g.createLinearGradient(0, h, 0, top); gr.addColorStop(0, `hsl(${hue}, ${sat}%, ${lit * 0.7}%)`); gr.addColorStop(0.6, `hsl(${hue}, ${sat}%, ${lit}%)`); gr.addColorStop(1, `hsl(${hue - 12}, ${sat * 0.8}%, ${lit * 1.25}%)`);
+    g.fillStyle = gr; g.beginPath(); g.moveTo(x - bw, h);
+    g.quadraticCurveTo(x - bw * 0.5 + lean * 0.35, h - (h - top) * 0.55, x + lean, top);
+    g.quadraticCurveTo(x + bw * 0.5 + lean * 0.35, h - (h - top) * 0.55, x + bw, h); g.fill();
   }
 });
+grassTuftTex.colorSpace = THREE.SRGBColorSpace; grassTuftTex.wrapS = grassTuftTex.wrapT = THREE.ClampToEdgeWrapping;
+// Grass tuft cards: normals point up so the blades are lit like the ground under them (no dark/bright card faces),
+// and the tips sway gently in the wind.
+function grassTuftGeo() {
+  const g = mergeGeometries([new THREE.PlaneGeometry(0.5, 0.35).translate(0, 0.175, 0), new THREE.PlaneGeometry(0.5, 0.35).rotateY(Math.PI / 2).translate(0, 0.175, 0), new THREE.PlaneGeometry(0.5, 0.35).rotateY(Math.PI / 4).translate(0, 0.175, 0)]);
+  const nr = g.attributes.normal; for (let i = 0; i < nr.count; i++) nr.setXYZ(i, 0, 1, 0);
+  return g;
+}
+function grassTuftMat() {
+  const m = new THREE.MeshStandardMaterial({ map: grassTuftTex, color: 0xe0e6d4, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.time = gTime;
+    sh.vertexShader = 'uniform float time;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 wp = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        vec3 wp = vec3(0.0);
+      #endif
+      float sway = sin(time * 1.7 + wp.x * 0.35 + wp.z * 0.21) * 0.6 + sin(time * 2.9 + wp.z * 0.8) * 0.4;
+      transformed.xz += vec2(0.05, 0.03) * sway * pow(max(position.y, 0.0) / 0.35, 2.0);`);
+  };
+  m.customProgramCacheKey = () => 'grassTuft';
+  return m;
+}
 function buildPark() {
   const grass = new THREE.MeshStandardMaterial({ color: 0x6a7a4a, roughness: 1 }); photo(grass, 'leafy_grass', [14, 11], [0.55, 0.78, 0.4]);
   const wood = new THREE.MeshStandardMaterial({ color: 0x9a7448, roughness: 0.8 }); photo(wood, 'plywood', [1, 1], [1.05, 1, 0.95]);
@@ -7924,8 +8017,8 @@ function buildPark() {
   const trunks = new THREE.Mesh(mergeGeometries(branchGeos.map(g => g.index ? g.toNonIndexed() : g)), bark); trunks.castShadow = true; park.add(trunks);
   const crowns = new THREE.Mesh(mergeGeometries(leafCards), new THREE.MeshStandardMaterial({ map: leafClusterTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8 })); crowns.castShadow = true; park.add(crowns);
   // grass tufts all over the lawn (instanced crossed cards), kept off the platforms
-  { const tuft = mergeGeometries([new THREE.PlaneGeometry(0.5, 0.35).translate(0, 0.175, 0), new THREE.PlaneGeometry(0.5, 0.35).rotateY(Math.PI / 2).translate(0, 0.175, 0)]);
-    const tufts = new THREE.InstancedMesh(tuft, new THREE.MeshStandardMaterial({ map: grassTuftTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1 }), 1400);
+  { const tuft = grassTuftGeo();
+    const tufts = new THREE.InstancedMesh(tuft, grassTuftMat(), 1400);
     const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), ts = new THREE.Vector3(), tp = new THREE.Vector3(), ye = new THREE.Euler(); let n = 0;
     for (let tries = 0; n < 1400 && tries < 5000; tries++) {
       const x = TX0 + 0.5 + Math.random() * (TX1 - TX0 - 1), z = TZ0 + 0.5 + Math.random() * (TZ1 - TZ0 - 1);
@@ -9699,8 +9792,8 @@ function gfBuild() {
   });
   trunks.castShadow = crowns.castShadow = true; trunks.computeBoundingSphere(); crowns.computeBoundingSphere(); R.add(trunks, crowns);
   // grass tufts in the rough
-  { const tuft = mergeGeometries([new THREE.PlaneGeometry(0.5, 0.35).translate(0, 0.175, 0), new THREE.PlaneGeometry(0.5, 0.35).rotateY(Math.PI / 2).translate(0, 0.175, 0)]);
-    const N = 3000, tufts = new THREE.InstancedMesh(tuft, new THREE.MeshStandardMaterial({ map: grassTuftTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1 }), N); let n = 0;
+  { const tuft = grassTuftGeo();
+    const N = 3000, tufts = new THREE.InstancedMesh(tuft, grassTuftMat(), N); let n = 0;
     for (let tries = 0; n < N && tries < 20000; tries++) {
       const x = GFX0 + 1 + Math.random() * (GFX1 - GFX0 - 2), z = GFZ0 + 1 + Math.random() * (GFZ1 - GFZ0 - 2);
       if (gfLie(x, z) !== 'rough') continue;
@@ -9787,8 +9880,7 @@ function gfBuildClubhouse() {
   const ex = GF_EXIT;
   for (const sx of [-1.2, 1.2]) { R.add(part(new THREE.BoxGeometry(0.35, 3.4, 0.4), woodM, ex.x + sx, 1.7, ex.z)); rooms.golf.boxes.push([ex.x + sx - 0.18, ex.x + sx + 0.18, ex.z - 0.2, ex.z + 0.2, 3.4, 0]); }
   R.add(part(new THREE.BoxGeometry(2.8, 0.4, 0.45), woodM, ex.x, 3.5, ex.z));
-  const portalTex = canvasTex(128, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h * 0.55, 4, w / 2, h * 0.55, h * 0.6); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#bbbbbb'); gr.addColorStop(1, '#222222'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
-  const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), new THREE.MeshBasicMaterial({ map: portalTex, color: 0xffe0a0, fog: false, side: THREE.DoubleSide })); portal.position.set(ex.x, 1.6, ex.z); R.add(portal);
+  const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), portalMat(0xffe0a0, true)); portal.position.set(ex.x, 1.6, ex.z); R.add(portal);
   const lab = textPlane('LOBBY', 2.2, 0.45, '#fff', '#4a3a1a', 64); lab.position.set(ex.x, 4.0, ex.z + 0.02); R.add(lab);
 }
 function gfRefreshPads() {
@@ -10364,12 +10456,65 @@ const timer = new THREE.Timer();
 let heartTimer = 0;
 const desktopHud = document.getElementById('hud');
 
+// ---------- Room looks: every map gets its own light colours, and real reflections of its own room ----------
+// A moment after you arrive (and again once photos and models have loaded) we take one small 360° snapshot
+// of the room around you and use it as the light that bounces off everything: shiny floors, metal, glass, eyes
+// and wet gore reflect the real room, and shadowed sides pick up the room's own colours instead of flat grey.
+// Costs nothing per frame: it only happens twice per room.
+const LOOKS = {
+  //            sky light  ground light  env  exposure
+  lobby:      [0xfff0e2, 0x3a2a20, 0.55, 1.15],
+  play:       [0xfff0b0, 0x40381a, 0.5, 1.75],
+  backrooms:  [0xfff0b0, 0x40381a, 0.5, 1.75],
+  school:     [0xeef0f2, 0x4a4036, 0.45, 0.9],
+  hospital:   [0xe4f2f0, 0x3e4c4a, 0.45, 0.9],
+  hedge:      [0x8ea4d8, 0x16240f, 0.6, 1.2],
+  gym:        [0xfff2dc, 0x6a4626, 0.4, 0.82],
+  sandbox:    [0xe8e4dc, 0x3a3630, 0.5, 1.1],
+  mine:       [0xffd8a8, 0x1a1410, 0.8, 1.45],
+  gun:        [0x7a8cc0, 0x222428, 0.5, 1.2],
+  tag:        [0xbcd6ff, 0x4a5a2a, 0.25, 1.0],
+  chess:      [0xffd8b0, 0x3a2414, 0.55, 1.15],
+  golf:       [0xc4dcff, 0x46602a, 0.25, 0.95],
+};
+const roomLook = (() => {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+  const cubeCam = new THREE.CubeCamera(0.05, 60, cubeRT);
+  const baseEnv = scene.environment;
+  let key = '', shots = [], envRT = null;
+  const keyNow = () => (state === 'hunt' || state === 'huntover' || state === 'vote') ? hunt.map || 'backrooms'
+    : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state;
+  function capture() {
+    camera.getWorldPosition(cubeCam.position);
+    const skyOn = sky.m.visible; if (skyOn) sky.m.position.copy(cubeCam.position);
+    const env = scene.environment; scene.environment = null;
+    cubeCam.update(renderer, scene);
+    scene.environment = env;
+    const next = pmrem.fromCubemap(cubeRT.texture);
+    if (envRT) envRT.dispose();
+    envRT = next; scene.environment = envRT.texture;
+  }
+  return {
+    update(dt) {
+      const k = keyNow();
+      if (k !== key) {
+        key = k; const L = LOOKS[k] || LOOKS.lobby;
+        ambient.color.set(L[0]); ambient.groundColor.set(L[1]);
+        scene.environmentIntensity = L[2]; renderer.toneMappingExposure = L[3];
+        scene.environment = baseEnv; shots = [1.2, 5];
+      }
+      if (shots.length) { shots[0] -= dt; if (shots[0] <= 0) { shots.shift(); capture(); } }
+    },
+  };
+})();
 function tick() {
   timer.update();
   const dt = Math.min(0.05, timer.getDelta());
-  const t = timer.getElapsed();
+  const t = timer.getElapsed(); gTime.value = t;
   if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
   updateShellLOD(dt);
+  roomLook.update(dt);
 
   if (state === 'play') {
     roundTime += dt;
