@@ -1748,8 +1748,11 @@ function showMessage(text, seconds = 3, color = '#fff') {
   document.getElementById('msg').textContent = text; document.getElementById('msg').style.color = color;
   const { g, c, tex } = center;
   g.clearRect(0, 0, c.width, c.height);
+  const lines = text.split('\n');
   g.fillStyle = color; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.shadowColor = '#000'; g.shadowBlur = 12;
-  text.split('\n').forEach((line, i, a) => g.fillText(line, c.width / 2, c.height / 2 + 22 + (i - (a.length - 1) / 2) * 76));
+  const px = Math.floor(64 * Math.min(1, c.width * 0.96 / Math.max(...lines.map(l => g.measureText(l).width)), 3.2 / lines.length));     // long messages shrink to fit
+  g.font = `bold ${px}px sans-serif`;
+  lines.forEach((line, i, a) => g.fillText(line, c.width / 2, c.height / 2 + px * 0.34 + (i - (a.length - 1) / 2) * px * 1.19));
   tex.needsUpdate = true; center.mesh.visible = renderer.xr.isPresenting;
   msgTimer = seconds;
 }
@@ -8115,7 +8118,7 @@ const LEVEL_NAMES = ['Easy', 'Medium', 'Hard'];
 // 4 tables, each with its own game. `ch` is the table being worked on; chAt is the one you're standing at.
 let CBX = 806, CBZ = 6;
 const chMake = (level, x, z) => ({ s: CHESS.fresh(), mode: 'bot', level, me: 'w', over: null, sel: -1, held: null, thinking: false, botWait: 0, botReady: null, botAct: null, last: null, names: [],
-  gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, padCd: 0, pads: [], bot: null, started: false, x, z });
+  gameId: 0, meshes: new Array(64).fill(null), all: [], anims: [], taken: { w: 0, b: 0 }, waiting: false, drawMine: false, drawTheirs: false, padCd: 0, pads: [], bot: null, started: false, x, z });
 const chTables = [[803.5, 3.6, 0], [808.5, 3.6, 1], [803.5, 8.4, 2], [808.5, 8.4, 1], [806, 6, 1]].map(([x, z, lv]) => chMake(lv, x, z));   // easy, medium, hard, medium, and medium in the very middle
 const chS = { built: false, plaque: null, lasers: null, lamps: [], fire: null, spot: null };
 let ch = chTables[0], chAt = ch, chGameSeq = 0;
@@ -8376,7 +8379,7 @@ function buildChessRoom() {
   panel.add(part(new THREE.BoxGeometry(0.52, 0.42, 0.025), railM, 0, 0, -0.013));
   ch.panel = panel;
   const padDefs = [['easy', 'EASY BOT', -0.125, 0.15], ['medium', 'MEDIUM BOT', 0.125, 0.15], ['hard', 'HARD BOT', -0.125, 0.055], ['side', 'PLAY BLACK', 0.125, 0.055],
-    ['online', 'PLAY ONLINE', -0.125, -0.04], ['new', 'NEW GAME', 0.125, -0.04], ['resign', 'RESIGN', 0, -0.14]];
+    ['online', 'PLAY ONLINE', -0.125, -0.04], ['new', 'NEW GAME', 0.125, -0.04], ['resign', 'RESIGN', -0.125, -0.14], ['draw', 'CALL A DRAW', 0.125, -0.14]];
   for (const [id, label, x, y] of padDefs) { const mesh = textPlane(label, 0.22, 0.075, '#fff', '#2a3a2a', 60); mesh.position.set(x, y, 0.002); mesh.userData.pad = id; panel.add(mesh); ch.pads.push({ id, label, x, y, mesh }); }
   boxes.push([stand.position.x - 0.12, stand.position.x + 0.12, stand.position.z - 0.12, stand.position.z + 0.12, 1]);
   };
@@ -8405,9 +8408,14 @@ function buildChessRoom() {
 // ----- playing -----
 const chMyTurn = () => !ch.over && !ch.waiting && ch.s.turn === ch.me && !ch.botAct;
 const chOnlineLive = () => ch.mode === 'online' && netActive() && net.mode === 'chess' && net.peers.size > 0;
+// Once you're playing you have to finish: no leaving the table, no new game, until it's over, you resign or you draw.
+// Against a bot that starts with your first move; online with anyone's first move, and it ends if the other player is gone.
+const CH_LEASH = 1.5;                    // how far from the table you can walk during a game
+const chLocked = () => !ch.over && !ch.waiting && (ch.mode === 'online' ? ch.started && chOnlineLive() : ch.names.length >= (ch.me === 'w' ? 1 : 2));
+const chLockedNote = () => showMessage(`Finish your game first!\n${renderer.xr.isPresenting ? 'Or touch RESIGN or CALL A DRAW' : 'Or press R to resign, T to call a draw'}`, 2.5, '#ffd040');
 function chNewGame(me, place = true) {
   ch.gameId = ++chGameSeq; ch.s = CHESS.fresh(); ch.me = me; ch.over = null; ch.sel = -1; ch.held = null; ch.last = null; ch.names = [];
-  ch.thinking = false; ch.botReady = null; chEndBotAct(); ch.started = false;
+  ch.thinking = false; ch.botReady = null; chEndBotAct(); ch.started = false; ch.drawMine = ch.drawTheirs = false;
   for (const m of ch.all) chessRoom.remove(m); ch.all = []; ch.meshes.fill(null); ch.anims = []; ch.taken = { w: 0, b: 0 };
   for (let i = 0; i < 64; i++) { const p = ch.s.b[i]; if (p !== '.') { const m = chMakePiece(p); m.position.copy(chSqPos(i)); ch.meshes[i] = m; } }
   const side = me === 'w' ? 1 : -1;
@@ -8454,6 +8462,7 @@ function chDoMove(m, by) {
     ch.meshes[rf] = null; ch.meshes[rt] = rm; if (rm) chAnimate(rm, chSqPos(rt), 0.55, 0.09);
   }
   ch.last = m; ch.sel = -1;
+  if (by !== 'net' && ch.drawTheirs) { ch.drawTheirs = false; netSend({ t: 'ev', k: 'chess', a: 'drawno' }); chRefreshPads(); }     // playing on turns their draw down
   if (by !== 'net' && ch.mode === 'online' && chOnlineLive()) netSend({ t: 'ev', k: 'chess', a: 'mv', m: CHESS.uci(m), n: ch.names.length });
   const st = CHESS.status(s);
   if (st !== 'play') {
@@ -8474,8 +8483,9 @@ function chEnd(winner, why) {
     if (why !== 'They resigned' && why !== 'They left' || ch.names.length >= 10) { addXP(xp); showMessage(`${ch.over}\n+${xp} XP`, 4, '#7aff9a'); }
     else showMessage(ch.over, 4, '#7aff9a');
   } else { play(draw ? chimeBuf : thumpBuf, 0.8, draw ? 0.7 : 0.8); showMessage(ch.over, 4, draw ? '#e8d77a' : '#ff8060'); }
-  ch.thinking = false; ch.botReady = null; ch.held = null; ch.sel = -1;
-  chHighlights(); chStatus();
+  if (ch.held) chAnimate(ch.held.mesh, chSqPos(ch.held.from), 0.25, 0.02);     // a piece still in your paw goes back
+  ch.thinking = false; ch.botReady = null; ch.held = null; ch.sel = -1; ch.drawMine = ch.drawTheirs = false;
+  chHighlights(); chRefreshPads(); chStatus();
 }
 function chTry(from, to, by) {
   if (!chMyTurn()) return false;
@@ -8597,14 +8607,15 @@ function chHighlights() {
 // ----- the control stand -----
 function chRefreshPads() {
   for (const p of ch.pads) {
-    const on = (p.id === 'easy' || p.id === 'medium' || p.id === 'hard') ? ch.mode === 'bot' && ['easy', 'medium', 'hard'][ch.level] === p.id : p.id === 'online' ? ch.mode === 'online' : false;
-    const label = p.id === 'side' ? (ch.me === 'w' ? 'PLAY BLACK' : 'PLAY WHITE') : p.label;
+    const on = (p.id === 'easy' || p.id === 'medium' || p.id === 'hard') ? ch.mode === 'bot' && ['easy', 'medium', 'hard'][ch.level] === p.id : p.id === 'online' ? ch.mode === 'online' : p.id === 'draw' && ch.drawTheirs;
+    const label = p.id === 'side' ? (ch.me === 'w' ? 'PLAY BLACK' : 'PLAY WHITE') : p.id === 'draw' && ch.drawTheirs ? 'ACCEPT DRAW' : p.id === 'draw' && ch.drawMine ? 'DRAW ASKED' : p.label;
     const fresh = textPlane(label, 0.22, 0.075, on ? '#111' : '#fff', on ? '#e8d77a' : p.id === 'resign' ? '#5a1a1a' : p.id === 'new' ? '#4a3a1a' : '#2a3a2a', 60);
     p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
   }
 }
 function chPad(id) {
   play(clickBuf, 0.6, 1);
+  if (id !== 'resign' && id !== 'draw' && chLocked()) { chLockedNote(); return; }
   if (id === 'easy' || id === 'medium' || id === 'hard') { ch.level = ['easy', 'medium', 'hard'].indexOf(id); ch.mode = 'bot'; chNewGame(ch.me); showMessage(`New game against the ${LEVEL_NAMES[ch.level]} bot`, 2, '#e8d77a'); }
   if (id === 'side') { if (ch.mode !== 'bot') { showMessage('Online, the first player is white', 2, '#e8d77a'); return; } chNewGame(ch.me === 'w' ? 'b' : 'w'); showMessage(`You are ${ch.me === 'w' ? 'white' : 'black'}`, 2, '#e8d77a'); }
   if (id === 'online') chGoOnline();
@@ -8619,7 +8630,17 @@ function chPad(id) {
     if (ch.mode === 'online' && chOnlineLive()) netSend({ t: 'ev', k: 'chess', a: 'resign' });
     chEnd(ch.me === 'w' ? 'b' : 'w', 'You resigned');
   }
+  if (id === 'draw') chCallDraw();
   chRefreshPads(); chStatus();
+}
+// bots always say yes to a draw; online the other player has to agree
+function chCallDraw() {
+  if (ch.over || !ch.started || ch.waiting) return;
+  if (ch.mode === 'bot') { chEnd(null, 'You both agreed'); return; }
+  if (!chOnlineLive()) { showMessage('Nobody is here to agree to a draw', 2, '#e8d77a'); return; }
+  if (ch.drawTheirs) { netSend({ t: 'ev', k: 'chess', a: 'drawok' }); chEnd(null, 'You both agreed'); return; }
+  if (!ch.drawMine) { ch.drawMine = true; netSend({ t: 'ev', k: 'chess', a: 'draw' }); }
+  showMessage('Asked for a draw.\nWaiting for them to agree...', 2.5, '#e8d77a');
 }
 function chessKey(code) {
   const i = ['Digit1', 'Digit2', 'Digit3'].indexOf(code); if (i >= 0) chPad(['easy', 'medium', 'hard'][i]);
@@ -8627,6 +8648,7 @@ function chessKey(code) {
   if (code === 'KeyO') chPad('online');
   if (code === 'KeyN') chPad('new');
   if (code === 'KeyR') chPad('resign');
+  if (code === 'KeyT') chPad('draw');
   if (code === 'Escape') { ch.sel = -1; chHighlights(); }
 }
 // ----- online: 2 players per table, the first one is white -----
@@ -8653,6 +8675,12 @@ function chessNetTable(m) {
   if (m.a === 'start') { ch.waiting = false; chNewGame('b'); showMessage('You are black. White moves first.', 3, '#9cf'); play(chimeBuf, 0.6, 1.2); }
   if (m.a === 'again' && net.host === net.id) chStartOnline();
   if (m.a === 'resign' && !ch.over) chEnd(ch.me, 'They resigned');
+  if (m.a === 'draw' && !ch.over && ch.started) {
+    if (ch.drawMine) chEnd(null, 'You both agreed');            // you both asked at the same moment
+    else { ch.drawTheirs = true; chRefreshPads(); play(chimeBuf, 0.6, 0.9); showMessage(`They want a draw.\n${renderer.xr.isPresenting ? 'Touch ACCEPT DRAW' : 'Press T to accept'}, or play on`, 4, '#e8d77a'); }
+  }
+  if (m.a === 'drawok' && !ch.over && ch.drawMine) chEnd(null, 'You both agreed');
+  if (m.a === 'drawno' && ch.drawMine) { ch.drawMine = false; chRefreshPads(); showMessage('They said no to a draw', 2.5, '#ffd040'); }
   if (m.a === 'mv' && !ch.over && ch.s.turn !== ch.me) { const mv = CHESS.fromUci(ch.s, String(m.m)); if (mv) chDoMove(mv, 'net'); }
 }
 // ----- what's going on: the wall board, the HUD and your wrist -----
@@ -8701,7 +8729,7 @@ function startChess() {
   chLampsNear();
   scene.fog.density = 0.01; ambient.intensity = 0.22; flashlightOn = false; flashlight.intensity = 0;
   chUse(chTables[0]); chPlace(); chRefreshPads();
-  showMessage(renderer.xr.isPresenting ? '5 chess tables! Walk up to one to play.\nGrab a piece with grip or trigger and put it down on a square.' : '5 chess tables! Walk up to one to play.\nClick a piece, then click its square. 1/2/3 bot level · C switch sides · O online', 6, '#e8d77a');
+  showMessage(renderer.xr.isPresenting ? '5 chess tables! Walk up to one to play.\nGrab a piece with grip or trigger and put it down on a square.\nOnce you start, no leaving: finish, resign or draw!' : '5 chess tables! Walk up to one to play.\nClick a piece, then click its square. 1/2/3 bot level · C switch sides · O online\nOnce you start, no leaving: finish, resign (R) or call a draw (T)!', 6, '#e8d77a');
 }
 function leaveChess() {
   chessRoom.visible = false;
@@ -8718,8 +8746,16 @@ function chLampsNear() {
 function updateChess(dt) {
   const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
   updatePlayer(dt); camera.getWorldPosition(headPos);
+  // in the middle of a game you can't walk away from your table
+  if (chLocked()) {
+    const dx = headPos.x - CBX, dz = headPos.z - CBZ, d = Math.hypot(dx, dz);
+    if (d > CH_LEASH) {
+      const k = CH_LEASH / d - 1; rig.position.x += dx * k; rig.position.z += dz * k; camera.getWorldPosition(headPos);
+      if (msgTimer <= 0) chLockedNote();
+    }
+  }
   // walk up to a table to play at it
-  if (!chAt.held) {
+  else if (!chAt.held) {
     let best = chAt, bd = Math.hypot(chAt.x - headPos.x, chAt.z - headPos.z);
     for (const tb of chTables) { const d = Math.hypot(tb.x - headPos.x, tb.z - headPos.z); if (d < bd - 0.3 && d < 1.8) { best = tb; bd = d; } }
     if (best !== chAt) { chAt.hl.hover.visible = false; chAt.sel = -1; chUse(chAt); chHighlights(); chUse(best); chAt = best; chSpotTo(best); chLampsNear(); chHighlights(); chRefreshPads(); chStatus(); }
@@ -8760,8 +8796,8 @@ function updateChess(dt) {
   const fl = 0.8 + Math.sin(t * 11) * 0.08 + Math.sin(t * 23) * 0.06 + Math.random() * 0.08;
   poolLights[3].intensity = 10 * fl;
   chS.fire.forEach((s, k) => { const f = fl + Math.sin(t * (7 + k * 3)) * 0.1; s.scale.set(0.5 * f, 0.6 * f + k * 0.1, 1); });
-  if (Math.abs(headPos.x - CDOORX) < 0.75 && CHZ1 - headPos.z < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `Chess · you are ${ch.me === 'w' ? 'white' : 'black'} vs ${chOpponentName()} · ${chStatusLine()} · click a piece, then a square · 1/2/3 bot level · C switch sides · O online · N new game · R resign`;
+  if (Math.abs(headPos.x - CDOORX) < 0.75 && CHZ1 - headPos.z < 0.95 && !chLocked()) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = `Chess · you are ${ch.me === 'w' ? 'white' : 'black'} vs ${chOpponentName()} · ${chStatusLine()} · click a piece, then a square · 1/2/3 bot level · C switch sides · O online · N new game · R resign · T call a draw`;
   drawChessWrist();
 }
 
