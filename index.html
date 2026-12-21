@@ -598,6 +598,7 @@ const tileOf = (p) => [Math.floor(p.x / TILE), Math.floor(p.z / TILE)];
 const isWall = (x, z) => x < 0 || z < 0 || x >= N || z >= N || grid[z][x] > 0;   // 1 = wall, 3 = warehouse rack
 
 let mapTheme = 'backrooms', hallRooms = [], corridorSet = new Set();
+let aud = null;             // the school auditorium, see carveAuditorium: { x0, x1, z0, z1, W2, S, f, r, noWalk, noSpawn, interior }
 const levelBoxes = [];      // solid furniture in the maze maps (desks, lockers, beds): [x0, x1, z0, z1, top, bottom = 0]
 // ---------- The warehouse (Normal mode): a huge dark building hidden inside the Backrooms ----------
 // One rusty door leads in. The exit is inside, at the back. Something with eight legs lives on its ceiling.
@@ -641,7 +642,7 @@ function carveWarehouse() {
   }
 }
 function generateMaze(loops = 0.16) {
-  hallRooms = []; corridorSet = new Set();
+  hallRooms = []; corridorSet = new Set(); aud = null;
   grid = Array.from({ length: N }, () => Array(N).fill(1));
   const stack = [[1, 1]]; grid[1][1] = 0;
   while (stack.length) {
@@ -689,6 +690,50 @@ function generateHalls() {
       hallRooms.push(tiles);
     });
   }
+  aud = null;
+  if (mapTheme === 'school') carveAuditorium();
+}
+
+// School only: a huge auditorium (two blocks by two blocks) with raked seats, a stage, curtains and stage lights.
+// It has a high ceiling (AUD_H). Bots walk only in its aisles, across the front and along the back (aud.noWalk).
+const AUD_H = 9, AUD_ROW0 = 9.9, AUD_ROW_D = 0.95, AUD_RISE = 0.18, AUD_ROWS = 20, AUD_STAGE_H = 1.1, AUD_STAGE_D = 7.2, AUD_STAGE_W2 = 10.8;
+function carveAuditorium() {
+  const lines = [1, 9, 17, 25];
+  const bx = Math.random() < 0.5 ? 0 : 1, bz = Math.random() < 0.5 ? 0 : 1;
+  const ax0 = lines[bx] + 1, ax1 = lines[bx + 2] - 1, az0 = lines[bz] + 1, az1 = lines[bz + 2] - 1;   // its outer walls
+  const interior = new Set();
+  for (let z = az0; z <= az1; z++) for (let x = ax0; x <= ax1; x++) {
+    const edge = x === ax0 || x === ax1 || z === az0 || z === az1;
+    grid[z][x] = edge ? 1 : 0; corridorSet.delete(x + ',' + z); if (!edge) interior.add(x + ',' + z);
+  }
+  hallRooms = hallRooms.filter(t => !t.some(([x, z]) => interior.has(x + ',' + z)));
+  const x0 = (ax0 + 1) * TILE, x1 = ax1 * TILE, z0 = (az0 + 1) * TILE, z1 = az1 * TILE, W2 = (x1 - x0) / 2;
+  const [fx, fz] = [[0, 1], [0, -1], [1, 0], [-1, 0]][Math.floor(Math.random() * 4)];   // f points from the stage to the back wall
+  const f = new THREE.Vector3(fx, 0, fz), r = new THREE.Vector3(fz, 0, -fx);
+  const S = new THREE.Vector3((x0 + x1) / 2, 0, (z0 + z1) / 2).addScaledVector(f, -W2);
+  aud = { x0, x1, z0, z1, W2, S, f, r, interior, noWalk: new Set(), noSpawn: new Set() };
+  const key = (u, v) => { const p = audWorld(u, v); return Math.floor(p.x / TILE) + ',' + Math.floor(p.z / TILE); };
+  const n = Math.round(W2 * 2 / TILE);
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) {
+    const kk = key(-W2 + (k + 0.5) * TILE, (i + 0.5) * TILE), aisle = k === 0 || k === 4 || k === 8 || k === n - 1;
+    if ((i >= 4 && i < n - 1 && !aisle) || (i <= 2 && k >= 2 && k <= n - 3) || (i === 2 && (k <= 1 || k >= n - 2))) aud.noWalk.add(kk);
+    if (i >= 4 || (i <= 2 && k >= 2 && k <= n - 3) || i === 2) aud.noSpawn.add(kk);
+  }
+  for (const s of [-1, 1]) for (const i of [1, 3]) {   // doors: into the backstage wings, and into the open floor in front of the stage
+    const p = audWorld(s * (W2 + TILE / 2), (i + 0.5) * TILE); grid[Math.floor(p.z / TILE)][Math.floor(p.x / TILE)] = 0;
+  }
+}
+function audWorld(u, v, y = 0) { return new THREE.Vector3(aud.S.x + aud.r.x * u + aud.f.x * v, y, aud.S.z + aud.r.z * u + aud.f.z * v); }
+function audLocal(x, z) { const dx = x - aud.S.x, dz = z - aud.S.z; return [dx * aud.r.x + dz * aud.r.z, dx * aud.f.x + dz * aud.f.z]; }
+function inAud(x, z) { return !!aud && x > aud.x0 && x < aud.x1 && z > aud.z0 && z < aud.z1; }
+function mazeCeil(x, z) { return inAud(x, z) ? AUD_H : ceilAt(x, z); }   // auditorium, warehouse or plain hall
+// floor height for bots and dropped bodies: stage top, or the seat tier they're on
+function audFloor(x, z) {
+  if (!inAud(x, z)) return 0;
+  const [u, v] = audLocal(x, z);
+  if (v < AUD_STAGE_D && Math.abs(u) < AUD_STAGE_W2) return AUD_STAGE_H;
+  if (v >= AUD_ROW0) return (Math.min(AUD_ROWS - 1, Math.floor((v - AUD_ROW0) / AUD_ROW_D)) + 1) * AUD_RISE;
+  return 0;
 }
 
 function bfs(fromX, fromZ) {
@@ -698,13 +743,13 @@ function bfs(fromX, fromZ) {
     const [x, z] = q[i];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, nz = z + dz;
-      if (!isWall(nx, nz) && dist[nz][nx] < 0) { dist[nz][nx] = dist[z][x] + 1; q.push([nx, nz]); }
+      if (!isWall(nx, nz) && dist[nz][nx] < 0 && !(aud && aud.noWalk.has(nx + ',' + nz))) { dist[nz][nx] = dist[z][x] + 1; q.push([nx, nz]); }
     }
   }
   return dist;
 }
 
-function floorTiles() { const t = []; for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x]) t.push([x, z]); return t; }
+function floorTiles() { const t = []; for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x] && !(aud && aud.noSpawn.has(x + ',' + z))) t.push([x, z]); return t; }   // auditorium seats and stage left out (nobody starts up there)
 
 function makeKey() {
   const g = new THREE.Group();
@@ -1319,6 +1364,7 @@ function addThemeProps(theme, faces) {
     }), roughness: 0.9 }), Math.max(1, boards.length)); board.count = boards.length;
     boards.forEach(([x, z, dx, dz], i) => { q.setFromAxisAngle(up, Math.atan2(dx, dz)); board.setMatrixAt(i, m.compose(pos.set((x + 0.5 + dx * 0.5) * TILE + dx * 0.03, 1.5, (z + 0.5 + dz * 0.5) * TILE + dz * 0.03), q, one)); });
     [lockers, desks, board].forEach(o => { o.computeBoundingSphere(); o.castShadow = o.receiveShadow = true; level.add(o); });
+    if (aud) buildAuditorium();
   }
   if (theme === 'hospital') {
     // beds against the room walls, and curtains on rails between some of them
@@ -1554,6 +1600,231 @@ function buildWarehouse(kit) {
     const m = new THREE.Mesh(merged, mat); m.receiveShadow = mat !== M.web && mat !== M.bulb; m.castShadow = mat === M.upright || mat === M.beam || mat === M.yellow || mat === M.steel; level.add(m);
   }
 }
+// planar UVs from position (metres * s), picked by which way each face points, so long boxes don't stretch their texture
+function worldUV(geo, s = 1) {
+  const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    if (ay > 0.5) uv.setXY(i, p.getX(i) * s, p.getZ(i) * s); else if (ax > 0.5) uv.setXY(i, p.getZ(i) * s, p.getY(i) * s); else uv.setXY(i, p.getX(i) * s, p.getY(i) * s);
+  }
+  return geo;
+}
+// The school auditorium: built in its own frame (u across the room, v from the stage wall to the back wall), see carveAuditorium
+function buildAuditorium() {
+  const { W2, f } = aud, D = W2 * 2, SW = AUD_STAGE_W2, SD = AUD_STAGE_D, SH = AUD_STAGE_H;
+  const g = new THREE.Group(); g.position.copy(aud.S); g.rotation.y = Math.atan2(f.x, f.z); level.add(g);
+  const solid = (u0, u1, v0, v1, top, bottom = 0, kind) => { const a = audWorld(u0, v0), b = audWorld(u1, v1);
+    levelBoxes.push([Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.z, b.z), Math.max(a.z, b.z), top, bottom, kind]); };
+  const bx = (u0, u1, y0, y1, v0, v1) => new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).translate((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2);
+  const add = (geo, mat, cast = false) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.castShadow = cast; g.add(m); return m; };
+  const std3 = (color, rough, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
+  const M = new THREE.Matrix4(), col = new THREE.Color();
+  const tierTop = (v) => v < AUD_ROW0 ? 0 : (Math.min(AUD_ROWS - 1, Math.floor((v - AUD_ROW0) / AUD_ROW_D)) + 1) * AUD_RISE;
+
+  // raked floor: 20 carpeted tiers, each one an easy step up, with a metal nosing and little amber lights at the aisles
+  const carpet = std3(0xffffff, 0.95, { map: canvasTex(128, 128, (c, w, h) => {
+    c.fillStyle = '#5e1c20'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2500; i++) { c.fillStyle = `rgba(${Math.random() < 0.5 ? '20,0,0' : '150,70,60'},${Math.random() * 0.22})`; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    c.strokeStyle = 'rgba(210,160,70,0.2)'; c.lineWidth = 3;
+    for (let k = 0; k < 2; k++) for (let j = 0; j < 2; j++) { c.beginPath(); c.arc(32 + k * 64, 32 + j * 64, 16, 0, 7); c.stroke(); c.beginPath(); c.moveTo(32 + k * 64, 10 + j * 64); c.lineTo(32 + k * 64, 54 + j * 64); c.stroke(); }
+  }) });
+  photo(carpet, 'dirty_carpet', [1, 1], [1, 1, 1], [0, 0], true);
+  const tiers = [], nosing = [];
+  for (let i = 0; i < AUD_ROWS; i++) {
+    const v0 = AUD_ROW0 + i * AUD_ROW_D, v1 = i === AUD_ROWS - 1 ? D : v0 + AUD_ROW_D, top = (i + 1) * AUD_RISE;
+    tiers.push(bx(-W2, W2, 0, top, v0, v1)); nosing.push(bx(-W2, W2, top - 0.035, top + 0.004, v0 - 0.004, v0 + 0.05));
+    solid(-W2, W2, v0, v1, top, 0, 'deck');
+  }
+  add(worldUV(mergeGeometries(tiers), 1 / 1.5), carpet);
+  add(mergeGeometries(nosing), std3(0x2a2622, 0.35, { metalness: 0.7 }));
+  const aisles = [-W2 + 1.2, -4.8, 4.8, W2 - 1.2];
+  const stepL = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.03, 0.02), new THREE.MeshBasicMaterial({ color: 0xffa040 }), AUD_ROWS * aisles.length * 2); let si = 0;
+  for (let i = 0; i < AUD_ROWS; i++) for (const ua of aisles) for (const s of [-0.55, 0.55]) stepL.setMatrixAt(si++, M.makeTranslation(ua + s, i * AUD_RISE + 0.07, AUD_ROW0 + i * AUD_ROW_D - 0.012));
+  stepL.computeBoundingSphere(); g.add(stepL);
+
+  // ~840 red velvet theatre seats in three sections, facing the stage
+  const velvet = std3(0xffffff, 1, { map: canvasTex(64, 64, (c, w, h) => { c.fillStyle = '#d8d8d8'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) { const v = 180 + Math.random() * 75 | 0; c.fillStyle = `rgba(${v},${v},${v},0.5)`; c.fillRect(Math.random() * w, Math.random() * h, 1, 2); } }) });
+  photo(velvet, 'fabric_leather_02', [1, 1], [1, 1, 1], [0, 0], true);
+  const cush = mergeGeometries([new THREE.BoxGeometry(0.48, 0.1, 0.46).translate(0, 0.45, 0), new THREE.BoxGeometry(0.5, 0.6, 0.1).rotateX(0.18).translate(0, 0.8, 0.27)]);
+  const frameG = mergeGeometries([-0.28, 0.28].flatMap(x => [new THREE.BoxGeometry(0.05, 0.62, 0.5).translate(x, 0.31, 0.05), new THREE.BoxGeometry(0.07, 0.04, 0.46).translate(x, 0.64, 0.02)])
+    .concat([new THREE.BoxGeometry(0.5, 0.58, 0.02).rotateX(0.18).translate(0, 0.8, 0.335)]));
+  const spots = [];
+  for (let i = 0; i < AUD_ROWS; i++) {
+    const v0 = AUD_ROW0 + i * AUD_ROW_D, y = (i + 1) * AUD_RISE;
+    for (const [u0, u1] of [[-W2 + 1.9, -5.5], [-4.1, 4.1], [5.5, W2 - 1.9]]) {
+      const n = Math.floor((u1 - u0) / 0.56), st = (u0 + u1) / 2 - (n - 1) * 0.28;
+      for (let k = 0; k < n; k++) spots.push([st + k * 0.56, y, v0 + 0.55]);
+      solid(u0, u1, v0 + 0.3, v0 + AUD_ROW_D, y + 1.0);
+    }
+  }
+  const seats = new THREE.InstancedMesh(cush, velvet, spots.length), seatFrames = new THREE.InstancedMesh(frameG, std3(0x2e2018, 0.5, { metalness: 0.25 }), spots.length);
+  spots.forEach(([u, y, v], i) => { M.makeTranslation(u, y, v); seats.setMatrixAt(i, M); seatFrames.setMatrixAt(i, M);
+    seats.setColorAt(i, col.set(GORE && Math.random() < 0.03 ? 0x3a0606 : 0x8e1a1e).offsetHSL(0, 0, (Math.random() - 0.5) * 0.04)); });
+  [seats, seatFrames].forEach(o => { o.computeBoundingSphere(); o.receiveShadow = true; g.add(o); });
+
+  // the stage: dark stained plank deck with seams, scuffs and glow-tape marks, a rounded nosing, a pleated black skirt, steps from the floor and the wings
+  const planks = canvasTex(512, 512, (c, w, h) => {
+    const bh = h / 8;                                                         // 8 boards per tile, ends staggered
+    for (let r = 0; r < 8; r++) for (let k = -1; k < 3; k++) {
+      const x0 = k * w / 2 + (r % 3) * w / 6, v = 70 + Math.random() * 30;
+      c.fillStyle = `rgb(${v * 0.62 | 0},${v * 0.48 | 0},${v * 0.38 | 0})`; c.fillRect(x0, r * bh, w / 2, bh);
+      for (let i = 0; i < 14; i++) { c.strokeStyle = `rgba(${Math.random() < 0.5 ? '20,10,5' : '120,90,60'},${0.12 + Math.random() * 0.15})`; c.lineWidth = 1 + Math.random() * 1.5;   // grain
+        c.beginPath(); const y = r * bh + Math.random() * bh; c.moveTo(x0, y); c.bezierCurveTo(x0 + w / 6, y + rnd(-3, 3), x0 + w / 3, y + rnd(-3, 3), x0 + w / 2, y + rnd(-2, 2)); c.stroke(); }
+      c.fillStyle = 'rgba(0,0,0,0.75)'; c.fillRect(x0, r * bh, 2, bh);                                                         // butt joint
+      c.fillStyle = 'rgba(10,6,4,0.8)'; for (const dx of [6, w / 2 - 8]) { c.beginPath(); c.arc(x0 + dx, r * bh + bh * 0.3, 1.6, 0, 7); c.arc(x0 + dx, r * bh + bh * 0.7, 1.6, 0, 7); c.fill(); }   // nails
+    }
+    c.fillStyle = 'rgba(0,0,0,0.85)'; for (let r = 0; r <= 8; r++) c.fillRect(0, r * bh - 1, w, 2);                            // seams between boards
+    for (let i = 0; i < 40; i++) { c.strokeStyle = `rgba(200,180,150,${Math.random() * 0.12})`; c.lineWidth = 1; c.beginPath(); const x = Math.random() * w, y = Math.random() * h; c.moveTo(x, y); c.lineTo(x + rnd(-40, 40), y + rnd(-6, 6)); c.stroke(); }   // scuffs
+  });
+  const stageWood = std3(0xffffff, 0.55, { map: planks }); photo(stageWood, 'old_wood_floor', [2, 2], [1, 1, 1], [0, 0], true);
+  const black = std3(0x121012, 0.9), blackVel = std3(0x0c0a0c, 1, { side: THREE.DoubleSide });
+  add(bx(-SW, SW, 0, SH - 0.05, 0, SD - 0.02), black);
+  add(worldUV(bx(-SW, SW, SH - 0.05, SH, 0, SD), 1 / 4.8), stageWood);
+  add(new THREE.CylinderGeometry(0.05, 0.05, SW * 2, 10, 1).rotateZ(Math.PI / 2).translate(0, SH - 0.045, SD), std3(0x1e1410, 0.4));   // rounded nosing on the edge
+  solid(-SW, SW, 0, SD, SH);
+  const pleat = (w, h, folds, depth) => { const geo = new THREE.PlaneGeometry(w, h, folds * 6, 1), p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) / w * folds * Math.PI * 2) * depth); geo.computeVertexNormals(); return geo; };
+  add(pleat(SW * 2, SH - 0.1, 60, 0.03), blackVel).position.set(0, (SH - 0.1) / 2, SD + 0.05);                      // pleated skirt
+  const tape = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.12, 0.03), new THREE.MeshBasicMaterial({ color: 0x9aff8a, transparent: true, opacity: 0.55 }), 10);
+  for (let i = 0; i < 10; i++) tape.setMatrixAt(i, M.compose(new THREE.Vector3(rnd(-8, 8), SH + 0.003, rnd(1.5, 6.5)), new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, Math.random() < 0.5 ? 0 : Math.PI / 2)), new THREE.Vector3(1, 1, 1)));
+  tape.computeBoundingSphere(); g.add(tape);
+  const steps = [];
+  for (const s of [-1, 1]) for (let k = 1; k <= 4; k++) {
+    const ua = s > 0 ? 9.0 : -SW, ub = s > 0 ? SW : -9.0, va = SD + (4 - k) * 0.28, vb = SD + (5 - k) * 0.28;
+    steps.push(bx(ua, ub, 0, k * 0.22, va, vb)); solid(ua, ub, va, vb, k * 0.22);
+    const wa = s * (SW + (4 - k) * 0.28), wb = s * (SW + (5 - k) * 0.28);
+    steps.push(bx(Math.min(wa, wb), Math.max(wa, wb), 0, k * 0.22, 1.2, 4.8)); solid(Math.min(wa, wb), Math.max(wa, wb), 1.2, 4.8, k * 0.22);
+  }
+  add(worldUV(mergeGeometries(steps), 1 / 4.8), stageWood);
+  // two floor monitor wedges and a mic stand at the front
+  const wedge = new THREE.BoxGeometry(0.6, 0.32, 0.45).translate(0, 0.16, 0); { const p = wedge.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.2 && p.getZ(i) > 0) p.setY(i, 0.12); wedge.computeVertexNormals(); }
+  for (const u of [-3.2, 3.2]) { const w = add(wedge.clone(), std3(0x161616, 0.6), true); w.position.set(u, SH, SD - 0.55); w.rotation.y = Math.PI; }
+  add(mergeGeometries([new THREE.CylinderGeometry(0.16, 0.16, 0.02, 16).translate(0, SH + 0.01, SD - 1.2), new THREE.CylinderGeometry(0.012, 0.012, 1.45, 6).translate(0, SH + 0.73, SD - 1.2),
+    new THREE.CylinderGeometry(0.02, 0.016, 0.16, 8).rotateX(-0.9).translate(0, SH + 1.5, SD - 1.14)]), std3(0x1a1a1a, 0.3, { metalness: 0.8 }), true);
+  // a lectern with a microphone, and (gore on) a pool of blood dragged off the front of the stage
+  const lect = std3(0x5a3a24, 0.55); photo(lect, 'rough_wood', [1, 1], [0.8, 0.6, 0.45]);
+  add(mergeGeometries([bx(-0.32, 0.32, SH, SH + 1.05, 4.6, 5.05), new THREE.BoxGeometry(0.7, 0.04, 0.55).rotateX(-0.3).translate(0, SH + 1.12, 4.85)]), lect, true).position.x = -5;
+  const mic = add(mergeGeometries([new THREE.CylinderGeometry(0.012, 0.012, 0.4, 6).rotateX(0.6).translate(0, SH + 1.25, 4.72), new THREE.SphereGeometry(0.03, 8, 6).translate(0, SH + 1.42, 4.6)]), std3(0x1a1a1a, 0.3, { metalness: 0.8 }));
+  mic.position.x = -5;
+  if (GORE) {
+    const pools = [[0, 3.8, 3.2], [0.3, 5.6, 1.4], [-0.2, 6.6, 1.1]];
+    pools.forEach(([u, v, sc], i) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(sc, sc), splatMats[i % splatMats.length]); p.rotation.set(-Math.PI / 2, 0, i * 2.1); p.position.set(u, SH + 0.012, v); g.add(p); });
+    for (let i = 0; i < 4; i++) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), splatMats[i % splatMats.length]); p.rotation.set(-Math.PI / 2, 0, i); p.position.set(9.9 + (i % 2) * 0.3, (4 - i) * 0.22 + 0.012, SD + 0.14 + i * 0.28); g.add(p); }
+  }
+
+  // proscenium wall with a gold frame, red velvet curtains gathered to the sides, a valance with gold fringe, black borders and legs, a black curtain at the back
+  const plaster = std3(0x5a1e20, 0.8); photo(plaster, 'beige_wall_001', [1, 1], [1, 1, 1], [0, 0], true);
+  const pros = [bx(-W2, -SW, 0, AUD_H, 6.2, 6.6), bx(SW, W2, 0, AUD_H, 6.2, 6.6), bx(-SW, SW, 7.2, AUD_H, 6.2, 6.6)];
+  add(worldUV(mergeGeometries(pros), 1 / 2.4), plaster, true);
+  solid(-W2, -SW, 6.2, 6.6, AUD_H); solid(SW, W2, 6.2, 6.6, AUD_H);
+  const gold = std3(0xb08a3a, 0.35, { metalness: 0.9 });
+  add(mergeGeometries([bx(-SW - 0.3, -SW, 0, 7.5, 6.6, 6.7), bx(SW, SW + 0.3, 0, 7.5, 6.6, 6.7), bx(-SW - 0.3, SW + 0.3, 7.2, 7.5, 6.6, 6.7)]), gold);
+  const drape = canvasTex(64, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#8a8a8a'); gr.addColorStop(0.15, '#ffffff'); gr.addColorStop(1, '#e0e0e0');
+    c.fillStyle = gr; c.fillRect(0, 0, w, h); for (let i = 0; i < 600; i++) { c.fillStyle = `rgba(0,0,0,${Math.random() * 0.08})`; c.fillRect(Math.random() * w, Math.random() * h, 1, 8); } });
+  const redCurtain = std3(0x8a0e16, 0.85, { map: drape, side: THREE.DoubleSide }), blackCurtain = std3(0x1c0c0e, 1, { map: drape, side: THREE.DoubleSide });
+  photo(redCurtain, 'fabric_leather_02', [3, 6], [1, 1, 1], [0, 0], true);
+  // a gathered curtain: deep folds pulled tight near the tieback, opening out at the hem, which pools on the floor
+  const gathered = (w, h, s) => { const geo = new THREE.PlaneGeometry(w, h, 90, 24), p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), a = (x / w + 0.5), out = s > 0 ? a : 1 - a, yy = (y / h + 0.5);
+      const pinch = Math.exp(-((yy - 0.38) ** 2) / 0.02) * 0.45 * (1 - out);                      // pulled in at the tieback
+      p.setX(i, x * (1 - pinch) + s * pinch * w * 0.5);
+      p.setZ(i, Math.sin(a * 14 * Math.PI) * (0.1 + 0.08 * out) * (1 + pinch * 1.5) + (yy < 0.04 ? (0.04 - yy) * 3 : 0)); }
+    geo.computeVertexNormals(); return geo; };
+  for (const s of [-1, 1]) { add(gathered(5.4, 6.15, s), redCurtain, true).position.set(s * (SW - 2.6), SH + 3.05, 6.0);
+    add(new THREE.TorusGeometry(0.16, 0.035, 6, 16).rotateY(Math.PI / 2), gold).position.set(s * (SW - 0.9), SH + 2.4, 6.05); }
+  add(pleat(SW * 2 + 0.4, 1.1, 34, 0.07), redCurtain).position.set(0, 6.65, 6.1);
+  add(new THREE.BoxGeometry(SW * 2 + 0.4, 0.09, 0.03).translate(0, 6.06, 6.17), gold);
+  for (const v of [1.8, 4.6]) {
+    add(pleat(SW * 2 - 0.6, 1.5, 30, 0.05), blackVel).position.set(0, 7.75, v);                                       // borders hide the pipes
+    for (const s of [-1, 1]) add(pleat(1.6, 7.0 - SH, 4, 0.08), blackVel).position.set(s * (SW - 0.8), SH + (7.0 - SH) / 2, v);   // legs mask the wings
+  }
+  add(pleat(SW * 2, AUD_H - SH - 0.4, 30, 0.12), blackCurtain).position.set(0, SH + (AUD_H - SH - 0.4) / 2, 0.4);
+
+  // stage lighting. Real spotlights: two from a front-of-house pipe over the seats, one hard top light straight down on the stage.
+  // The fixtures are proper ellipsoidals and fresnels with yokes and clamps; soft beams show where light cuts through the haze.
+  const pipeM = std3(0x1a1a1a, 0.4, { metalness: 0.8 }), bodyM = std3(0x101010, 0.45, { metalness: 0.6 });
+  const beamMat = (color) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { color: { value: new THREE.Color(color) }, strength: { value: 0.12 } },
+    vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; void main() { vT = uv.y; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 color; uniform float strength; varying float vT; varying vec3 vN; varying vec3 vV; void main() { float edge = pow(abs(dot(normalize(vN), normalize(vV))), 2.2); float along = smoothstep(0.0, 0.5, vT) * (0.35 + 0.65 * vT); gl_FragColor = vec4(color * strength * edge * along, 1.0); }' });
+  const pipes = [];
+  const fixture = (kind, at, aim, lensColor, lensOn) => {               // hangs under a pipe at `at`, points at `aim`
+    const yoke = new THREE.Group(); yoke.position.copy(at); g.add(yoke);
+    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.1), bodyM); clamp.position.y = 0.09; yoke.add(clamp);
+    const head = new THREE.Group(); yoke.add(head);                                     // +z points at the aim (both in the auditorium's frame)
+    head.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(aim, at, new THREE.Vector3(0, 1, 0)));
+    const L = kind === 'ellip' ? 0.62 : 0.3, R = kind === 'ellip' ? 0.1 : 0.15;
+    const parts = [new THREE.CylinderGeometry(R, R * 1.15, L, 14).rotateX(Math.PI / 2)];                        // barrel along +z
+    if (kind === 'ellip') parts.push(new THREE.CylinderGeometry(0.075, 0.075, 0.3, 12).rotateX(Math.PI / 2).translate(0, 0, L / 2 + 0.15), new THREE.SphereGeometry(0.15, 12, 8, 0, 7, 0, 1.4).rotateX(-Math.PI / 2).translate(0, 0, -L / 2));
+    else for (let k = 0; k < 4; k++) parts.push(new THREE.BoxGeometry(0.3, 0.005, 0.16).translate(0, 0.17, L / 2 + 0.07).rotateZ(k * Math.PI / 2));   // barn doors
+    parts.push(new THREE.BoxGeometry(0.02, 0.36, 0.04).translate(R + 0.04, 0.12, 0), new THREE.BoxGeometry(0.02, 0.36, 0.04).translate(-R - 0.04, 0.12, 0));   // yoke arms
+    const body = new THREE.Mesh(mergeGeometries(parts.map(p => p.index ? p.toNonIndexed() : p)), bodyM); body.castShadow = false; head.add(body);
+    const front = kind === 'ellip' ? L / 2 + 0.3 : L / 2 + 0.005, lensR = kind === 'ellip' ? 0.07 : 0.13;
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(lensR, 16), new THREE.MeshBasicMaterial({ color: lensOn ? lensColor : 0x2a2018 })); lens.position.z = front; head.add(lens);
+    if (lensOn) { const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: lensColor, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.scale.set(0.9, 0.9, 1); glow.position.z = front + 0.05; head.add(glow); }
+  };
+  const realSpot = (at, aim, color, intensity, angle, shadow) => {
+    fixture('ellip', at, aim, color, true);
+    const sp = new THREE.SpotLight(color, intensity, 22, angle, 0.45, 1.3); sp.position.copy(at); sp.target.position.copy(aim); g.add(sp, sp.target);
+    if (shadow) { sp.castShadow = true; sp.shadow.mapSize.set(1024, 1024); sp.shadow.bias = -0.0006; sp.shadow.normalBias = 0.02; sp.shadow.camera.near = 1; sp.shadow.camera.far = 22; }
+    const len = at.distanceTo(aim) * 1.02, r = Math.tan(angle * 0.92) * len;                               // the haze beam
+    const cone = new THREE.ConeGeometry(r, len, 28, 1, true).translate(0, -len / 2, 0);                      // apex at the lamp, base on the stage
+    const beam = new THREE.Mesh(cone, beamMat(color)); beam.position.copy(at);
+    beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), aim.clone().sub(at).normalize()); beam.renderOrder = 3; g.add(beam);
+    return sp;
+  };
+  // front-of-house pipe hung from the ceiling over row 4, with two lit ellipsoidals and four dark ones
+  const fohV = 13.2, fohY = AUD_H - 0.75;
+  pipes.push(new THREE.CylinderGeometry(0.04, 0.04, 16, 8).rotateZ(Math.PI / 2).translate(0, fohY, fohV));
+  for (const u of [-7, 7]) pipes.push(new THREE.CylinderGeometry(0.012, 0.012, 0.75, 4).translate(u, fohY + 0.37, fohV));
+  realSpot(new THREE.Vector3(-3.2, fohY - 0.2, fohV), new THREE.Vector3(-1.8, SH + 0.9, 3.6), 0xffe6c4, 520, 0.24, true);
+  realSpot(new THREE.Vector3(3.2, fohY - 0.2, fohV), new THREE.Vector3(1.8, SH + 0.9, 3.6), 0xfff0dc, 420, 0.24, false);
+  for (const u of [-6.4, -5.2, 5.2, 6.4]) fixture('ellip', new THREE.Vector3(u, fohY - 0.2, fohV), new THREE.Vector3(u * 0.8, SH, 3.5), 0, false);
+  // two electrics over the stage, mostly dark fresnels, and one sickly cold top light straight down over the blood
+  for (const v of [2.4, 5.2]) {
+    pipes.push(new THREE.CylinderGeometry(0.04, 0.04, SW * 2, 8).rotateZ(Math.PI / 2).translate(0, 7.9, v));
+    for (let i = 0; i < 8; i++) { const u = -8.4 + i * 2.4; if (v < 3 && i === 3) continue;
+      fixture('fresnel', new THREE.Vector3(u, 7.7, v), new THREE.Vector3(u * 0.7, SH, v + 2.2), 0xffb070, (i + (v > 3 ? 1 : 0)) % 3 === 0); }
+  }
+  realSpot(new THREE.Vector3(-0.6, 7.6, 2.4), new THREE.Vector3(0, SH, 3.8), 0xc8d8ff, 260, 0.3, true);
+  add(mergeGeometries(pipes), pipeM);
+
+  // high ceiling with recessed house lights, dark acoustic panels above the block walls, a wood cap rail where they meet
+  const ceilT = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#4a4642'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1800; i++) { c.fillStyle = `rgba(0,0,0,${Math.random() * 0.2})`; c.fillRect(Math.random() * w, Math.random() * h, 1, 1); }
+    c.strokeStyle = '#222'; c.lineWidth = 3; c.strokeRect(0, 0, w, h); }, [D / 1.2, D / 1.2]);
+  const ceil = add(new THREE.PlaneGeometry(D, D), std3(0xffffff, 0.95, { map: ceilT })); ceil.rotation.x = Math.PI / 2; ceil.position.set(0, AUD_H, D / 2);
+  const upH = AUD_H - WALL_H, panelT = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#3a2826'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2000; i++) { c.fillStyle = `rgba(0,0,0,${Math.random() * 0.15})`; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    for (let x = 0; x < w; x += 64) { c.fillStyle = '#5c3e2a'; c.fillRect(x, 0, 10, h); c.fillStyle = 'rgba(0,0,0,0.4)'; c.fillRect(x + 10, 0, 3, h); } }, [D / 2.4, upH / 2.4]);
+  const panelM = std3(0xffffff, 0.9, { map: panelT });
+  for (const [x, z, ry] of [[-W2 + 0.002, D / 2, Math.PI / 2], [W2 - 0.002, D / 2, -Math.PI / 2], [0, D - 0.002, Math.PI], [0, 0.002, 0]]) {
+    const w = add(new THREE.PlaneGeometry(D, upH), panelM); w.position.set(x, WALL_H + upH / 2, z); w.rotation.y = ry;
+  }
+  add(mergeGeometries([bx(-W2, -W2 + 0.08, WALL_H - 0.08, WALL_H + 0.04, 0, D), bx(W2 - 0.08, W2, WALL_H - 0.08, WALL_H + 0.04, 0, D), bx(-W2, W2, WALL_H - 0.08, WALL_H + 0.04, 0, 0.08)]), lect);
+  const house = [];
+  for (const u of [-11, -5.5, 0, 5.5, 11]) for (const v of [9, 13, 17, 21, 25, 29]) house.push([u, v]);
+  const cansH = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.28, 0.05, 16), new THREE.MeshBasicMaterial({ color: 0xffe6c0 }), house.length);
+  const halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.4, 2.4), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xffe0b0, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }), house.length);
+  const flat = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  house.forEach(([u, v], i) => { cansH.setMatrixAt(i, M.makeTranslation(u, AUD_H - 0.02, v)); halos.setMatrixAt(i, M.makeTranslation(u, AUD_H - 0.05, v).multiply(flat)); });
+  [cansH, halos].forEach(o => { o.computeBoundingSphere(); g.add(o); });
+
+  // red EXIT signs over the four doors
+  for (const s of [-1, 1]) for (const i of [1, 3]) {
+    const sign = textPlane('EXIT', 0.7, 0.26, '#ff2a1a', '#1a0404', 90); sign.position.set(s * (W2 - 0.03), 2.72, (i + 0.5) * TILE); sign.rotation.y = -s * Math.PI / 2; g.add(sign);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2010, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.scale.set(1.4, 0.9, 1); glow.position.set(s * (W2 - 0.15), 2.72, (i + 0.5) * TILE); g.add(glow);
+  }
+
+  // where the 4 pooled lights may sit in here (buildLevel adds these after it clears lampSpots)
+  aud.lamps = [];
+  for (const u of [-6, 0, 6]) aud.lamps.push(audWorld(u, 3.6, 5.2));
+  for (const u of [-9.6, 0, 9.6]) for (const v of [8.4, 13, 18, 23.5, 29.5]) aud.lamps.push(audWorld(u, v, tierTop(v) + 4.2));
+}
+
 function buildLevel(theme = 'backrooms', opt = {}) {
   scene.remove(level); level.traverse(o => { if (o.geometry && !o.userData.keepGeo) o.geometry.dispose(); });
   level = new THREE.Group(); scene.add(level); levelBoxes.length = 0;
@@ -1567,14 +1838,26 @@ function buildLevel(theme = 'backrooms', opt = {}) {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), kit.floor); floor.receiveShadow = true;
   floor.rotation.x = -Math.PI / 2; floor.position.set(size / 2, 0, size / 2); level.add(floor);
   if (kit.ceil) {
-    // one ceiling, or four strips around the warehouse's open roof (UVs kept as if it were one piece)
-    const pieces = !wh ? [[0, size, 0, size]] : [[0, size, 0, wh.az0], [0, size, wh.az1, size], [0, wh.ax0, wh.az0, wh.az1], [wh.ax1, size, wh.az0, wh.az1]];
-    for (const [cx0, cx1, cz0, cz1] of pieces) {
-      if (cx1 - cx0 < 0.01 || cz1 - cz0 < 0.01) continue;
-      const geo = new THREE.PlaneGeometry(cx1 - cx0, cz1 - cz0), uv = geo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (cx0 + uv.getX(i) * (cx1 - cx0)) / size, (cz0 + uv.getY(i) * (cz1 - cz0)) / size);
-      const ceil = new THREE.Mesh(geo, kit.ceil);
-      ceil.rotation.x = Math.PI / 2; ceil.position.set((cx0 + cx1) / 2, WALL_H, (cz0 + cz1) / 2); level.add(ceil);
+    if (aud) {
+      let ceilGeo;
+      {                                            // a hole over the auditorium, which has its own high ceiling
+        const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(size, 0), new THREE.Vector2(size, size), new THREE.Vector2(0, size)]);
+        sh.holes.push(new THREE.Path([new THREE.Vector2(aud.x0, aud.z0), new THREE.Vector2(aud.x0, aud.z1), new THREE.Vector2(aud.x1, aud.z1), new THREE.Vector2(aud.x1, aud.z0)]));
+        ceilGeo = new THREE.ShapeGeometry(sh); const pa = ceilGeo.attributes.position, uv = ceilGeo.attributes.uv;
+        for (let i = 0; i < pa.count; i++) uv.setXY(i, pa.getX(i) / size, pa.getY(i) / size);
+      }
+      const ceil = new THREE.Mesh(ceilGeo, kit.ceil);
+      ceil.rotation.x = Math.PI / 2; ceil.position.set(0, WALL_H, 0); level.add(ceil);
+    } else {
+      // one ceiling, or four strips around the warehouse's open roof (UVs kept as if it were one piece)
+      const pieces = !wh ? [[0, size, 0, size]] : [[0, size, 0, wh.az0], [0, size, wh.az1, size], [0, wh.ax0, wh.az0, wh.az1], [wh.ax1, size, wh.az0, wh.az1]];
+      for (const [cx0, cx1, cz0, cz1] of pieces) {
+        if (cx1 - cx0 < 0.01 || cz1 - cz0 < 0.01) continue;
+        const geo = new THREE.PlaneGeometry(cx1 - cx0, cz1 - cz0), uv = geo.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, (cx0 + uv.getX(i) * (cx1 - cx0)) / size, (cz0 + uv.getY(i) * (cz1 - cz0)) / size);
+        const ceil = new THREE.Mesh(geo, kit.ceil);
+        ceil.rotation.x = Math.PI / 2; ceil.position.set((cx0 + cx1) / 2, WALL_H, (cz0 + cz1) / 2); level.add(ceil);
+      }
     }
   }
 
@@ -1611,7 +1894,7 @@ function buildLevel(theme = 'backrooms', opt = {}) {
   const haloMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xfff0b0, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   lampSpots.length = 0;
   const lampAt = [];
-  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x] && (x + z) % 3 === 0 && !whTile(x, z)) lampAt.push([x, z]);
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (!grid[z][x] && (x + z) % 3 === 0 && !whTile(x, z) && !aud?.interior.has(x + ',' + z)) lampAt.push([x, z]);
   const lm = new THREE.Matrix4(), flat = new THREE.Matrix4().makeRotationX(Math.PI / 2);
   if (kit.lamps === 'lantern') addLanterns(lampAt);
   else {
@@ -1628,6 +1911,7 @@ function buildLevel(theme = 'backrooms', opt = {}) {
   level.add(frames, halos, ...panelSets);
   [frames, halos, ...panelSets].forEach(m => m.computeBoundingSphere());
   }
+  if (aud?.lamps) lampSpots.push(...aud.lamps);
   if (theme === 'backrooms') {
   // water stains on the carpet, and a few ceiling tiles that fell down (a dark hole above each one)
   const floorT = floorTiles().filter(([x, z]) => !whRing(x, z)), stainMat = new THREE.MeshStandardMaterial({ map: stainTex, transparent: true, depthWrite: false, roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -2838,7 +3122,7 @@ const _hsHead = new THREE.Vector3();
 function handSurface(p) {
   const q = p.clone(); let hit = false;
   const room = curRoom();
-  const ceil = room ? room.h : ceilAt(q.x, q.z);
+  const ceil = room ? room.h : mazeCeil(q.x, q.z);
   if (q.y < HAND_R && !room?.cave) { q.y = HAND_R; hit = true; }
   if (q.y > ceil - HAND_R) { q.y = ceil - HAND_R; hit = true; }
   if (room) {
@@ -2966,7 +3250,7 @@ function updateArmMovement(dt) {
   } else if (!touching) body.airborne = true;
   // head against the ceiling
   camera.getWorldPosition(headPos);
-  const ceil = (curRoom()?.h ?? ceilAt(headPos.x, headPos.z)) - 0.15;
+  const ceil = (curRoom()?.h ?? mazeCeil(headPos.x, headPos.z)) - 0.15;
   if (headPos.y > ceil) { rig.position.y -= headPos.y - ceil; if (body.vel.y > 0) body.vel.y = 0; }
   // paws follow the controllers' rotation, sitting where they hit
   rig.updateMatrixWorld(true);
@@ -4054,7 +4338,7 @@ function updateHuntBot(b, dt, t, me, noise) {
   if (b.mode === 'flee' && moving) gph.armL.rotation.x = gph.armR.rotation.x = -2.3 + Math.sin(t * 12) * 0.3;   // arms up, panicking
   else { gph.armL.rotation.x = -sw * 0.8; gph.armR.rotation.x = sw * 0.8; }
   gph.head.rotation.y = moving ? 0 : Math.sin(t * 0.8 + b.speedK * 20) * 0.6;                                  // looking around
-  p.y = moving ? Math.abs(Math.sin(ph)) * 0.04 : 0;
+  p.y = audFloor(p.x, p.z) + (moving ? Math.abs(Math.sin(ph)) * 0.04 : 0);
 }
 function huntHowl() {
   if (state !== 'hunt' || hunt.phase !== 'hunt' || hunt.howlCd > 0) return;
@@ -4266,8 +4550,9 @@ function updateFalling(b, dt) {
   b.vy -= 20 * dt; p.y += b.vy * dt;
   if (b.tv) { p.x += b.tv.x * dt; p.z += b.tv.z * dt; collide(p); }
   b.g.rotation.x *= 0.9; b.g.rotation.z *= 0.9;
-  if (p.y <= 0) {
-    p.y = 0; b.g.rotation.x = b.g.rotation.z = 0;
+  const fy = audFloor(p.x, p.z);
+  if (p.y <= fy) {
+    p.y = fy; b.g.rotation.x = b.g.rotation.z = 0;
     const hard = b.vy < -4; b.vy = undefined; b.tv = null; b.stun = hard ? 0.8 : 0.3;
     play(stepBuf, hard ? 1 : 0.6, 0.6); if (hard) play(squealBuf, 1.6, 1.6);
   }
@@ -4341,10 +4626,11 @@ function huntDrop(k, dt) {
     if (k.stage < 4) { k.stage = 4; k.vel.set(tmpV.x * 1.2, 0.5, tmpV.z * 1.2); }
     k.vel.y -= 9.8 * dt; grp.position.addScaledVector(k.vel, dt);
     grp.rotation.x = Math.max(-Math.PI / 2, grp.rotation.x - dt * 5); grp.rotation.z *= 0.9;
-    if (grp.position.y <= 0.3) {
-      grp.position.y = 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
+    const fy = audFloor(grp.position.x, grp.position.z);
+    if (grp.position.y <= fy + 0.3) {
+      grp.position.y = fy + 0.3; grp.rotation.set(-Math.PI / 2, grp.rotation.y, 0);
       g.legL.rotation.x = g.legR.rotation.x = 0;
-      if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, 0.016, grp.position.z); growPool(pool, 2.2); level.add(pool); }
+      if (GORE) { const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), splatMats[Math.floor(Math.random() * 3)]); pool.rotation.set(-Math.PI / 2, 0, Math.random() * 7); pool.position.set(grp.position.x, fy + 0.016, grp.position.z); growPool(pool, 2.2); level.add(pool); }
       spillGuts(level, grp.position.clone().add(new THREE.Vector3(tmpV.x * 0.5, 0, tmpV.z * 0.5)), tmpV); addCorpse(g);
       k.b.mark.visible = false; hunt.killing = null;
       const left = hunt.bots.filter(b => b.alive).length;
@@ -4563,6 +4849,12 @@ function updateHunt(dt) {
   } else {
     if (!hunt.killing) noise = updatePlayer(dt);
     else if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
+  }
+  if (!inVR && aud) {                                // on a computer: walk up the auditorium steps and stage stairs, fall off the stage
+    camera.getWorldPosition(headPos);
+    body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
+    const g = groundAt(headPos.x, headPos.z, rig.position.y);
+    if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
   camera.getWorldPosition(headPos);
   const me = new THREE.Vector3(headPos.x, 0, headPos.z);
@@ -11318,7 +11610,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
