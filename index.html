@@ -5446,11 +5446,10 @@ function updateShop(dt, t) {
   }
 }
 buildCosShop(Reflector);
-// more mirrors out in the lobby (Andrew, 2026-12-20): a floor mirror just behind the spawn, and one on the hangout's back wall
+// more mirrors out in the lobby (Andrew, 2026-12-20/21: on the walls): one on the right wall just beside the spawn,
+// between the pillar and the big screen, and one on the hangout's back wall
 { const gold = new THREE.MeshStandardMaterial({ color: 0xb08a40, roughness: 0.35, metalness: 0.9 });
-  const sx = SPAWN_X, sz = SPAWN_Z + 2.6;
-  addMirror(lobby, 1.0, 1.9, sx, 1.07, sz, Math.PI, gold, true);          // turn round at the spawn to see yourself
-  lobbyBoxes.push([sx - 0.62, sx + 0.62, sz - 0.3, sz + 0.35, 2.1]);
+  addMirror(lobby, 1.0, 1.9, LX1 - 0.03, 1.2, 5.0, -Math.PI / 2, gold);                 // turn right at the spawn to see yourself
   addMirror(lobby, 1.2, 2.0, (LX0 + LX1) / 2 + 11, 1.2, LZ1 - 0.03, Math.PI, gold); }   // hangout back wall, beside the right painting
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
