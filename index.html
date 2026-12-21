@@ -1839,13 +1839,11 @@ function buildLevel(theme = 'backrooms', opt = {}) {
   floor.rotation.x = -Math.PI / 2; floor.position.set(size / 2, 0, size / 2); level.add(floor);
   if (kit.ceil) {
     if (aud) {
-      let ceilGeo;
-      {                                            // a hole over the auditorium, which has its own high ceiling
-        const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(size, 0), new THREE.Vector2(size, size), new THREE.Vector2(0, size)]);
-        sh.holes.push(new THREE.Path([new THREE.Vector2(aud.x0, aud.z0), new THREE.Vector2(aud.x0, aud.z1), new THREE.Vector2(aud.x1, aud.z1), new THREE.Vector2(aud.x1, aud.z0)]));
-        ceilGeo = new THREE.ShapeGeometry(sh); const pa = ceilGeo.attributes.position, uv = ceilGeo.attributes.uv;
-        for (let i = 0; i < pa.count; i++) uv.setXY(i, pa.getX(i) / size, pa.getY(i) / size);
-      }
+      // a hole over the auditorium, which has its own high ceiling
+      const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(size, 0), new THREE.Vector2(size, size), new THREE.Vector2(0, size)]);
+      sh.holes.push(new THREE.Path([new THREE.Vector2(aud.x0, aud.z0), new THREE.Vector2(aud.x0, aud.z1), new THREE.Vector2(aud.x1, aud.z1), new THREE.Vector2(aud.x1, aud.z0)]));
+      const ceilGeo = new THREE.ShapeGeometry(sh), pa = ceilGeo.attributes.position, uv = ceilGeo.attributes.uv;
+      for (let i = 0; i < pa.count; i++) uv.setXY(i, pa.getX(i) / size, pa.getY(i) / size);
       const ceil = new THREE.Mesh(ceilGeo, kit.ceil);
       ceil.rotation.x = Math.PI / 2; ceil.position.set(0, WALL_H, 0); level.add(ceil);
     } else {
