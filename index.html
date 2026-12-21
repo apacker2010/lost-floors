@@ -3638,6 +3638,7 @@ function updatePlayer(dt) {
 
 // ---------- Lobby (also the Hangout room) ----------
 const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
+const SPAWN_X = LX1 - 3.2, SPAWN_Z = 5.6;                  // you start in the front-right corner (by the Golf door), facing the doors (Andrew's ask)
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
 function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : state === 'golf' ? rooms.golf : null; }
@@ -3794,9 +3795,9 @@ function buildLobby() {
   const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group); mergeDeep(statue.group);
   const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(cx, 0.4, 10.38); plaque.rotation.y = Math.PI; lobby.add(plaque);
   // a big screen on the right wall
-  box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 7, false);
+  box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 8.5, false);   // moved back so the leaderboard and the spawn mirror fit in front of it
   const screen = textPlane('LOST FLOORS\nwalk into a door to play', 3.9, 2, '#e8d77a', '#0b0a04', 52);
-  screen.position.set(LX1 - 0.77, 2.6, 7); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
+  screen.position.set(LX1 - 0.77, 2.6, 8.5); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
 
   // ---- filling the hall: leafy potted plants, barrels, crates, firewood, lamps, a card table, paintings ----
   const leafTex = canvasTex(128, 256, (g, w, h) => {
@@ -3873,7 +3874,7 @@ function buildLobby() {
   barrel(LX0 + 0.8, 5.5); barrel(LX0 + 0.8, 6.2); barrel(LX0 + 1.45, 5.85); barrel(LX0 + 2.2, 7.3, true);
   crate(LX0 + 0.85, 7.6, 0.75); crate(LX0 + 0.85, 7.6, 0.55, 0.75, 0.3);
   // right front corner
-  barrel(LX1 - 0.85, 3.0); crate(LX1 - 1.7, 2.9, 0.65, 0, 0.2);
+  // (the barrel and crate that stood here made room for the spawn corner with the computer and leaderboard)
   // beside the fireplace
   barrel(fx - 4.4, fz - 0.6); barrel(fx - 5.05, fz - 0.6); barrel(fx - 4.72, fz - 1.2); crate(fx - 5.9, fz - 0.6, 0.7, 0, 0.1); crate(fx - 5.9, fz - 0.6, 0.5, 0.7, 0.5);
   // stacked firewood next to the fire
@@ -4053,10 +4054,10 @@ function enterLobby(text) {
   lobbyNoteTimer = 0;
   scene.fog.density = 0.015; ambient.intensity = 0.9; flashlightOn = false;
   monster.group.position.set(9999, 0, 9999);
-  // stand in front of the couches facing the doors
+  // stand in the spawn corner between the computer and the leaderboard, facing the doors
   camera.getWorldPosition(headPos);
-  rig.position.x += (LX0 + LX1) / 2 - headPos.x; rig.position.z += 7 - headPos.z;
-  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3((LX0 + LX1) / 2, 0, 0));
+  rig.position.x += SPAWN_X - headPos.x; rig.position.z += SPAWN_Z - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(SPAWN_X, 0, 0));
   else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
   if (text) showMessage(text, 4, '#e8d77a');
 }
@@ -7686,6 +7687,31 @@ function canvasPlane(cw, ch, w, h) {
   const c = document.createElement('canvas'); c.width = cw; c.height = ch; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t })); m.userData.canvas = c; return m;
 }
+// A mirror: a gold-framed glass that really reflects (three.js Reflector) when you're the closest one to it.
+// (x, y, z) is the middle of the glass, on the wall; ry turns it (0 = facing +z). stand: true makes a free-standing
+// floor mirror with a wooden back and feet. Mirrors see layer 5 (your own gopher) but not layer 6 (your first-person body).
+function addMirror(parent, w, h, x, y, z, ry, frameMat, stand = false) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; parent.add(g);
+  const part = (geo, mat, px, py, pz) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); return m; };
+  for (const dy of [h / 2 + 0.04, -h / 2 - 0.04]) part(new THREE.BoxGeometry(w + 0.16, 0.08, 0.05), frameMat, 0, dy, 0.025);
+  for (const dx of [w / 2 + 0.04, -w / 2 - 0.04]) part(new THREE.BoxGeometry(0.08, h, 0.05), frameMat, dx, 0, 0.025);
+  if (stand) {   // wooden back board and two feet, so it stands on the floor and looks right from behind
+    const wood = new THREE.MeshStandardMaterial({ color: 0x3a2214, roughness: 0.5 });
+    part(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.03), wood, 0, 0, -0.012);
+    for (const dx of [w / 2 - 0.05, -w / 2 + 0.05]) part(new THREE.BoxGeometry(0.08, 0.06, 0.6), wood, dx, -y + 0.03, -0.02);
+  }
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.15, metalness: 0.25 }));
+  back.position.z = 0.012; g.add(back);
+  let refl = null;
+  if (Reflector) {
+    refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xc8c8c8, clipBias: 0.003 });
+    refl.position.z = 0.018; refl.visible = false; g.add(refl);
+    const orig = refl.getReflectionCamera.bind(refl);
+    refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
+  }
+  const m = { refl, back, pos: new THREE.Vector3(x, y, z) };
+  cshop.mirrors.push(m); return m;
+}
 function buildCosShop(Reflector) {
   const G = new THREE.Group(); lobby.add(G); cshop.group = G;
   const statics = new THREE.Group(); G.add(statics);
@@ -7757,23 +7783,10 @@ function buildCosShop(Reflector) {
   drawPanel();
   const stool = add(part(new THREE.CylinderGeometry(0.22, 0.2, 0.3, 16), std(0x6a0e12, 0.9), tx + 1.3, 0.15, tz + 0.9));
   lobbyBoxes.push([tx + 1.08, tx + 1.52, tz + 0.68, tz + 1.12, 0.3]);
-  const mirror = (w, h, x, y, z) => {
-    for (const [fw, fh, dy] of [[w + 0.16, 0.08, h / 2 + 0.04], [w + 0.16, 0.08, -h / 2 - 0.04]]) add(part(new THREE.BoxGeometry(0.05, fh, fw), trim, x + 0.025, y + dy, z));
-    for (const dz of [w / 2 + 0.04, -w / 2 - 0.04]) add(part(new THREE.BoxGeometry(0.05, h, 0.08), trim, x + 0.025, y, z + dz));
-    const back = part(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.15, metalness: 0.25 }), x + 0.012, y, z); back.rotation.y = Math.PI / 2; G.add(back);
-    let refl = null;
-    if (Reflector) {
-      const tw = 512, th = Math.round(512 * h / w);
-      refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: tw, textureHeight: th, color: 0xc8c8c8, clipBias: 0.003 });
-      refl.position.set(x + 0.018, y, z); refl.rotation.y = Math.PI / 2; refl.visible = false; G.add(refl);
-      const orig = refl.getReflectionCamera.bind(refl);   // mirrors also see layer 5 (your own gopher) but not layer 6 (your first-person body)
-      refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
-    }
-    cshop.mirrors.push({ refl, back, pos: new THREE.Vector3(x, y, z) });
-  };
-  mirror(2.0, 1.25, CSX0, 1.35, tz);
-  mirror(1.2, 2.3, CSX0, 1.25, tz - 3.4);
-  mirror(1.2, 2.3, CSX0, 1.25, tz + 3.4);
+  addMirror(G, 2.0, 1.25, CSX0, 1.35, tz, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX0, 1.25, tz - 3.4, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX0, 1.25, tz + 3.4, Math.PI / 2, trim);
+  addMirror(G, 1.2, 2.3, CSX1, 1.25, 16.8, -Math.PI / 2, trim);          // a 4th one on the door wall, by the north stands (Andrew, 2026-12-20)
   // golf ball counter by the door
   cshop.golfSign = canvasPlane(512, 288, 1.4, 0.79); cshop.golfSign.position.set(CSX1 - 0.04, 1.6, CSZ0 + 2.6); cshop.golfSign.rotation.y = -Math.PI / 2; G.add(cshop.golfSign); drawGolfSign();
   mergeStatic(statics);
@@ -7839,7 +7852,7 @@ function updateShop(dt, t) {
   for (const tg of cshop.tags) if (tg.armT > 0) { tg.armT -= dt; if (tg.armT <= 0) tagCanvasDraw(tg); }
   // only the closest mirror really reflects (each one costs a whole extra picture)
   let best = null, bd = 49;
-  if (near) for (const m of cshop.mirrors) { const d = m.pos.distanceToSquared(headPos); if (m.refl && d < bd) { bd = d; best = m; } }
+  for (const m of cshop.mirrors) { const d = m.pos.distanceToSquared(headPos); if (m.refl && d < bd) { bd = d; best = m; } }
   for (const m of cshop.mirrors) if (m.refl) { m.refl.visible = m === best; m.back.visible = m !== best; }
   // your gopher for the mirrors: stands where you are, turns and looks where you look, arms reach your paws
   const av = cshop.selfAv; av.group.visible = !!best;
@@ -7866,6 +7879,11 @@ function updateShop(dt, t) {
   }
 }
 buildCosShop(Reflector);
+// more mirrors out in the lobby (Andrew, 2026-12-20/21: on the walls, not behind the leaderboard): one on the right wall beside the spawn,
+// between the pillar and the big screen, and one on the hangout's back wall
+{ const gold = new THREE.MeshStandardMaterial({ color: 0xb08a40, roughness: 0.35, metalness: 0.9 });
+  addMirror(lobby, 1.0, 1.9, LX1 - 0.03, 1.2, 5.75, -Math.PI / 2, gold);                // turn right at the spawn to see yourself (past the leaderboard, not behind it)
+  addMirror(lobby, 1.2, 2.0, (LX0 + LX1) / 2 + 11, 1.2, LZ1 - 0.03, Math.PI, gold); }   // hangout back wall, beside the right painting
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
   if (profile.level >= MAX_LEVEL) { showMessage('You are already max level!', 2, '#ffd25a'); return; }
@@ -9743,7 +9761,7 @@ function drawVoiceSwitch() {
 // Type a 4-6 digit code on the keypad (touch the keys with a paw, or walk up and use the number keys),
 // press JOIN, and you only meet people who typed the same code. The code follows you into every mode,
 // so friends can go from the lobby into Tag or Gun Game together. PUBLIC goes back to the open rooms.
-const PCX = (LX0 + LX1) / 2 - 4.2, PCZ = 6.2;          // left of the spawn point, facing it
+const PCX = SPAWN_X - 1.7, PCZ = SPAWN_Z - 1.5;         // left of the spawn point, facing it
 const pc = { typed: '', group: null, screen: null, keypad: null, pressCd: 0, wasTouching: { left: false, right: false }, drawT: 0, lastKey: '' };
 const PC_KEYS = [['1', '2', '3', 'DEL'], ['4', '5', '6', 'CLR'], ['7', '8', '9', 'NEW'], ['PUBLIC', '0', 'JOIN', 'JOIN']];
 const KP_W = 0.56, KP_D = 0.4;
@@ -9851,7 +9869,7 @@ function updateComputer(dt) {
 }
 
 // ---------- Lobby leaderboard: who's here, their color, name and level, with a mute button ----------
-const LBX = (LX0 + LX1) / 2 + 4.2, LBZ = 6.2;                 // right of the spawn point, facing it
+const LBX = SPAWN_X + 1.7, LBZ = SPAWN_Z - 1.5;                // right of the spawn point, facing it
 const LB_W = 1.3, LB_H = 1.6, LB_CW = 416, LB_CH = 512, LB_ROW = 36, LB_TOP = 64, LB_ROWS = 10;
 const lb = { mesh: null, rows: [], drawT: 0, cd: 0, wasTouching: { left: false, right: false } };
 function buildLeaderboard() {
