@@ -2476,9 +2476,9 @@ function buildLobby() {
   const statue = makeGopher(); statue.group.position.set(cx, 0.7, 11); statue.group.rotation.y = Math.PI; statue.armR.rotation.x = -2.6; lobby.add(statue.group); mergeDeep(statue.group);
   const plaque = textPlane('YOU', 0.6, 0.2, '#e8d77a', '#222', 80); plaque.position.set(cx, 0.4, 10.38); plaque.rotation.y = Math.PI; lobby.add(plaque);
   // a big screen on the right wall
-  box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 7.8, false);   // moved back a bit so the leaderboard doesn't stand in front of it
+  box(0.12, 2.3, 4.2, new THREE.MeshBasicMaterial({ color: 0x050505 }), LX1 - 0.7, 2.6, 8.5, false);   // moved back so the leaderboard and the spawn mirror fit in front of it
   const screen = textPlane('LOST FLOORS\nwalk into a door to play', 3.9, 2, '#e8d77a', '#0b0a04', 52);
-  screen.position.set(LX1 - 0.77, 2.6, 7.8); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
+  screen.position.set(LX1 - 0.77, 2.6, 8.5); screen.rotation.y = -Math.PI / 2; lobby.add(screen);
 
   // ---- filling the hall: leafy potted plants, barrels, crates, firewood, lamps, a card table, paintings ----
   const leafTex = canvasTex(128, 256, (g, w, h) => {
@@ -5446,10 +5446,10 @@ function updateShop(dt, t) {
   }
 }
 buildCosShop(Reflector);
-// more mirrors out in the lobby (Andrew, 2026-12-20/21: on the walls): one on the right wall just beside the spawn,
+// more mirrors out in the lobby (Andrew, 2026-12-20/21: on the walls, not behind the leaderboard): one on the right wall beside the spawn,
 // between the pillar and the big screen, and one on the hangout's back wall
 { const gold = new THREE.MeshStandardMaterial({ color: 0xb08a40, roughness: 0.35, metalness: 0.9 });
-  addMirror(lobby, 1.0, 1.9, LX1 - 0.03, 1.2, 5.0, -Math.PI / 2, gold);                 // turn right at the spawn to see yourself
+  addMirror(lobby, 1.0, 1.9, LX1 - 0.03, 1.2, 5.75, -Math.PI / 2, gold);                // turn right at the spawn to see yourself (past the leaderboard, not behind it)
   addMirror(lobby, 1.2, 2.0, (LX0 + LX1) / 2 + 11, 1.2, LZ1 - 0.03, Math.PI, gold); }   // hangout back wall, beside the right painting
 const xpNeed = (lv) => XP_START + XP_STEP * (lv - 1);
 function addXP(n) {
