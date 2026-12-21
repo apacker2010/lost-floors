@@ -2745,6 +2745,7 @@ addEventListener('keydown', (e) => {
   keysDown[e.code] = true;
   if (e.code === 'KeyF' && (state === 'play' || state === 'mine')) toggleFlashlight();
   if (e.code === 'KeyE' && state === 'gym') deskGrabOrThrow();
+  if (e.code === 'KeyQ' && state === 'gym') bbDeskPass();
   if (state === 'sandbox') sbKey(e.code);
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'mine') mineKey(e.code);
@@ -3110,10 +3111,10 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 6.5, LAUNCH = 1.15, GROUND_FRICTION = 6, GRAVITY = 17, AIR_DRAG = 0.7, MAX_JUMP_UP = 12;   // springy: push off the floor to run and jump, still not floaty
+const HAND_R = 0.06, MAX_SPEED = 5.5, LAUNCH = 1.0, GROUND_FRICTION = 6, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m
 // Jumps: the higher you lift your arms before slamming them down on the floor, and the faster you bring them down, the higher you go
-// (a small hop for a little push, up to about 4 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
-const SWING_HEIGHT_K = 5, SWING_SPEED_K = 0.55, STILL_SPEED = 0.3;
+// (a small hop for a little push, up to about 1 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
+const SWING_HEIGHT_K = 3.5, SWING_SPEED_K = 0.45, STILL_SPEED = 0.3;
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
@@ -3748,6 +3749,11 @@ function collideRoom(room, pos) {
     pos.x = Math.max(room.x0 + RADIUS, Math.min(room.x1 - RADIUS, pos.x));
     pos.z = Math.max(room.z0 + RADIUS + 0.2, Math.min(room.z1 - RADIUS, pos.z));
   }
+  if (room.round) {          // rounded floor corners (the arena bowl): stay inside the curve
+    const r = room.round, ax = r.A - r.R, bz = r.B - r.R, qx = Math.abs(pos.x - r.cx) - ax, qz = Math.abs(pos.z - r.cz) - bz;
+    const lim = r.R - RADIUS;
+    if (qx > 0 && qz > 0 && Math.hypot(qx, qz) > lim) { const k = lim / Math.hypot(qx, qz); pos.x = r.cx + Math.sign(pos.x - r.cx) * (ax + qx * k); pos.z = r.cz + Math.sign(pos.z - r.cz) * (bz + qz * k); }
+  }
   collideBoxes(room.boxes, pos);
 }
 // other gophers (online players, Gun Game and Tag bots) are solid: you bump into them instead of walking through
@@ -3756,6 +3762,7 @@ function collideCreatures(pos) {
   for (const p of net.peers.values()) if (p.g.visible) near.push(p.g.position);
   if (state === 'gun') for (const b of gg.bots) if (!b.dead) near.push(b.g.position);
   if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
+  if (state === 'gym') for (const b of bb.bots) near.push(b.g.position);
   const R2 = 0.5;
   for (const c of near) {
     if (Math.abs(c.y - rig.position.y) > 1) continue;
@@ -3779,6 +3786,7 @@ function collideBoxes(boxes, pos) {
 
 let lobbyNoteTimer = 0;
 function enterLobby(text) {
+  if (state === 'gym') leaveGym();
   if (state === 'sandbox') leaveSandbox();
   if (state === 'mine') leaveMine();
   if (state === 'gun') leaveGunGame();
@@ -4925,128 +4933,640 @@ function updateLobby(dt) {
 }
 
 
-// ---------- Basketball gym ----------
-// An old school gym off the lobby: photo wood court with painted lines, block walls, bleachers you can climb,
-// high-bay lights, two hoops with nets, a real bouncing ball and a scoreboard.
-const GX0 = 100, GX1 = 126, GZ0 = 0, GZ1 = 16, GH = 7.5;
+// ---------- Basketball stadium ----------
+// A huge pro-style stadium (our own design: the LOST FLOORS ARENA, home of the Gophers). The court sits in a
+// rounded bowl: a glowing LED wall around the floor, 18 rows of lower seats, a ring of lit suites and an LED
+// ribbon, 22 rows of upper seats, and a dark roof with steel trusses. Thousands of gopher fans (3D up close,
+// cheap cut-outs higher up) bounce and throw their arms up, a 4-sided screen hangs over centre court,
+// spotlights sweep the crowd and camera flashes pop in the stands. Score and the place goes wild.
+const GX0 = 96, GX1 = 130, GH = 34;                       // the floor you can walk on, and the roof height
 const COURT = { x0: 101, x1: 125, z0: 0.8, z1: 12.6 }, CZ = (0.8 + 12.6) / 2;
+const GZ0 = CZ - 10.2, GZ1 = CZ + 10.2;
 const RIM_Y = 3.05, RIM_R = 0.23, BALL_R = 0.12;
+// The bowl is a rounded rectangle round the floor. Distances d are measured outward from the floor's edge.
+const BOWL = { cx: 113, cz: CZ, A: 17, B: 10.2, R: 4 };
+const PAD_H = 1.2;                                                     // padded LED wall round the floor
+const LOW = { rows: 18, d0: 0.3, depth: 0.9, y0: 1.0, rise: 0.45 };     // lower bowl
+const LOW_END = LOW.d0 + LOW.rows * LOW.depth, LOW_TOP = LOW.y0 + (LOW.rows - 1) * LOW.rise;
+const UP = { rows: 22, d0: 18, depth: 0.85, y0: 13.5, rise: 0.6 };      // upper bowl, above the suites
+const BOWL_BACK = UP.d0 + UP.rows * UP.depth, UP_TOP = UP.y0 + (UP.rows - 1) * UP.rise;
+const TZ = 2.2;                                                         // players' tunnel back to the lobby (left end wall)
 const gym = new THREE.Group(); scene.add(gym); gym.visible = false;
-const gymBoxes = [], gymLamps = [];
-const hoops = [];                    // { rim: Vector3, dir: +1/-1 (which way the hoop faces) }
+const gymBoxes = [], ballBoxes = [];
+const hoops = [];                    // { rim: Vector3, s: which way the hoop faces, net }
+
+function bowlD(x, z) {               // outward distance from the floor's rounded edge, and the outward direction
+  const sx = Math.sign(x - BOWL.cx) || 1, sz = Math.sign(z - BOWL.cz) || 1;
+  const qx = Math.abs(x - BOWL.cx) - (BOWL.A - BOWL.R), qz = Math.abs(z - BOWL.cz) - (BOWL.B - BOWL.R);
+  if (qx > 0 && qz > 0) { const h = Math.hypot(qx, qz); return { d: h - BOWL.R, nx: sx * qx / h, nz: sz * qz / h }; }
+  return qx > qz ? { d: qx - BOWL.R, nx: sx, nz: 0 } : { d: qz - BOWL.R, nx: 0, nz: sz };
+}
+function standY(d) {                 // height of the stands at outward distance d (the step you'd land on)
+  if (d < 0) return 0;
+  if (d < LOW.d0) return PAD_H;
+  if (d < LOW_END) return LOW.y0 + Math.floor((d - LOW.d0) / LOW.depth) * LOW.rise;
+  if (d < UP.d0) return LOW_TOP;
+  if (d < BOWL_BACK) return UP.y0 + Math.floor((d - UP.d0) / UP.depth) * UP.rise;
+  return GH;
+}
+// the 8 pieces of the rounded rectangle, going round: near side, corner, right end, corner, far side, corner, left end, corner
+const bowlSegs = (() => {
+  const { cx, cz, A, B, R } = BOWL, a = A - R, b = B - R, H = Math.PI / 2;
+  const line = (x0, z0, x1, z1, nx, nz) => ({ line: true, x0, z0, x1, z1, nx, nz });
+  const arc = (x, z, a0) => ({ line: false, x, z, a0 });
+  return [line(cx - a, cz - B, cx + a, cz - B, 0, -1), arc(cx + a, cz - b, -H), line(cx + A, cz - b, cx + A, cz + b, 1, 0), arc(cx + a, cz + b, 0),
+    line(cx + a, cz + B, cx - a, cz + B, 0, 1), arc(cx - a, cz + b, H), line(cx - A, cz + b, cx - A, cz - b, -1, 0), arc(cx - a, cz - b, 2 * H)];
+})();
+function segAt(s, t, d) {            // [x, z, outward nx, nz] at fraction t along piece s, pushed out by d
+  if (s.line) return [s.x0 + (s.x1 - s.x0) * t + s.nx * d, s.z0 + (s.z1 - s.z0) * t + s.nz * d, s.nx, s.nz];
+  const an = s.a0 + t * Math.PI / 2, c = Math.cos(an), sn = Math.sin(an), r = BOWL.R + d;
+  return [s.x + c * r, s.z + sn * r, c, sn];
+}
+const segLen = (s, d) => s.line ? Math.hypot(s.x1 - s.x0, s.z1 - s.z0) : (BOWL.R + d) * Math.PI / 2;
+const inTunnel = (s, z, y, d) => s === bowlSegs[6] && Math.abs(z - TZ) < 1.3 && y < 3.3 && d < 4.7;
+// A band that runs all the way round the bowl, from (offset d0, height y0) to (offset d1, height y1).
+// Flat bands face up, upright bands face the court (or away from it with out: true). u runs along the band in metres / uLen.
+function bowlStrip(acc, d0, y0, d1, y1, { color = 0xffffff, uLen = 1, out = false, cut = false } = {}) {
+  const col = new THREE.Color(color), dm = (d0 + d1) / 2, flat = Math.abs(y1 - y0) < 1e-6;
+  const rows = []; let u = 0, prev = null;
+  for (const s of bowlSegs) {
+    const n = s.line ? Math.ceil(segLen(s, 0) / 0.5) : 12;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, a = segAt(s, t, d0), b = segAt(s, t, d1), m = segAt(s, t, dm);
+      if (prev) u += Math.hypot(m[0] - prev[0], m[1] - prev[1]); prev = m;
+      rows.push({ s, a, b, u });
+    }
+  }
+  const P = (r, inner) => inner ? [r.a[0], y0, r.a[1]] : [r.b[0], y1, r.b[1]];
+  const N = (r) => flat ? [0, 1, 0] : out ? [r.a[2], 0, r.a[3]] : [-r.a[2], 0, -r.a[3]];
+  for (let i = 0; i < rows.length - 1; i++) {
+    const r0 = rows[i], r1 = rows[i + 1];
+    if (r1.u - r0.u < 1e-6) continue;                        // the repeated point where two pieces meet
+    if (cut && r0.s === r1.s && inTunnel(r0.s, (r0.a[1] + r1.a[1]) / 2, Math.max(y0, y1), Math.min(d0, d1))) continue;
+    const v = [[P(r0, 1), N(r0), [r0.u / uLen, 0]], [P(r1, 1), N(r1), [r1.u / uLen, 0]], [P(r1, 0), N(r1), [r1.u / uLen, 1]], [P(r0, 0), N(r0), [r0.u / uLen, 1]]];
+    const e1 = v[1][0].map((x, k) => x - v[0][0][k]), e2 = v[2][0].map((x, k) => x - v[0][0][k]);
+    const fn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const want = N(r0), flip = fn[0] * want[0] + fn[1] * want[1] + fn[2] * want[2] < 0;
+    for (const k of flip ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) { acc.pos.push(...v[k][0]); acc.nor.push(...v[k][1]); acc.uv.push(...v[k][2]); acc.col.push(col.r, col.g, col.b); }
+  }
+}
+const stripAcc = () => ({ pos: [], nor: [], uv: [], col: [] });
+function accGeo(acc) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(acc.col, 3));
+  return g;
+}
+
+// Floor: glossy wood edge to edge, with the court, a green apron and our own logos painted on
 const woodTex2 = canvasTex(256, 256, (g, w, h) => {
   for (let x = 0; x < w; x += 16) { g.fillStyle = `hsl(32, 45%, ${48 + Math.random() * 10}%)`; g.fillRect(x, 0, 15, h); g.fillStyle = '#6a4a28'; g.fillRect(x + 15, 0, 1, h); }
-}, [24 / 2, 11.8 / 2]);
-const courtMat = new THREE.MeshStandardMaterial({ map: woodTex2, roughness: 0.35 });          // glossy varnished court
-const gymWallMat = new THREE.MeshStandardMaterial({ color: 0xd6cfbd, roughness: 0.9 });
-const benchMat = new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.6 });
-photo(courtMat, 'wood_floor', [8, 4], [1.25, 1.05, 0.8]);
-photo(gymWallMat, 'painted_brick', [12, 3.5], [1, 1, 1], [0, 0], true);   // cream paint over real brick bumps
-photo(benchMat, 'wood_floor_worn', [8, 0.5], [1, 0.95, 0.85]);
-surface(gymWallMat, 'wall', { h: GH, grime: 0.35 }); surface(courtMat, 'floor', { box: [GX0, GZ0, GX1, GZ1], grime: 0.2 });
+}, [(GX1 - GX0) / 2, (GZ1 - GZ0) / 2]);
+const courtMat = new THREE.MeshStandardMaterial({ map: woodTex2, roughness: 0.3 });          // glossy varnished court
+photo(courtMat, 'wood_floor', [(GX1 - GX0) / 3, (GZ1 - GZ0) / 3], [1.3, 1.08, 0.82]);
+surface(courtMat, 'floor', { box: [GX0, GZ0, GX1, GZ1], grime: 0.08 });
 
 function gymBox(w, h, d, mat, x, y, z, solid = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); gym.add(m);
   if (solid) gymBoxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h / 2, Math.max(0, y - h / 2)]);
   return m;
 }
+function fitText(g, text, x, y, maxW, px, style = 'bold', fam = 'sans-serif') {
+  g.font = `${style} ${px}px ${fam}`; const w = g.measureText(text).width;
+  if (w > maxW) g.font = `${style} ${Math.floor(px * maxW / w)}px ${fam}`;
+  g.fillText(text, x, y);
+}
 function courtLines() {
-  const W = 2048, H = 1024, sx = W / 24, sz = H / 11.8;
+  // the whole floor (34 x 20.4 m): green apron outside the lines, painted keys, centre logo, stadium name
+  const FW = GX1 - GX0, FD = GZ1 - GZ0, W = 2048, H = Math.round(2048 * FD / FW), sx = W / FW, sz = H / FD;
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-  const X = (m) => m * sx, Z = (m) => m * sz;
-  g.lineWidth = 5; g.strokeStyle = 'rgba(245,245,240,0.92)';
-  g.strokeRect(3, 3, W - 6, H - 6);
-  g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke();
-  g.beginPath(); g.ellipse(W / 2, H / 2, X(1.8), Z(1.8), 0, 0, 7); g.stroke();
+  const X = (m) => (m - GX0) * sx, Z = (m) => (m - GZ0) * sz;            // world metres to canvas pixels
+  const cx = X(113), cz = Z(CZ), L = X(COURT.x0), R = X(COURT.x1), T = Z(COURT.z0), B = Z(COURT.z1);
+  g.fillStyle = 'rgba(14,74,42,0.9)'; g.fillRect(0, 0, W, H); g.clearRect(L, T, R - L, B - T);   // apron
+  g.fillStyle = 'rgba(255,205,60,0.95)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.save(); g.translate(cx, Z(COURT.z1 + 1.1)); fitText(g, 'LOST FLOORS ARENA', 0, 0, X(113 + 9) - X(113 - 9), 70); g.restore();
+  g.save(); g.translate(cx, Z(COURT.z0 - 1.6)); g.rotate(Math.PI); fitText(g, 'HOME OF THE GOPHERS', 0, 0, X(113 + 8) - X(113 - 8), 54); g.restore();
+  for (const [xx, rot] of [[X(COURT.x0 - 1.2), -Math.PI / 2], [X(COURT.x1 + 1.2), Math.PI / 2]]) { g.save(); g.translate(xx, cz); g.rotate(rot); fitText(g, 'GOPHERS', 0, 0, Z(CZ + 4) - Z(CZ - 4), 60); g.restore(); }
+  g.lineWidth = 4; g.strokeStyle = 'rgba(250,250,245,0.95)';
+  g.strokeRect(L, T, R - L, B - T);
+  g.beginPath(); g.moveTo(cx, T); g.lineTo(cx, B); g.stroke();
+  // centre circle: gold with a paw print logo
+  g.fillStyle = 'rgba(240,180,30,0.75)'; g.beginPath(); g.ellipse(cx, cz, X(113 + 1.8) - cx, Z(CZ + 1.8) - cz, 0, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = 'rgba(14,74,42,0.95)';
+  g.beginPath(); g.ellipse(cx, cz + 0.25 * sz, 0.55 * sx, 0.45 * sz, 0, 0, 7); g.fill();
+  for (const [dx, dz] of [[-0.62, -0.42], [-0.22, -0.72], [0.22, -0.72], [0.62, -0.42]]) { g.beginPath(); g.ellipse(cx + dx * sx, cz + dz * sz, 0.17 * sx, 0.2 * sz, 0, 0, 7); g.fill(); }
   for (const side of [0, 1]) {
-    const bx = side ? W : 0, s = side ? -1 : 1, rimX = bx + s * X(1.58);
-    g.fillStyle = 'rgba(120,20,25,0.55)'; g.fillRect(side ? W - X(5.8) : 0, H / 2 - Z(2.45), X(5.8), Z(4.9));   // painted key
-    g.strokeRect(side ? W - X(5.8) : 0, H / 2 - Z(2.45), X(5.8), Z(4.9));
-    g.beginPath(); g.ellipse(bx + s * X(5.8), H / 2, X(1.8), Z(1.8), 0, side ? Math.PI / 2 : -Math.PI / 2, side ? Math.PI * 1.5 : Math.PI / 2); g.stroke();
-    // three-point line: straight near the sidelines, then an arc of 6 m around the rim
+    const bx = side ? R : L, s = side ? -1 : 1, rimX = bx + s * 1.58 * sx;
+    const keyX = side ? R - 5.8 * sx : L, keyW = 5.8 * sx, keyT = cz - 2.45 * sz, keyH = 4.9 * sz;
+    g.fillStyle = 'rgba(14,74,42,0.8)'; g.fillRect(keyX, keyT, keyW, keyH);                               // painted key
+    g.strokeRect(keyX, keyT, keyW, keyH);
+    g.beginPath(); g.ellipse(bx + s * 5.8 * sx, cz, 1.8 * sx, 1.8 * sz, 0, side ? Math.PI / 2 : -Math.PI / 2, side ? Math.PI * 1.5 : Math.PI / 2); g.stroke();
+    // three-point line: straight near the sidelines, then an arc of 6 m round the rim
     const a = Math.asin(Math.min(1, (5.9 - 0.9) / 6.0));
-    g.beginPath(); g.moveTo(bx, Z(0.9)); g.lineTo(rimX + s * X(6 * Math.cos(a)), Z(0.9)); g.stroke();
-    g.beginPath(); g.moveTo(bx, H - Z(0.9)); g.lineTo(rimX + s * X(6 * Math.cos(a)), H - Z(0.9)); g.stroke();
+    g.beginPath(); g.moveTo(bx, T + 0.9 * sz); g.lineTo(rimX + s * 6 * Math.cos(a) * sx, T + 0.9 * sz); g.stroke();
+    g.beginPath(); g.moveTo(bx, B - 0.9 * sz); g.lineTo(rimX + s * 6 * Math.cos(a) * sx, B - 0.9 * sz); g.stroke();
     g.beginPath();
-    for (let t = -a; t <= a + 1e-3; t += 0.02) { const px = rimX + s * X(6 * Math.cos(t)), pz = H / 2 + Z(6 * Math.sin(t)); t === -a ? g.moveTo(px, pz) : g.lineTo(px, pz); }
+    for (let t = -a; t <= a + 1e-3; t += 0.02) { const px = rimX + s * 6 * Math.cos(t) * sx, pz = cz + 6 * Math.sin(t) * sz; t === -a ? g.moveTo(px, pz) : g.lineTo(px, pz); }
     g.stroke();
   }
-  g.font = 'bold 90px sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(120,20,25,0.6)'; g.fillText('LOST FLOORS', W / 2, H / 2 + 30);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
-const scoreboard = (() => { const c = document.createElement('canvas'); c.width = 512; c.height = 256; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return { c, g: c.getContext('2d'), t }; })();
-let gymScore = 0, gymShots = 0, gymMakes = 0, gymLast = '';
+// small score displays on top of each backboard
+const scoreboard = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return { c, g: c.getContext('2d'), t }; })();
 function drawScoreboard() {
   const { g, c, t } = scoreboard;
-  g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#ff3a2a'; g.font = 'bold 120px monospace'; g.textAlign = 'center'; g.fillText(String(gymScore).padStart(3, '0'), 256, 130);
-  g.fillStyle = '#ffd040'; g.font = 'bold 34px sans-serif'; g.fillText(`MADE ${gymMakes} / ${gymShots} SHOTS`, 256, 190);
-  g.fillStyle = '#7fd0ff'; g.font = 'bold 30px sans-serif'; g.fillText(gymLast, 256, 236);
-  t.needsUpdate = true;
+  g.fillStyle = '#050505'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ff3a2a'; g.font = 'bold 92px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 64px monospace'; g.fillStyle = '#3cff7a'; g.fillText(String(bb.home).padStart(2, '0'), 64, 66); g.fillStyle = '#888'; g.fillText('-', 128, 64); g.fillStyle = '#ff4a3a'; g.fillText(String(bb.away).padStart(2, '0'), 192, 66);
+  t.needsUpdate = true; stadium.jumboDirty = true;
 }
+// LED ribbon text (scrolls round the bowl)
+const RIBBON_ASPECT = 32;                 // the ribbon picture is 32 times wider than tall
+const ribbonTex = canvasTex(128 * RIBBON_ASPECT, 128, (g, w, h) => {
+  g.fillStyle = '#020204'; g.fillRect(0, 0, w, h);
+  const parts = [['LOST FLOORS ARENA', '#ffd23a'], ['GO GOPHERS', '#3cff7a'], ['MAKE SOME NOISE', '#ffffff'], ['DEFENSE', '#ff4a3a']];
+  g.textBaseline = 'middle'; g.font = 'bold 84px sans-serif';
+  let x = 30; const gap = (w - 60 - parts.reduce((s, [p]) => s + g.measureText(p).width, 0)) / parts.length;
+  for (const [p, colr] of parts) { g.fillStyle = colr; g.fillText(p, x, h / 2 + 4); x += g.measureText(p).width; g.fillStyle = '#2a7cff'; g.fillText('•', x + gap / 2 - 14, h / 2 + 4); x += gap; }
+  g.fillStyle = 'rgba(0,0,0,0.55)'; for (let i = 0; i < w; i += 5) g.fillRect(i, 0, 1.5, h); for (let j = 0; j < h; j += 5) g.fillRect(0, j, w, 1.5);   // LED dots
+});
+ribbonTex.wrapT = THREE.ClampToEdgeWrapping;
+const ribbonMat = new THREE.MeshBasicMaterial({ map: ribbonTex });
+function ribbonPlane(w, h) {         // a flat LED board w x h metres with the text at its natural size
+  const g = new THREE.PlaneGeometry(w, h), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * w / (RIBBON_ASPECT * h));
+  return new THREE.Mesh(g, ribbonMat);
+}
+const suiteTex = canvasTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#141418'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) {
+    const gr = g.createLinearGradient(0, 14, 0, 112); gr.addColorStop(0, '#ffe2a8'); gr.addColorStop(1, '#8a5a2a');
+    g.fillStyle = gr; g.fillRect(i * 64 + 4, 14, 56, 98);
+    g.fillStyle = 'rgba(30,20,12,0.55)'; for (let k = 0; k < 3; k++) { const px = i * 64 + 12 + Math.random() * 36; g.beginPath(); g.ellipse(px, 104, 8, 16, 0, 0, 7); g.fill(); g.beginPath(); g.arc(px, 82, 6, 0, 7); g.fill(); }
+  }
+});
+suiteTex.wrapT = THREE.ClampToEdgeWrapping;
+
+// ---- crowd: gopher fans in shirts ----
+const crowdU = { uTime: { value: 0 }, uHype: { value: 0.2 } };
+const FAN_SHIRTS = [[0x167a3c, 5], [0xf2b51d, 4], [0xf4f4f0, 2], [0x15151a, 1], [0xc8342c, 1], [0x2a5ccf, 1], [0x8a3ac8, 0.5]];
+function fanShirt() { let r = Math.random() * FAN_SHIRTS.reduce((s, f) => s + f[1], 0); for (const [c, w] of FAN_SHIRTS) { if ((r -= w) < 0) return new THREE.Color(c); } return new THREE.Color(0x167a3c); }
+const fanGeo = (() => {
+  // one low-poly gopher, sitting: shirt body, round furry head, orange teeth, two long arms (raised in the shader)
+  const parts = [
+    [new THREE.CylinderGeometry(0.13, 0.17, 0.42, 6, 1).translate(0, 0.21, 0), 0],
+    [new THREE.IcosahedronGeometry(0.135, 0).scale(1, 1.05, 1.1).translate(0, 0.55, 0.01), 1],
+    [new THREE.BoxGeometry(0.06, 0.05, 0.03).translate(0, 0.49, 0.145), 4],
+    [new THREE.BoxGeometry(0.035, 0.035, 0.02).translate(-0.055, 0.59, 0.13), 5], [new THREE.BoxGeometry(0.035, 0.035, 0.02).translate(0.055, 0.59, 0.13), 5],
+    [new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(-0.19, 0.25, 0.02), 2],
+    [new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(0.19, 0.25, 0.02), 3],
+  ].map(([g, part]) => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv'); g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count).fill(part), 1)); return g; });
+  return mergeGeometries(parts);
+})();
+const crowdMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+crowdMat.onBeforeCompile = (sh) => {
+  sh.uniforms.uTime = crowdU.uTime; sh.uniforms.uHype = crowdU.uHype;
+  sh.vertexShader = 'attribute float aPart; attribute vec3 aShirt; attribute vec4 aFan; uniform float uTime; uniform float uHype; varying vec3 vTint;\n' +
+    'mat2 fanRot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }\n' +
+    sh.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+      float fEx = clamp(uHype * (0.45 + 0.55 * aFan.z) + 0.1 * sin(uTime * 0.37 + aFan.x * 11.0), 0.0, 1.0);   // how excited this fan is
+      float fSd = (aPart > 2.5 && aPart < 3.5) ? 1.0 : -1.0;
+      bool fArm = aPart > 1.5 && aPart < 3.5;
+      float fRaise = fArm ? 0.12 + smoothstep(0.3, 0.75, fEx) * (2.35 + 0.45 * sin(uTime * (6.0 + aFan.w * 5.0) + aFan.x * 9.0 + fSd)) : 0.0;
+      mat2 fR = fanRot(fSd * fRaise);
+      if (fArm) objectNormal.xy = fR * objectNormal.xy;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      if (fArm) { vec2 pv = vec2(fSd * 0.17, 0.42); transformed.xy = pv + fR * (transformed.xy - pv); }
+      transformed.y += smoothstep(0.45, 0.9, fEx) * abs(sin(uTime * (4.0 + aFan.w * 2.5) + aFan.x * 6.283)) * 0.22;
+      transformed.x += sin(uTime * 0.9 + aFan.x * 5.0) * 0.025;
+      vec3 fFur = mix(vec3(0.2, 0.09, 0.035), vec3(0.27, 0.27, 0.26), aFan.y);
+      vTint = aPart < 0.5 ? aShirt : aPart < 3.5 ? fFur : aPart < 4.5 ? vec3(0.95, 0.3, 0.02) : vec3(0.01);`);
+  sh.fragmentShader = 'varying vec3 vTint;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vTint;');
+};
+crowdMat.customProgramCacheKey = () => 'crowd3d';
+// far fans: flat cut-outs that turn to face you (4 pictures: brown / grey fur, arms down / up; the shirt is tinted per fan)
+const fanAtlas = (() => {
+  const make = (mask) => canvasTex(512, 192, (g) => {
+    for (let cell = 0; cell < 4; cell++) {
+      const ox = cell * 128, fur = cell < 2 ? '#7a5232' : '#8c8b88', up = cell % 2 === 1;
+      const F = mask ? '#000' : fur;
+      g.fillStyle = F;
+      for (const s of [-1, 1]) {                       // arms
+        g.save(); g.translate(ox + 64 + s * 30, 104); g.rotate(up ? s * 2.6 : s * 0.15);
+        g.beginPath(); g.roundRect(-8, 0, 16, 62, 8); g.fill(); g.restore();
+      }
+      const gr = g.createLinearGradient(ox + 30, 0, ox + 98, 0); gr.addColorStop(0, mask ? '#fff' : '#d8d8d8'); gr.addColorStop(0.45, '#fff'); gr.addColorStop(1, mask ? '#fff' : '#bdbdbd');
+      g.fillStyle = gr; g.beginPath(); g.ellipse(ox + 64, 142, 34, 50, 0, 0, 7); g.fill();     // shirt body
+      g.fillStyle = F; g.beginPath(); g.arc(ox + 64, 70, 30, 0, 7); g.fill();               // head
+      g.beginPath(); g.arc(ox + 40, 48, 8, 0, 7); g.arc(ox + 88, 48, 8, 0, 7); g.fill();    // ears
+      if (!mask) {
+        g.fillStyle = '#111'; g.beginPath(); g.arc(ox + 53, 64, 4.5, 0, 7); g.arc(ox + 75, 64, 4.5, 0, 7); g.fill();
+        g.fillStyle = '#3a2418'; g.beginPath(); g.ellipse(ox + 64, 76, 6, 4, 0, 0, 7); g.fill();
+        g.fillStyle = '#f08a20'; g.fillRect(ox + 59, 82, 10, 11);
+      }
+    }
+  });
+  const col = make(false), msk = make(true); col.wrapS = msk.wrapS = THREE.ClampToEdgeWrapping; msk.colorSpace = THREE.NoColorSpace;
+  return { col, msk };
+})();
+const farFanMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: crowdU.uTime, uHype: crowdU.uHype, uCol: { value: fanAtlas.col }, uMask: { value: fanAtlas.msk }, uLight: { value: 0.75 } },
+  vertexShader: `attribute vec3 aPos; attribute vec3 aShirt; attribute vec4 aFan; uniform float uTime; uniform float uHype; varying vec2 vUv; varying vec3 vShirt;
+    void main() {
+      float ex = clamp(uHype * (0.45 + 0.55 * aFan.z) + 0.1 * sin(uTime * 0.37 + aFan.x * 11.0), 0.0, 1.0);
+      float up = step(0.55, smoothstep(0.3, 0.75, ex) * (0.75 + 0.5 * sin(uTime * (6.0 + aFan.w * 5.0) + aFan.x * 9.0)));
+      vUv = vec2((uv.x + aFan.y * 2.0 + up) / 4.0, uv.y); vShirt = aShirt;
+      vec3 p = aPos; p.y += smoothstep(0.45, 0.9, ex) * abs(sin(uTime * (4.0 + aFan.w * 2.5) + aFan.x * 6.283)) * 0.22;
+      vec3 toCam = cameraPosition - p; toCam.y = 0.0; toCam = normalize(toCam);
+      vec3 wp = p + vec3(toCam.z, 0.0, -toCam.x) * position.x + vec3(0.0, position.y, 0.0);
+      gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+    }`,
+  fragmentShader: `uniform sampler2D uCol; uniform sampler2D uMask; uniform float uLight; varying vec2 vUv; varying vec3 vShirt;
+    void main() {
+      vec4 c = texture2D(uCol, vUv); if (c.a < 0.5) discard;
+      float m = texture2D(uMask, vUv).r;
+      gl_FragColor = vec4(c.rgb * mix(vec3(1.0), vShirt, m) * uLight, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const stadium = { hype: 0.22, cheer: 0, cheerText: '', cheerPts: 0, shotT: 0, rimHit: false, madeThisShot: false, chant: 14, stuck: 0,
+  jumbo: null, jumboMode: 'score', jumboT: 8, jumboDirty: true, jumboRedraw: 0, beams: [], confetti: null, confT: 0, flashes: null, seats: [] };
+
 function buildGym() {
   const W = GX1 - GX0, D = GZ1 - GZ0, cx = (GX0 + GX1) / 2, cz = (GZ0 + GZ1) / 2;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), courtMat); floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); gym.add(floor);
-  const lines = new THREE.Mesh(new THREE.PlaneGeometry(24, 11.8), new THREE.MeshStandardMaterial({ map: courtLines(), transparent: true, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2 }));
-  lines.rotation.x = -Math.PI / 2; lines.position.set(113, 0.003, CZ); gym.add(lines);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: 0x2a2a28, roughness: 1 }));
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(cx, GH, cz); gym.add(ceil);
-  [[cx, GZ0, W, 0], [cx, GZ1, W, Math.PI], [GX0, cz, D, Math.PI / 2], [GX1, cz, D, -Math.PI / 2]].forEach(([x, z, w, ry]) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, GH), gymWallMat); m.position.set(x, GH / 2, z); m.rotation.y = ry; gym.add(m);
-  });
-  // steel roof trusses
-  const steel = new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.5, metalness: 0.6 });
-  for (let x = GX0 + 2; x < GX1; x += 4) gymBox(0.25, 0.45, D, steel, x, GH - 0.35, cz, false);
-  gymBox(W, 0.2, 0.2, steel, cx, GH - 0.7, cz, false);
-  // high-bay lamps
-  const lampBody = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.4, metalness: 0.7 });
-  const lampFace = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
-  for (const x of [106, 113, 120]) for (const z of [3.5, 10]) {
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.45, 0.4, 16, 1, true), lampBody); shade.position.set(x, GH - 1.2, z); gym.add(shade);
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.43, 16), lampFace); face.rotation.x = Math.PI / 2; face.position.set(x, GH - 1.41, z); gym.add(face);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff0d0, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(2.2, 2.2, 1); halo.position.set(x, GH - 1.5, z); gym.add(halo);
-    gymLamps.push(new THREE.Vector3(x, GH - 1.6, z));
+  const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  // floor + painted lines (the floor's corners are rounded like the bowl)
+  const floorShape = new THREE.Shape(); {
+    const pts = []; for (const s of bowlSegs) for (let i = 0; i <= (s.line ? 1 : 10); i++) { const p = segAt(s, i / (s.line ? 1 : 10), 0); pts.push(new THREE.Vector2(p[0] - cx, p[1] - cz)); }
+    floorShape.setFromPoints(pts);
   }
-  // wall pads behind each hoop
-  const pad = new THREE.MeshStandardMaterial({ color: 0x1d3f8a, roughness: 0.8 }); photo(pad, 'fabric_leather_02', [2, 1], [1, 1, 1], [0, 0], true);   // vinyl padding
-  // black rubber cove base where the walls meet the court
-  const cove = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 });
-  [[cx, GZ0 + 0.02, W, 0.04], [cx, GZ1 - 0.02, W, 0.04], [GX0 + 0.02, cz, 0.04, D], [GX1 - 0.02, cz, 0.04, D]].forEach(([x, z, w, d]) => gymBox(w, 0.1, d, cove, x, 0.05, z, false));
-  gymBox(0.12, 2, 6, pad, GX0 + 0.06, 1.2, CZ, false); gymBox(0.12, 2, 6, pad, GX1 - 0.06, 1.2, CZ, false);
-  // bleachers along the back wall: 4 rows you can sit on or climb
-  for (let i = 0; i < 4; i++) {
-    const z0 = 12.8 + i * 0.8, top = 0.45 * (i + 1);
-    gymBox(14, top, 0.8, benchMat, 113, top / 2, z0 + 0.4);
+  const fg = new THREE.ShapeGeometry(floorShape).rotateX(Math.PI / 2);
+  { const p = fg.attributes.position, uv = fg.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + W / 2) / W, 1 - (p.getZ(i) + D / 2) / D); }
+  // ShapeGeometry faces +z; after rotateX(+90deg) it faces down, so flip it to face up
+  fg.index.array.reverse(); fg.attributes.normal.array.forEach((v, i, a) => { a[i] = i % 3 === 1 ? 1 : 0; });
+  const floor = new THREE.Mesh(fg, courtMat); floor.position.set(cx, 0, cz); floor.receiveShadow = true; gym.add(floor);
+  const lineGeo = fg.clone();
+  const lines = new THREE.Mesh(lineGeo, new THREE.MeshStandardMaterial({ map: courtLines(), transparent: true, roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 }));
+  lines.position.set(cx, 0.003, cz); gym.add(lines);
+
+  // ---- the bowl: steps (concrete treads, seat-coloured risers), concourse, suites, upper deck, back wall ----
+  const bowl = stripAcc(), led = stripAcc(), suites = stripAcc();
+  const tread = 0x2c2d32, seatC = 0x4a1016, dark = 0x17181c;
+  bowlStrip(led, 0, 0, 0, PAD_H, { uLen: RIBBON_ASPECT * PAD_H, cut: true });                        // LED wall round the floor
+  bowlStrip(bowl, 0, PAD_H, LOW.d0, PAD_H, { color: 0x111114, cut: true });         // its padded top
+  bowlStrip(bowl, LOW.d0, PAD_H, LOW.d0, LOW.y0, { color: 0x111114, out: true, cut: true });
+  for (let i = 0; i < LOW.rows; i++) {
+    const d = LOW.d0 + i * LOW.depth, y = LOW.y0 + i * LOW.rise;
+    if (i) bowlStrip(bowl, d, y - LOW.rise, d, y, { color: seatC, cut: true });
+    bowlStrip(bowl, d, y, d + (i === LOW.rows - 1 ? UP.d0 - d : LOW.depth), y, { color: i === LOW.rows - 1 ? 0x2a2b30 : tread, cut: true });   // last one is the concourse
   }
-  // hoops
-  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.2, transparent: true, opacity: 0.92 });
+  bowlStrip(bowl, UP.d0, LOW_TOP, UP.d0, LOW_TOP + 0.5, { color: dark });
+  bowlStrip(suites, UP.d0, LOW_TOP + 0.5, UP.d0, UP.y0 - 1.3, { uLen: 4 });           // glowing suite windows
+  bowlStrip(bowl, UP.d0, UP.y0 - 1.3, UP.d0, UP.y0 - 1.15, { color: dark });
+  bowlStrip(led, UP.d0, UP.y0 - 1.15, UP.d0, UP.y0 - 0.15, { uLen: RIBBON_ASPECT });           // upper LED ribbon
+  bowlStrip(bowl, UP.d0, UP.y0 - 0.15, UP.d0, UP.y0, { color: dark });
+  for (let j = 0; j < UP.rows; j++) {
+    const d = UP.d0 + j * UP.depth, y = UP.y0 + j * UP.rise;
+    if (j) bowlStrip(bowl, d, y - UP.rise, d, y, { color: seatC });
+    bowlStrip(bowl, d, y, d + UP.depth, y, { color: tread });
+  }
+  bowlStrip(bowl, BOWL_BACK, UP_TOP, BOWL_BACK, GH, { color: 0x101114 });             // back wall up to the roof
+  const bowlMesh = new THREE.Mesh(accGeo(bowl), new THREE.MeshLambertMaterial({ vertexColors: true })); gym.add(bowlMesh);
+  gym.add(new THREE.Mesh(accGeo(led), ribbonMat));
+  gym.add(new THREE.Mesh(accGeo(suites), new THREE.MeshBasicMaterial({ map: suiteTex, color: 0xb0a090 })));
+  // stair aisles: lighter steps with little glowing step lights
+  {
+    const geos = [], lightsG = [];
+    const AISLES = [[0, [0.18, 0.5, 0.82]], [1, [0.5]], [2, [0.5]], [3, [0.5]], [4, [0.18, 0.5, 0.82]], [5, [0.5]], [6, [0.5]], [7, [0.5]]];
+    for (const [si, ts] of AISLES) for (const t of ts) {
+      const s = bowlSegs[si];
+      const deck = (d0, y0, depth, rise, rows, first) => { for (let i = first; i < rows; i++) {
+        const d = d0 + i * depth + depth / 2, y = y0 + i * rise, [x, z, nx, nz] = segAt(s, t, d);
+        const g = new THREE.BoxGeometry(1.1, 0.04, depth).rotateY(Math.atan2(nx, nz)).translate(x, y + 0.02, z); geos.push(g);
+        if (i % 2 === 0) { const [lx, lz] = segAt(s, t, d - depth / 2 + 0.02); lightsG.push(new THREE.BoxGeometry(1.0, 0.03, 0.02).rotateY(Math.atan2(nx, nz)).translate(lx, y - 0.04, lz)); }
+      } };
+      deck(LOW.d0, LOW.y0, LOW.depth, LOW.rise, LOW.rows - 1, 0);
+      deck(UP.d0, UP.y0, UP.depth, UP.rise, UP.rows, 1);
+    }
+    gym.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ color: 0x55565c })));
+    gym.add(new THREE.Mesh(mergeGeometries(lightsG), new THREE.MeshBasicMaterial({ color: 0x9fc8ff })));
+  }
+  // roof: dark, with a grid of steel trusses
+  {
+    const rs = new THREE.Shape(); const pts = [];
+    for (const s of bowlSegs) for (let i = 0; i <= (s.line ? 1 : 10); i++) { const p = segAt(s, i / (s.line ? 1 : 10), BOWL_BACK + 0.5); pts.push(new THREE.Vector2(p[0], p[1])); }
+    rs.setFromPoints(pts);
+    const roof = new THREE.Mesh(new THREE.ShapeGeometry(rs).rotateX(Math.PI / 2).translate(0, GH, 0), new THREE.MeshLambertMaterial({ color: 0x0b0c10 })); gym.add(roof);
+    const tg = [];
+    for (let z = BOWL.cz - 42; z <= BOWL.cz + 42; z += 7) { tg.push(new THREE.BoxGeometry(110, 0.7, 0.3).translate(113, GH - 0.6, z)); tg.push(new THREE.BoxGeometry(110, 0.08, 0.6).translate(113, GH - 1.0, z)); }
+    for (let x = 113 - 50; x <= 113 + 50; x += 10) tg.push(new THREE.BoxGeometry(0.3, 0.5, 92).translate(x, GH - 0.5, BOWL.cz));
+    gym.add(new THREE.Mesh(mergeGeometries(tg), new THREE.MeshLambertMaterial({ color: 0x34363c })));
+  }
+
+  // ---- players' tunnel back to the lobby (left end, cut through the lower seats) ----
+  {
+    const tw = std(0x1a1b1f, 0.9), x0 = GX0, depth = 4.6;
+    gymBox(depth, 3.3, 0.3, tw, x0 - depth / 2, 1.65, TZ - 1.3, false); gymBox(depth, 3.3, 0.3, tw, x0 - depth / 2, 1.65, TZ + 1.3, false);
+    gymBox(depth, 0.4, 2.9, tw, x0 - depth / 2, 3.1, TZ, false);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3), new THREE.MeshBasicMaterial({ color: 0x050506 })); back.position.set(x0 - depth + 0.1, 1.5, TZ); back.rotation.y = Math.PI / 2; gym.add(back);
+    const tf = new THREE.Mesh(new THREE.PlaneGeometry(depth, 2.6), std(0x26272b, 0.9)); tf.rotation.x = -Math.PI / 2; tf.position.set(x0 - depth / 2, 0.002, TZ); gym.add(tf);
+    const tl = new THREE.Mesh(new THREE.PlaneGeometry(depth - 0.4, 0.1), new THREE.MeshBasicMaterial({ color: 0x9fc8ff })); tl.rotation.x = Math.PI / 2; tl.position.set(x0 - depth / 2, 2.89, TZ); gym.add(tl);
+    const exitSign = textPlane('LOBBY', 1.4, 0.4, '#40ff60', '#0a0a0a', 90); exitSign.position.set(x0 + 0.03, 3.55, TZ); exitSign.rotation.y = Math.PI / 2; gym.add(exitSign);
+  }
+
+  // ---- seats and fans ----
+  const fans3D = [], fansFar = [], chairs = [];
+  const seatRow = (d, y, rowIdx, near, occupancy) => {
+    for (let si = 0; si < 8; si++) {
+      const s = bowlSegs[si], L = segLen(s, d), n = Math.floor(L / 0.62);
+      const aisles = si === 0 || si === 4 ? [0.18, 0.5, 0.82] : [0.5];
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        if (aisles.some(a => Math.abs(t - a) * L < 0.6)) continue;
+        const [x, z, nx, nz] = segAt(s, t, d);
+        if (inTunnel(s, z, y + 0.1, d)) continue;
+        const ry = Math.atan2(-nx, -nz), seat = { x, y, z, ry };
+        if (near) chairs.push(seat);
+        stadium.seats.push(seat);
+        if (Math.random() < occupancy) (near ? fans3D : fansFar).push({ ...seat, shirt: fanShirt() });
+      }
+    }
+  };
+  for (let i = 0; i < LOW.rows - 1; i++) seatRow(LOW.d0 + i * LOW.depth + LOW.depth * 0.55, LOW.y0 + i * LOW.rise, i, i < 7, 0.92);
+  for (let j = 0; j < UP.rows; j++) seatRow(UP.d0 + j * UP.depth + UP.depth * 0.55, UP.y0 + j * UP.rise, j, false, 0.88);
+  // courtside: two rows of floor seats on the far sideline
+  for (const [z, x0, x1] of [[GZ1 - 2.7, 102, 124], [GZ1 - 1.7, 101.5, 124.5]]) for (let x = x0; x <= x1; x += 0.62) {
+    if (Math.abs(x - 113) < 0.5) continue;
+    const seat = { x, y: 0, z, ry: Math.PI }; chairs.push(seat); if (Math.random() < 0.95) fans3D.push({ ...seat, shirt: fanShirt() });
+  }
+  gymBoxes.push([101, 125, GZ1 - 3.05, GZ1, 1.1, 0]);
+  // team benches on the near sideline either side of the scorer's table: home in green, visitors in red
+  for (const [x0, x1, shirt] of [[101, 107.5, 0x167a3c], [118.5, 125, 0xb8282a]]) {
+    for (let x = x0; x <= x1; x += 0.65) { const seat = { x, y: 0, z: GZ0 + 1.3, ry: 0 }; chairs.push(seat); if (Math.random() < 0.8) fans3D.push({ ...seat, shirt: new THREE.Color(shirt) }); }
+    gymBoxes.push([x0 - 0.3, x1 + 0.3, GZ0 + 0.9, GZ0 + 1.7, 1.1, 0]);
+  }
+  // scorer's table with an LED front
+  gymBox(8, 0.85, 0.7, std(0x111114, 0.5), 113, 0.425, GZ0 + 1.6);
+  { const f = ribbonPlane(7.8, 0.6); f.position.set(113, 0.45, GZ0 + 1.96); gym.add(f); }
+  // build the instanced crowd
+  const dummy = new THREE.Object3D();
+  const setAttrs = (geo, list) => {
+    const shirt = new Float32Array(list.length * 3), fan = new Float32Array(list.length * 4);
+    list.forEach((f, i) => { shirt.set([f.shirt.r, f.shirt.g, f.shirt.b], i * 3); fan.set([Math.random(), Math.random() < 0.4 ? 1 : 0, Math.random(), Math.random()], i * 4); });
+    geo.setAttribute('aShirt', new THREE.InstancedBufferAttribute(shirt, 3)); geo.setAttribute('aFan', new THREE.InstancedBufferAttribute(fan, 4));
+  };
+  {
+    const geo = fanGeo.clone(); setAttrs(geo, fans3D);
+    const im = new THREE.InstancedMesh(geo, crowdMat, fans3D.length);
+    fans3D.forEach((f, i) => { dummy.position.set(f.x, f.y + 0.4, f.z); dummy.rotation.set(0, f.ry, 0); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); });
+    im.frustumCulled = false; gym.add(im);
+    const cg = mergeGeometries([new THREE.BoxGeometry(0.5, 0.07, 0.44).translate(0, 0.38, 0), new THREE.BoxGeometry(0.5, 0.55, 0.06).translate(0, 0.66, -0.22), new THREE.BoxGeometry(0.06, 0.38, 0.06).translate(0, 0.19, 0)]);
+    const cm = new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial({ color: 0x4a1016 }), chairs.length);
+    chairs.forEach((c, i) => { dummy.position.set(c.x, c.y, c.z); dummy.rotation.set(0, c.ry, 0); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); });
+    cm.frustumCulled = false; gym.add(cm);
+  }
+  {
+    const base = new THREE.PlaneGeometry(0.62, 0.95).translate(0, 0.475 + 0.25, 0);
+    const geo = new THREE.InstancedBufferGeometry(); geo.index = base.index; geo.setAttribute('position', base.attributes.position); geo.setAttribute('uv', base.attributes.uv);
+    const pos = new Float32Array(fansFar.length * 3); fansFar.forEach((f, i) => pos.set([f.x, f.y, f.z], i * 3));
+    geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(pos, 3)); setAttrs(geo, fansFar); geo.instanceCount = fansFar.length;
+    const m = new THREE.Mesh(geo, farFanMat); m.frustumCulled = false; gym.add(m);
+  }
+  stadium.fanCount = fans3D.length + fansFar.length;
+  // camera flashes popping in the stands
+  {
+    const n = 700, pos = new Float32Array(n * 3), ph = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const s = stadium.seats[Math.floor(Math.random() * stadium.seats.length)]; pos.set([s.x, s.y + 1.0, s.z], i * 3); ph[i] = Math.random(); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({
+      uniforms: { uTime: crowdU.uTime, uHype: crowdU.uHype },
+      vertexShader: `attribute float aPh; uniform float uTime; uniform float uHype; varying float vA;
+        void main() { float rate = 0.06 + aPh * 0.05 + uHype * uHype * 0.6; float f = fract(uTime * rate + aPh * 13.7);
+          vA = f < 0.02 ? 1.0 - f / 0.02 : 0.0; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = vA > 0.0 ? 900.0 * vA / -mv.z : 0.0; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying float vA; void main() { if (vA <= 0.0) discard; float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.97, 0.9) * vA * pow(max(0.0, 1.0 - r), 2.0) * 2.0, 1.0); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    m.frustumCulled = false; gym.add(m); stadium.flashes = m;
+  }
+
+  // ---- hoops: padded stanchions, glass backboards, shot-clock score displays ----
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f8ff, roughness: 0.05, transparent: true, opacity: 0.35 });
   const orange = new THREE.MeshStandardMaterial({ color: 0xff5a10, roughness: 0.35, metalness: 0.5 });
   const netMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f8, roughness: 0.9, wireframe: true });
+  const steel = std(0x2a2c30, 0.4, 0.6), padM = std(0x0f4a2a, 0.7); photo(padM, 'fabric_leather_02', [1, 1], [1, 1, 1], [0, 0], true);
   for (const [base, s] of [[COURT.x0, 1], [COURT.x1, -1]]) {
-    const boardX = base + s * 1.2, rimX = boardX + s * (0.15 + RIM_R);
-    gymBox(0.15, 3.5, 0.15, steel, base - s * 0.6, 1.75, CZ);                                   // pole
-    gymBox(Math.abs(boardX - (base - s * 0.6)), 0.12, 0.12, steel, (boardX + base - s * 0.6) / 2, 3.3, CZ);   // arm
-    gymBox(0.05, 1.05, 1.8, white, boardX, 3.425, CZ);                                            // backboard
-    const sq = new THREE.Mesh(new THREE.PlaneGeometry(0.59, 0.45), new THREE.MeshBasicMaterial({ color: 0xff3a10, wireframe: true }));
+    const boardX = base + s * 1.2, rimX = boardX + s * (0.15 + RIM_R), poleX = base - s * 1.3;
+    gymBox(1.2, 1.1, 1.6, padM, poleX - s * 0.2, 0.55, CZ);                                            // padded base
+    gymBox(0.3, 3.0, 0.3, padM, poleX, 2.0, CZ);                                                     // padded upright
+    gymBox(Math.abs(boardX - poleX), 0.18, 0.18, steel, (boardX + poleX) / 2, 3.45, CZ);             // arm
+    gymBox(0.04, 1.05, 1.8, white, boardX, 3.425, CZ);                                                // glass backboard
+    for (const [w, h, y, z] of [[0.06, 0.06, 3.95, CZ], [0.06, 0.06, 2.9, CZ]]) gymBox(w, h, 1.84, steel, boardX, y, z, false);
+    for (const z of [CZ - 0.9, CZ + 0.9]) gymBox(0.06, 1.1, 0.06, steel, boardX, 3.425, z, false);
+    const sq = new THREE.Mesh(new THREE.PlaneGeometry(0.59, 0.45), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }));
     sq.position.set(boardX + s * 0.03, 3.25, CZ); sq.rotation.y = s * Math.PI / 2; gym.add(sq);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(RIM_R, 0.01, 8, 32), orange); rim.rotation.x = Math.PI / 2; rim.position.set(rimX, RIM_Y, CZ); gym.add(rim);
     const net = new THREE.Mesh(new THREE.CylinderGeometry(RIM_R, RIM_R * 0.6, 0.42, 12, 3, true), netMat); net.position.set(rimX, RIM_Y - 0.21, CZ); gym.add(net);
     hoops.push({ rim: new THREE.Vector3(rimX, RIM_Y, CZ), s, net });
+    gymBox(0.3, 0.5, 0.9, steel, boardX - s * 0.05, 4.25, CZ, false);
+    const clock = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.4), new THREE.MeshBasicMaterial({ map: scoreboard.t }));
+    clock.position.set(boardX + s * 0.11, 4.25, CZ); clock.rotation.y = s * Math.PI / 2; gym.add(clock);
   }
-  // scoreboard on the front wall
-  gymBox(3.2, 1.6, 0.2, new THREE.MeshStandardMaterial({ color: 0x111111 }), 113, 5, GZ0 + 0.1, false);
-  const sb = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), new THREE.MeshBasicMaterial({ map: scoreboard.t })); sb.position.set(113, 5, GZ0 + 0.21); gym.add(sb);
-  // exit door back to the lobby
-  const frameM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
-  gymBox(0.12, 2.4, 0.2, frameM, 107.3, 1.2, GZ0 + 0.1, false); gymBox(0.12, 2.4, 0.2, frameM, 108.7, 1.2, GZ0 + 0.1, false);
-  gymBox(1.52, 0.12, 0.2, frameM, 108, 2.4, GZ0 + 0.1, false);
-  const doorway = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.35), new THREE.MeshBasicMaterial({ color: 0x3a2a18 })); doorway.position.set(108, 1.18, GZ0 + 0.02); gym.add(doorway);
-  const exitSign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); exitSign.position.set(108, 2.7, GZ0 + 0.03); gym.add(exitSign);
-  drawScoreboard();
+
+  // ---- centre-hung screen: 4 big screens, LED rings, cables to the roof ----
+  {
+    const J = new THREE.Group(); J.position.set(113, 0, CZ); gym.add(J);
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    stadium.jumbo = { c, g: c.getContext('2d'), t, group: J };
+    const body = new THREE.MeshLambertMaterial({ color: 0x0c0c0e });
+    const scr = new THREE.MeshBasicMaterial({ map: t });
+    const bx = (w, h, d, y, m = body) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.y = y; J.add(b); return b; };
+    bx(8.4, 4.4, 5.4, 15); bx(8.8, 0.7, 5.8, 12.45); bx(8.8, 0.7, 5.8, 17.55); bx(6, 1.5, 3.4, 11.4); bx(6.2, 0.4, 3.6, 10.5);
+    // LED rings round the top, the bottom and the small lower screen box
+    for (const [w, d, h, y] of [[8.8, 5.8, 0.7, 12.45], [8.8, 5.8, 0.7, 17.55], [6.2, 3.6, 0.4, 10.5]]) {
+      for (const [pw, x, z, ry] of [[w, 0, d / 2 + 0.01, 0], [w, 0, -d / 2 - 0.01, Math.PI], [d, w / 2 + 0.01, 0, Math.PI / 2], [d, -w / 2 - 0.01, 0, -Math.PI / 2]]) {
+        const r = ribbonPlane(pw, h); r.position.set(x, y, z); r.rotation.y = ry; J.add(r);
+      }
+    }
+    for (const [x, z, ry] of [[0, 1.71, 0], [0, -1.71, Math.PI]]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.3), scr); p.position.set(x, 11.4, z); p.rotation.y = ry; J.add(p); }
+    for (const [w, h, x, z, ry] of [[8, 4, 0, 2.71, 0], [8, 4, 0, -2.71, Math.PI], [5, 2.5, 4.21, 0, Math.PI / 2], [5, 2.5, -4.21, 0, -Math.PI / 2]]) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), scr); p.position.set(x, 15, z); p.rotation.y = ry; J.add(p);
+    }
+    for (const [x, z] of [[-3.5, -2], [3.5, -2], [-3.5, 2], [3.5, 2]]) { const k = new THREE.Mesh(new THREE.BoxGeometry(0.06, GH - 17.9, 0.06), steel); k.position.set(x, (GH + 17.9) / 2, z); J.add(k); }
+    ballBoxes.push([113 - 4.4, 113 + 4.4, CZ - 2.9, CZ + 2.9, 17.9, 10.3]);
+  }
+  // ---- light rig over the court: a frame of bright lamp banks + 8 moving spotlights ----
+  {
+    const fy = 23, frameG = [], lampG = [];
+    for (const z of [CZ - 9, CZ + 9]) frameG.push(new THREE.BoxGeometry(30, 0.7, 0.7).translate(113, fy, z));
+    for (const x of [113 - 15, 113 + 15]) frameG.push(new THREE.BoxGeometry(0.7, 0.7, 18).translate(x, fy, CZ));
+    for (const [x, z] of [[98, CZ - 9], [128, CZ - 9], [98, CZ + 9], [128, CZ + 9]]) frameG.push(new THREE.BoxGeometry(0.06, GH - fy, 0.06).translate(x, (GH + fy) / 2, z));
+    for (let x = 100; x <= 126; x += 2) for (const z of [CZ - 9, CZ + 9]) lampG.push(new THREE.BoxGeometry(0.9, 0.12, 0.5).translate(x, fy - 0.42, z + (z < CZ ? 0.5 : -0.5)));
+    for (let z = CZ - 7; z <= CZ + 7; z += 2) for (const x of [98, 128]) lampG.push(new THREE.BoxGeometry(0.5, 0.12, 0.9).translate(x + (x < 113 ? 0.5 : -0.5), fy - 0.42, z));
+    gym.add(new THREE.Mesh(mergeGeometries(frameG), std(0x25272b, 0.5, 0.6)));
+    gym.add(new THREE.Mesh(mergeGeometries(lampG), new THREE.MeshBasicMaterial({ color: 0xfffaf0 })));
+    const haloM = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4dc, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
+    for (let x = 100; x <= 126; x += 4) for (const z of [CZ - 8.5, CZ + 8.5]) { const h = new THREE.Sprite(haloM); h.scale.set(3, 3, 1); h.position.set(x, fy - 0.6, z); gym.add(h); }
+    // spotlights: soft additive cones that sweep the crowd and go crazy when you score
+    const grad = canvasTex(4, 64, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#fff'); gr.addColorStop(0.25, '#888'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+    const coneGeo = new THREE.CylinderGeometry(0.2, 3.2, 30, 20, 1, true).translate(0, -15, 0);
+    const spots = [[98, CZ - 9], [113, CZ - 9], [128, CZ - 9], [98, CZ + 9], [113, CZ + 9], [128, CZ + 9], [98, CZ], [128, CZ]];
+    spots.forEach(([x, z], i) => {
+      const piv = new THREE.Group(); piv.position.set(x, fy - 0.6, z); piv.rotation.order = 'YXZ'; gym.add(piv);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, alphaMap: grad, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+      piv.add(new THREE.Mesh(coneGeo, mat));
+      const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); head.scale.set(1.4, 1.4, 1); piv.add(head);
+      stadium.beams.push({ piv, mat, head, base: Math.atan2(x - 113, z - CZ) + Math.PI, ph: i * 0.9 });
+    });
+  }
+  // confetti for three pointers
+  {
+    const n = 500, g = new THREE.PlaneGeometry(0.07, 0.045);
+    const m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), n);
+    const cols = [0xffd23a, 0x3cff7a, 0xffffff, 0x2a7cff, 0xff4a3a];
+    m.userData.p = []; for (let i = 0; i < n; i++) { m.setColorAt(i, new THREE.Color(cols[i % cols.length])); m.userData.p.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3() }); }
+    m.visible = false; m.frustumCulled = false; gym.add(m); stadium.confetti = m;
+  }
 }
 buildGym();
-rooms.gym = { x0: GX0, x1: GX1, z0: GZ0, z1: GZ1, h: GH, boxes: gymBoxes };
+rooms.gym = { x0: GX0, x1: GX1, z0: GZ0, z1: GZ1, h: GH, boxes: gymBoxes, round: BOWL };
+
+// ---- stadium sounds (all generated): crowd murmur loop, cheers, groans, claps, the horn ----
+function synthBuf(seconds, fill) { const b = actx.createBuffer(1, Math.floor(actx.sampleRate * seconds), actx.sampleRate); fill(b.getChannelData(0), actx.sampleRate); return b; }
+function crowdVoices(d, sr, { n = 24, f0 = 240, f1 = 260, t0 = 0, t1 = d.length / sr, env = () => 1, vol = 0.05 } = {}) {
+  // a bunch of detuned "voices" (a buzzy vowel each) sliding from f0 to f1: reads as people yelling together
+  for (let k = 0; k < n; k++) {
+    const det = 0.75 + Math.random() * 0.6, st = t0 + Math.random() * 0.25, vib = 4 + Math.random() * 3, ph = Math.random() * 6;
+    let phase = 0;
+    for (let i = Math.floor(st * sr); i < Math.min(d.length, t1 * sr); i++) {
+      const t = i / sr, u = (t - t0) / (t1 - t0), f = (f0 + (f1 - f0) * u) * det * (1 + 0.02 * Math.sin(t * vib * 6.283 + ph));
+      phase += f / sr * 6.283;
+      d[i] += (Math.sin(phase) + 0.55 * Math.sin(2 * phase) + 0.35 * Math.sin(3 * phase) + 0.2 * Math.sin(5 * phase)) * env(u, t) * vol;
+    }
+  }
+}
+function bandNoise(d, sr, env, vol, lo = 0.08, hi = 0.35) {
+  let a = 0, b = 0;
+  for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; a += (w - a) * hi; b += (a - b) * lo; d[i] += (a - b) * env(i / d.length, i / sr) * vol; }
+}
+const crowdBuf = (() => { const raw = synthBuf(8.6, (d, sr) => {
+  // a big room full of people: rumble + chatter (noise that swells in syllable-like bursts), seamless loop
+  const L = d.length, sy = Array.from({ length: 9 }, () => [2 + Math.random() * 4, Math.random() * 6]);
+  bandNoise(d, sr, (u, t) => 0.55 + 0.45 * sy.reduce((s, [f, p]) => s + Math.max(0, Math.sin(t * f * 6.283 + p)), 0) / 4.5, 0.9, 0.05, 0.4);
+  let lo = 0; for (let i = 0; i < L; i++) { lo += ((Math.random() * 2 - 1) - lo) * 0.01; d[i] += lo * 1.6; }
+  const X = Math.floor(sr * 0.6); for (let i = 0; i < X; i++) { const k = i / X; d[i] = d[i] * k + d[L - X + i] * (1 - k); }   // crossfade the ends
+});
+  const X = Math.floor(actx.sampleRate * 0.6), d = raw.getChannelData(0);
+  return synthBuf((d.length - X) / actx.sampleRate, (o) => o.set(d.subarray(0, o.length)));   // drop the tail we faded into the start: seamless loop
+})();
+const cheerBuf = synthBuf(4, (d, sr) => {
+  const env = (u, t) => Math.min(1, t / 0.25) * Math.max(0, 1 - Math.max(0, t - 1.6) / 2.4);
+  bandNoise(d, sr, env, 1.4, 0.06, 0.45);
+  crowdVoices(d, sr, { n: 30, f0: 300, f1: 520, t0: 0, t1: 3.6, env: (u) => Math.min(1, u * 8) * (1 - u) ** 1.2, vol: 0.03 });
+  for (const [t0, f] of [[0.3, 2600], [0.9, 3100], [1.5, 2800]]) { let ph = 0; for (let i = Math.floor(t0 * sr); i < (t0 + 0.7) * sr; i++) { const t = i / sr - t0; ph += (f + 500 * Math.sin(t * 9)) / sr * 6.283; d[i] += Math.sin(ph) * 0.08 * Math.sin(Math.PI * t / 0.7); } }   // whistles
+  for (let c = 0; c < 140; c++) { const t0 = 0.8 + Math.random() * 2.6, s = Math.floor(t0 * sr); for (let i = 0; i < sr * 0.03 && s + i < d.length; i++) d[s + i] += (Math.random() * 2 - 1) * Math.exp(-i / sr * 200) * 0.25 * (1 - (t0 - 0.8) / 2.8); }   // claps
+});
+const awwBuf = synthBuf(1.8, (d, sr) => {
+  crowdVoices(d, sr, { n: 26, f0: 270, f1: 160, env: (u) => Math.min(1, u * 6) * (1 - u) ** 1.5, vol: 0.04 });
+  bandNoise(d, sr, (u) => Math.min(1, u * 6) * (1 - u), 0.5, 0.03, 0.2);
+});
+const crowdClapBuf = synthBuf(2.4, (d, sr) => {
+  // the crowd claps: clap clap, clap clap clap
+  for (const t0 of [0, 0.42, 0.95, 1.18, 1.41]) for (let c = 0; c < 60; c++) { const s = Math.floor((t0 + Math.random() * 0.05) * sr); for (let i = 0; i < sr * 0.025 && s + i < d.length; i++) d[s + i] += (Math.random() * 2 - 1) * Math.exp(-i / sr * 260) * 0.12; }
+  crowdVoices(d, sr, { n: 18, f0: 330, f1: 300, t0: 1.6, t1: 2.35, env: (u) => Math.sin(Math.PI * u), vol: 0.035 });
+});
+const hornBuf = synthBuf(1.3, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t * 30) * Math.min(1, (1.3 - t) * 8); let v = 0; for (const f of [233, 294, 350]) v += Math.sign(Math.sin(t * f * 6.283)) * 0.5 + Math.sin(t * f * 2 * 6.283) * 0.3; d[i] = Math.tanh(v * 0.5) * 0.35 * e; } });
+const crowdLoop = new THREE.Audio(listener); crowdLoop.setBuffer(crowdBuf); crowdLoop.setLoop(true); crowdLoop.setVolume(0);
+function arenaCheer(text, pts, big) {
+  stadium.cheer = big ? 5.5 : 3.8; stadium.cheerText = text; stadium.cheerPts = pts; stadium.jumboMode = 'cheer'; stadium.jumboT = stadium.cheer; stadium.madeThisShot = true;
+  play(cheerBuf, big ? 1.0 : 0.8, 0.95 + Math.random() * 0.1);
+  if (big) { play(hornBuf, 0.5); confettiBurst(); }
+}
+function confettiBurst() {
+  const m = stadium.confetti; m.visible = true; stadium.confT = 9;
+  for (const c of m.userData.p) { c.p.set(113 + rnd(-13, 13), rnd(18, 24), CZ + rnd(-7, 7)); c.v.set(rnd(-0.4, 0.4), rnd(-1.6, -0.8), rnd(-0.4, 0.4)); c.r.set(rnd(0, 6), rnd(0, 6), rnd(0, 6)); c.w.set(rnd(-6, 6), rnd(-6, 6), rnd(-6, 6)); }
+}
+function drawJumbo(t) {
+  const { g, c, t: tex } = stadium.jumbo, W = c.width, H = c.height;
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#071a36'); bg.addColorStop(1, '#020611'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  g.save(); g.globalAlpha = 0.1; g.fillStyle = '#2a7cff'; for (let x = -H + (t * 50 % 40); x < W; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 18, 0); g.lineTo(x + 18 + H, H); g.lineTo(x + H, H); g.fill(); } g.restore();
+  g.fillStyle = '#0e4a2a'; g.fillRect(0, 0, W, 36); g.fillStyle = '#ffd23a'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  fitText(g, 'LOST FLOORS ARENA  •  GOPHERS', W / 2, 19, W - 20, 24);
+  const mode = stadium.jumboMode, blink = Math.floor(t * 6) % 2 === 0;
+  if (mode === 'win') {
+    const home = bb.winner === 'home';
+    g.fillStyle = blink ? (home ? '#3cff7a' : '#ff6a5a') : '#ffffff'; fitText(g, home ? 'GOPHERS WIN!' : 'VISITORS WIN', W / 2, 110, W - 30, 72);
+    g.fillStyle = '#ffd23a'; fitText(g, `${bb.home} - ${bb.away}`, W / 2, 196, W - 40, 56, 'bold', 'monospace');
+  } else if (mode === 'cheer') {
+    g.fillStyle = blink ? '#ffd23a' : '#ffffff'; fitText(g, stadium.cheerText, W / 2, 118, W - 30, 78);
+    g.fillStyle = '#ff4a3a'; fitText(g, `+${stadium.cheerPts}    ${bb.home} - ${bb.away}`, W / 2, 200, W - 40, 46, 'bold', 'monospace');
+  } else if (mode === 'noise') {
+    g.fillStyle = blink ? '#ffffff' : '#3cff7a'; fitText(g, 'MAKE SOME', W / 2, 86, W - 40, 60); fitText(g, 'NOISE!', W / 2, 150, W - 40, 72);
+    g.fillStyle = '#222'; g.fillRect(60, 200, W - 120, 26);
+    const lv = Math.min(1, stadium.hype * 1.1 + 0.08 * Math.sin(t * 13)); const gr = g.createLinearGradient(60, 0, W - 60, 0); gr.addColorStop(0, '#3cff7a'); gr.addColorStop(0.6, '#ffd23a'); gr.addColorStop(1, '#ff4a3a');
+    g.fillStyle = gr; g.fillRect(62, 202, (W - 124) * lv, 22);
+  } else if (mode === 'chant') {
+    g.fillStyle = '#ffffff'; fitText(g, "LET'S GO", W / 2, 92, W - 40, 62); g.fillStyle = blink ? '#ffd23a' : '#3cff7a'; fitText(g, 'GOPHERS!', W / 2, 168, W - 40, 80);
+  } else {
+    g.fillStyle = '#3cff7a'; fitText(g, 'GOPHERS', W / 4, 66, 200, 32); g.fillStyle = '#ff6a5a'; fitText(g, 'VISITORS', 3 * W / 4, 66, 200, 32);
+    g.fillStyle = '#ffffff'; fitText(g, String(bb.home), W / 4, 140, 200, 100, 'bold', 'monospace'); fitText(g, String(bb.away), 3 * W / 4, 140, 200, 100, 'bold', 'monospace');
+    g.fillStyle = '#555'; g.fillRect(W / 2 - 2, 50, 4, 130);
+    g.fillStyle = '#ffd23a'; fitText(g, `FIRST TO ${BB_WIN} WINS`, W / 2, 222, W - 40, 30);
+  }
+  tex.needsUpdate = true;
+}
+function updateArena(dt) {
+  const t = timer.getElapsed();
+  // how loud the crowd is: shots in the air get them going, makes blow the roof off
+  if (stadium.shotT > 0) { stadium.shotT -= dt; if (stadium.shotT <= 0 && !stadium.madeThisShot && stadium.rimHit && bb.shooter !== 'away') play(awwBuf, 0.7, 0.95 + Math.random() * 0.1); }
+  stadium.cheer = Math.max(0, stadium.cheer - dt);
+  stadium.chant -= dt;
+  if (stadium.chant <= 0) { stadium.chant = rnd(18, 30); play(crowdClapBuf, 0.55); stadium.chantT = 2.4; if (stadium.cheer <= 0) { stadium.jumboMode = Math.random() < 0.5 ? 'chant' : 'noise'; stadium.jumboT = 4; } }
+  stadium.chantT = Math.max(0, (stadium.chantT || 0) - dt);
+  const target = stadium.cheer > 0 ? 1 : stadium.shotT > 0 && !stadium.madeThisShot ? 0.55 : stadium.chantT > 0 ? 0.62 : 0.22;
+  stadium.hype += (target - stadium.hype) * Math.min(1, dt * (target > stadium.hype ? 4 : 0.6));
+  crowdU.uTime.value = t; crowdU.uHype.value = stadium.hype;
+  crowdLoop.setVolume(0.18 + stadium.hype * 0.55);
+  // the big screen cycles: score, noise meter, chant
+  stadium.jumboT -= dt;
+  if (stadium.jumboT <= 0 && stadium.jumboMode === 'win' && bb.phase === 'over') stadium.jumboT = 1;
+  if (stadium.jumboT <= 0) { stadium.jumboMode = stadium.jumboMode === 'score' ? (Math.random() < 0.5 ? 'noise' : 'chant') : 'score'; stadium.jumboT = stadium.jumboMode === 'score' ? 9 : 4; }
+  stadium.jumboRedraw -= dt;
+  if (stadium.jumboRedraw <= 0 && (stadium.jumboMode !== 'score' || stadium.jumboDirty)) { drawJumbo(t); stadium.jumboRedraw = 1 / 12; stadium.jumboDirty = false; }
+  ribbonTex.offset.x = (ribbonTex.offset.x + dt * (stadium.cheer > 0 ? 0.25 : 0.04)) % 1;
+  ribbonMat.color.setHSL(stadium.cheer > 0 ? (t * 1.5) % 1 : 0, stadium.cheer > 0 ? 0.6 : 0, stadium.cheer > 0 ? 0.65 : 1);
+  // spotlights
+  const wild = stadium.cheer > 0;
+  for (const b of stadium.beams) {
+    const sp = wild ? 2.4 : 0.35;
+    b.piv.rotation.y = b.base + Math.sin(t * sp + b.ph) * (wild ? 1.6 : 0.9);
+    b.piv.rotation.x = (wild ? 0.5 : 0.75) + Math.sin(t * sp * 0.7 + b.ph * 2) * (wild ? 0.45 : 0.2);
+    if (wild) b.mat.color.setHSL((t * 0.8 + b.ph * 0.13) % 1, 0.9, 0.6); else b.mat.color.setRGB(0.75, 0.85, 1);
+    b.mat.opacity = wild ? 0.24 : 0.12; b.head.material.color.copy(b.mat.color);
+  }
+  // confetti
+  if (stadium.confT > 0) {
+    stadium.confT -= dt; const m = stadium.confetti, dm = new THREE.Object3D();
+    m.userData.p.forEach((c, i) => {
+      c.v.x += Math.sin(t * 3 + i) * dt * 0.8; c.p.addScaledVector(c.v, dt); if (c.p.y < 0.01) { c.p.y = 0.01; c.v.set(0, 0, 0); c.w.set(0, 0, 0); c.r.x = -Math.PI / 2; }
+      c.r.x += c.w.x * dt; c.r.y += c.w.y * dt; c.r.z += c.w.z * dt;
+      dm.position.copy(c.p); dm.rotation.copy(c.r); dm.updateMatrix(); m.setMatrixAt(i, dm.matrix);
+    });
+    m.instanceMatrix.needsUpdate = true; if (stadium.confT <= 0) m.visible = false;
+  }
+  // a ball that lands in the stands gets thrown back by a fan
+  const p = ball.mesh.position, bd = bowlD(p.x, p.z);
+  if (!ball.held && bd.d > 0.1 && ball.v.length() < 0.8) {
+    stadium.stuck += dt;
+    if (stadium.stuck > 1.4) {
+      stadium.stuck = 0; const T = 1.5, tx = 113 + rnd(-5, 5), tz = CZ + rnd(-3, 3);
+      p.y += 0.4; p.addScaledVector(new THREE.Vector3(-bd.nx, 0, -bd.nz), 0.3);
+      ball.v.set((tx - p.x) / T, (1.2 - p.y) / T + 4.9 * T, (tz - p.z) / T);
+      play(cheerBuf, 0.25, 1.2); stadium.hype = Math.max(stadium.hype, 0.5);
+    }
+  } else stadium.stuck = 0;
+}
 
 // The ball
 const ballTex = canvasTex(512, 256, (g, w, h) => {
@@ -5065,23 +5585,35 @@ gym.add(ball.mesh);
 const pawVel = { left: [], right: [] }, pawPrev = { left: new THREE.Vector3(), right: new THREE.Vector3() };
 const avgVel = (arr) => { const v = new THREE.Vector3(); arr.forEach(a => v.add(a)); return arr.length ? v.divideScalar(arr.length) : v; };
 const clangBuf = noiseBuffer(0.6, (t) => (Math.sin(t * 2 * Math.PI * 620) + Math.sin(t * 2 * Math.PI * 1480) * 0.6) * Math.exp(-t * 7) * 0.4);
-function resetBall() { ball.held = null; ball.mesh.position.set(110, BALL_R, CZ); ball.v.set(0, 0, 0); ball.shotFrom = null; }
+function resetBall() { ball.held = null; ball.bot = null; ball.mesh.position.set(110, BALL_R, CZ); ball.v.set(0, 0, 0); ball.shotFrom = null; }
 
 function startBasketball() {
   state = 'gym'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = true; sandbox.visible = false;
-  poolLights.forEach((l, i) => { const p = gymLamps[[0, 2, 3, 5][i]]; l.position.copy(p); l.intensity = 60; l.distance = 0; l.color.set(0xfff4e4); });
-  scene.fog.density = 0.008; ambient.intensity = 0.35;   // less flat fill light = real shading on walls flashlightOn = false;
+  // four strong lamps high over the court (the bright banks on the light rig)
+  poolLights.forEach((l, i) => { l.position.set(i % 2 ? 120 : 106, 21, CZ + (i < 2 ? -4 : 4)); l.intensity = 480; l.distance = 0; l.color.set(0xfff6ea); });
+  scene.fog.density = 0.004; scene.fog.color.set(0x07080c); scene.background.set(0x040508); ambient.intensity = 0.4; flashlightOn = false;
+  camera.far = 160; camera.updateProjectionMatrix();
+  if (!crowdLoop.isPlaying) crowdLoop.play();
+  stadium.hype = 0.5; stadium.cheer = 0; stadium.shotT = 0; stadium.chant = 8; stadium.jumboMode = 'chant'; stadium.jumboT = 4; stadium.jumboDirty = true;
+  play(cheerBuf, 0.6);
   monster.group.position.set(9999, 0, 9999);
-  gymScore = gymShots = gymMakes = 0; gymLast = 'FIRST TO 21?'; drawScoreboard(); resetBall();
+  resetBall(); bbNewGame();
   camera.getWorldPosition(headPos);
   rig.position.x += 112.5 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(102, 0, CZ));
   else { rig.rotation.y = Math.PI / 2; yaw = Math.PI / 2; pitch = 0; }
-  showMessage(renderer.xr.isPresenting ? 'Grab the ball with grip or trigger.\nThrow it like a real ball.' : 'Press E to pick up the ball,\nE again to shoot.', 5, '#ffd8a0');
+  showMessage(renderer.xr.isPresenting ? '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the hoop on your right. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the right hoop. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
+}
+function leaveGym() {
+  if (crowdLoop.isPlaying) crowdLoop.stop();
+  scene.fog.color.set(0x1a160a); scene.background.set(0x14120a);
+  camera.far = 80; camera.updateProjectionMatrix();
+  stadium.confetti.visible = false; stadium.confT = 0;
 }
 function gymGrab(side) {
   if (ball.held || !paws[side]?.visible) return;
+  if (ball.bot) { if (bbTrySteal(paws[side].position, 0.4)) ball.held = side; return; }
   if (paws[side].position.distanceTo(ball.mesh.position) < 0.32) {
     ball.held = side; controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
   }
@@ -5090,23 +5622,27 @@ function gymRelease(side) {
   if (ball.held !== side) return;
   ball.held = null;
   ball.v.copy(avgVel(pawVel[side])).multiplyScalar(1.3);      // a little throw assist
-  ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard();
+  bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home';
+  ball.shotFrom = ball.mesh.position.clone(); shotUp();
 }
 function deskGrabOrThrow() {
   camera.getWorldPosition(headPos);
   if (ball.held === 'desk') {
     camera.getWorldDirection(tmpV);
     ball.held = null; ball.v.copy(tmpV).multiplyScalar(7.2); ball.v.y += 3.2;
-    ball.shotFrom = ball.mesh.position.clone(); gymShots++; drawScoreboard();
-  } else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) ball.held = 'desk';
+    bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home';
+    ball.shotFrom = ball.mesh.position.clone(); shotUp();
+  } else if (ball.bot) { if (bbTrySteal(headPos, 1.6)) ball.held = 'desk'; }
+  else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) { ball.held = 'desk'; bb.offense = 'home'; }
 }
+function shotUp() { if (ball.v.length() > 2) { stadium.shotT = 2.8; stadium.rimHit = false; stadium.madeThisShot = false; } }
 function scored(hoop) {
   const far = ball.shotFrom && Math.hypot(ball.shotFrom.x - hoop.rim.x, ball.shotFrom.z - hoop.rim.z) > 6.0;
   const pts = far ? 3 : 2;
-  gymScore += pts; gymMakes++; gymLast = far ? 'THREE POINTER!' : 'NICE SHOT';
-  drawScoreboard(); play(chimeBuf, 1, far ? 1.25 : 1);
-  showMessage(`+${pts}`, 1.2, far ? '#7fd0ff' : '#ffd040');
+  if (bb.phase !== 'play') return;
+  play(chimeBuf, 1, far ? 1.25 : 1); stadium.madeThisShot = true;
   ball.shotFrom = null;
+  bbScored(hoop, pts);
 }
 function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
   const c = new THREE.Vector3(Math.max(x0, Math.min(p.x, x1)), Math.max(bottom, Math.min(p.y, top)), Math.max(z0, Math.min(p.z, z1)));
@@ -5117,23 +5653,30 @@ function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
   const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -(1 + e) * vn); if (-vn > 1) play(thumpBuf, Math.min(1, -vn * 0.15), 1.6); }
   return true;
 }
+const prevP = new THREE.Vector3();
 function updateBall(dt) {
   const p = ball.mesh.position, v = ball.v;
+  if (ball.bot) return;                    // a bot is dribbling it (updateBB moves it)
   if (ball.held === 'desk') { p.copy(camera.localToWorld(new THREE.Vector3(0.1, -0.25, -0.55))); v.set(0, 0, 0); return; }
   if (ball.held) { p.copy(paws[ball.held].localToWorld(new THREE.Vector3(0, -0.15, -0.02))); v.copy(avgVel(pawVel[ball.held])); ball.mesh.rotation.y += dt; return; }
   const steps = 3, h = dt / steps;
   for (let k = 0; k < steps; k++) {
-    ball.prevY = p.y;
+    ball.prevY = p.y; prevP.copy(p);
     v.y -= 9.8 * h; p.addScaledVector(v, h);
     // floor (bounce with the classic dribble sound)
     if (p.y < BALL_R) { p.y = BALL_R; if (v.y < 0) { if (-v.y > 0.6) play(thumpBuf, Math.min(1, -v.y * 0.2), 1.3); v.y = -v.y * 0.78; v.x *= 0.97; v.z *= 0.97; } }
     if (Math.abs(v.y) < 0.3 && p.y < BALL_R + 0.01) { const f = Math.max(0, 1 - 0.6 * h); v.x *= f; v.z *= f; }   // rolling friction
     if (p.y > GH - BALL_R) { p.y = GH - BALL_R; v.y = -Math.abs(v.y) * 0.5; }
-    if (p.x < GX0 + BALL_R) { p.x = GX0 + BALL_R; v.x = Math.abs(v.x) * 0.6; }
-    if (p.x > GX1 - BALL_R) { p.x = GX1 - BALL_R; v.x = -Math.abs(v.x) * 0.6; }
-    if (p.z < GZ0 + BALL_R) { p.z = GZ0 + BALL_R; v.z = Math.abs(v.z) * 0.6; }
-    if (p.z > GZ1 - BALL_R) { p.z = GZ1 - BALL_R; v.z = -Math.abs(v.z) * 0.6; }
+    // the LED wall and the stepped stands: land on a step, or bounce off a step's front back toward the court
+    const bd = bowlD(p.x, p.z), sy = standY(bd.d + BALL_R * 0.5);
+    if (p.y - BALL_R < sy) {
+      const ps = standY(bowlD(prevP.x, prevP.z).d + BALL_R * 0.5);
+      if (prevP.y - BALL_R >= sy - 0.03 || ps >= sy) { p.y = sy + BALL_R; if (v.y < 0) { if (-v.y > 0.8) play(thumpBuf, Math.min(0.6, -v.y * 0.1), 1.5); v.y = -v.y * 0.45; v.x *= 0.7; v.z *= 0.7; } }
+      else { p.x = prevP.x; p.z = prevP.z; const vn = v.x * bd.nx + v.z * bd.nz; v.x -= 1.55 * vn * bd.nx; v.z -= 1.55 * vn * bd.nz; if (Math.abs(vn) > 1) play(thumpBuf, Math.min(0.8, Math.abs(vn) * 0.15), 1.2); }
+    }
+    if (bd.d > 0 && Math.abs(v.y) < 0.4 && p.y - BALL_R < sy + 0.02) { const f = Math.max(0, 1 - 4 * h); v.x *= f; v.z *= f; }   // seats and fans stop it rolling
     for (const [x0, x1, z0, z1, top, bottom] of gymBoxes) ballVsBox(p, v, x0, x1, z0, z1, top, bottom, 0.6);
+    for (const [x0, x1, z0, z1, top, bottom] of ballBoxes) ballVsBox(p, v, x0, x1, z0, z1, top, bottom, 0.5);
     for (const hoop of hoops) {
       const r = hoop.rim, dx = p.x - r.x, dz = p.z - r.z, dh = Math.hypot(dx, dz);
       // rim: the closest point on the ring
@@ -5141,7 +5684,7 @@ function updateBall(dt) {
       const d = p.distanceTo(q);
       if (d < BALL_R + 0.012) {
         const n = p.clone().sub(q).divideScalar(Math.max(d, 1e-6)); p.copy(q).addScaledVector(n, BALL_R + 0.012);
-        const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.5 * vn); v.x += rnd(-0.08, 0.08); v.z += rnd(-0.08, 0.08); if (-vn > 0.8) play(clangBuf, Math.min(1, -vn * 0.3), 1); }
+        const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.5 * vn); v.x += rnd(-0.08, 0.08); v.z += rnd(-0.08, 0.08); if (-vn > 0.8) play(clangBuf, Math.min(1, -vn * 0.3), 1); if (stadium.shotT > 0) stadium.rimHit = true; }
       }
       // net slows the ball
       if (dh < RIM_R && p.y < r.y && p.y > r.y - 0.45) { const f = Math.max(0, 1 - 5 * h); v.x *= f; v.z *= f; hoop.net.scale.set(1.05, 1.08, 1.05); }
@@ -5166,7 +5709,6 @@ function updateBall(dt) {
   ball.mesh.rotation.x += v.z * dt / BALL_R; ball.mesh.rotation.z -= v.x * dt / BALL_R;
   hoops.forEach(hp => hp.net.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2));
 }
-let gymFlicker = 0;
 function updateGym(dt) {
   updatePlayer(dt);
   for (const sd of ['left', 'right']) {          // paw speed, for throwing and slapping
@@ -5175,14 +5717,256 @@ function updateGym(dt) {
     if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
     pawPrev[sd].copy(paws[sd].position);
   }
+  updateBB(dt);
   updateBall(dt);
-  // one tired lamp flickers now and then
-  gymFlicker -= dt;
-  poolLights[3].intensity = gymFlicker > 0 ? (Math.random() < 0.5 ? 8 : 55) : 55;
-  if (Math.random() < 0.002) gymFlicker = rnd(0.3, 1.2);
+  updateArena(dt);
   camera.getWorldPosition(headPos);
-  if (Math.abs(headPos.x - 108) < 0.75 && headPos.z - GZ0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `Basketball: E to grab / shoot · Score ${gymScore} · Made ${gymMakes}/${gymShots}`;
+  if (Math.abs(headPos.z - TZ) < 1.0 && headPos.x - GX0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · shoot at the RIGHT hoop · LOBBY tunnel at the left end`;
+}
+
+
+// ---------- 5 v 5 ----------
+// You and 4 gopher teammates (green, the Gophers) play 5 gopher bots (red, the Visitors). Your team shoots at the
+// right-hand hoop. Bots dribble, pass, shoot, rebound, guard their player and sometimes steal. Shots get a strong
+// aim assist so scoring is easy. First team to 25 wins.
+const BB_WIN = 25;
+const bb = { bots: [], home: 0, away: 0, phase: 'play', overT: 0, offense: 'home', lastTouch: 'home', outT: 0, noCatch: 0, passTo: null, shooter: null, youHold: 0, stealCd: 0, bounceUp: true, stats: { homeGood: 0, homeMiss: 0, awayGood: 0, awayMiss: 0, steals: 0 } };
+const bbHoop = (team) => team === 'home' ? hoops[1] : hoops[0];          // the hoop a team shoots at
+const BB_TEAM = { home: { color: 0x167a3c, trim: '#ffd23a', name: 'GOPHERS' }, away: { color: 0xb8282a, trim: '#ffffff', name: 'VISITORS' } };
+function makeJersey(team, num) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#' + new THREE.Color(BB_TEAM[team].color).getHexString(); g.fillRect(0, 0, 256, 128);
+  g.fillStyle = BB_TEAM[team].trim; g.fillRect(0, 0, 256, 8); g.fillRect(0, 120, 256, 8);
+  g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const x of [64, 192]) g.fillText(String(num), x, 68);              // number on the front and the back
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.214, 0.36, 24, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
+  m.position.y = 0.37; m.scale.z = 0.88; m.rotation.y = -Math.PI / 2;     // the front number faces +z
+  return m;
+}
+function makeBBBot(team, idx) {
+  const gph = makeGopher(Math.random() < 0.4 ? 1 : 0), num = [3, 7, 11, 23, 32][idx];
+  gph.group.add(makeJersey(team, num)); gym.add(gph.group);
+  return { gph, g: gph.group, team, idx, num, speedK: 0.9 + Math.random() * 0.2, cool: 0, shootD: 4, hold: 0, shootAnim: 0, target: new THREE.Vector3() };
+}
+function bbEnsureBots() {
+  if (bb.bots.length) return;
+  for (let i = 1; i < 5; i++) bb.bots.push(makeBBBot('home', i));      // home slot 0 is you
+  for (let i = 0; i < 5; i++) bb.bots.push(makeBBBot('away', i));
+}
+const bbTeam = (team) => bb.bots.filter(b => b.team === team);
+function youPos() { camera.getWorldPosition(headPos); return new THREE.Vector3(headPos.x, 0, headPos.z); }
+function bbMark(b) {                         // the opponent this bot guards: same slot number on the other team (home slot 0 = you)
+  if (b.team === 'home') return bb.bots.find(o => o.team === 'away' && o.idx === b.idx);
+  return b.idx === 0 ? 'you' : bb.bots.find(o => o.team === 'home' && o.idx === b.idx);
+}
+const posOf = (who) => who === 'you' ? youPos() : who.g.position.clone().setY(0);
+function bbGiveBall(who, team) {             // hand the ball to a bot (or you) and make their team the offense
+  ball.held = null; ball.bot = null; ball.v.set(0, 0, 0);
+  if (who === 'you') { if (!renderer.xr.isPresenting) ball.held = 'desk'; else { ball.mesh.position.copy(youPos()).setY(1.0); } }
+  else { ball.bot = who; who.hold = 0; who.cool = rnd(0.6, 1.2); who.shootD = Math.random() < 0.3 ? rnd(6.3, 7.2) : rnd(1.8, 4.5); }
+  bb.offense = team; bb.lastTouch = team; bb.passTo = null;
+}
+function bbInbound(team, x, z) {             // a bot of that team gets the ball at (x, z)
+  const b = bbTeam(team)[team === 'home' ? 0 : 0];
+  b.g.position.set(x, 0, z); bbGiveBall(b, team);
+}
+function bbNewGame() {
+  bbEnsureBots();
+  bb.home = bb.away = 0; bb.phase = 'play'; bb.overT = 0; bb.dead = 0; bb.inbound = null;
+  const spread = (team, i) => team === 'home' ? new THREE.Vector3(110 - (i % 3) * 2.5, 0, CZ + (i - 2) * 2.2) : new THREE.Vector3(116 + (i % 3) * 2.5, 0, CZ + (i - 2) * 2.2);
+  for (const b of bb.bots) { b.g.position.copy(spread(b.team, b.idx)); b.g.rotation.y = b.team === 'home' ? Math.PI / 2 : -Math.PI / 2; }
+  bbGiveBall(bbTeam('home')[0], 'home');                                    // Gophers start with the ball
+  drawScoreboard();
+}
+function bbSpot(b, offense) {                // where a bot without the ball wants to stand
+  if (offense) {
+    const h = bbHoop(b.team), a = h.s === 1 ? 1 : -1;      // a = +1 when the hoop is on the left (x small)
+    const S = [[6.6, 0], [5.2, -4.3], [5.2, 4.3], [1.4, -4.9], [1.4, 4.9]][b.idx];
+    return new THREE.Vector3(h.rim.x + a * S[0], 0, CZ + S[1]);
+  }
+  const m = bbMark(b), mp = m ? posOf(m) : new THREE.Vector3(113, 0, CZ), own = bbHoop(b.team === 'home' ? 'away' : 'home').rim;
+  const toHoop = new THREE.Vector3(own.x - mp.x, 0, own.z - mp.z); const d = toHoop.length();
+  return mp.addScaledVector(toHoop.normalize(), Math.min(1.1, d * 0.5));
+}
+function bbMove(b, target, speed, dt) {
+  const p = b.g.position, dir = new THREE.Vector3(target.x - p.x, 0, target.z - p.z), d = dir.length();
+  const moving = d > 0.15;
+  if (moving) { dir.divideScalar(d); const s = Math.min(speed, d * 4); p.x += dir.x * s * dt; p.z += dir.z * s * dt; }
+  // keep apart from each other and from you
+  for (const o of bb.bots) if (o !== b) { const dx = p.x - o.g.position.x, dz = p.z - o.g.position.z, dd = Math.hypot(dx, dz); if (dd < 0.55 && dd > 1e-4) { p.x += dx / dd * (0.55 - dd) * 0.5; p.z += dz / dd * (0.55 - dd) * 0.5; } }
+  const yp = youPos(), dx = p.x - yp.x, dz = p.z - yp.z, dd = Math.hypot(dx, dz); if (dd < 0.55 && dd > 1e-4) { p.x += dx / dd * (0.55 - dd); p.z += dz / dd * (0.55 - dd); }
+  p.x = Math.max(COURT.x0 - 1.5, Math.min(COURT.x1 + 1.5, p.x)); p.z = Math.max(COURT.z0 - 1.2, Math.min(COURT.z1 + 1.2, p.z));
+  return moving ? Math.min(speed, d * 4) : 0;
+}
+function bbFace(b, x, z, dt) { const want = Math.atan2(x - b.g.position.x, z - b.g.position.z); let dy = want - b.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.g.rotation.y += dy * Math.min(1, dt * 8); }
+function bbHand(b) { return b.g.localToWorld(new THREE.Vector3(0.28, 0, 0.32)); }
+function bbShoot(b) {
+  const h = bbHoop(b.team), p = ball.mesh.position, start = b.g.localToWorld(new THREE.Vector3(0, 1.3 / GOPHER_SCALE, 0.25));
+  const dist = Math.hypot(h.rim.x - start.x, h.rim.z - start.z), three = dist > 6.0;
+  let near = Infinity; for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(b.g.position));
+  if (b.team === 'away') near = Math.min(near, youPos().distanceTo(b.g.position));
+  const make = Math.random() < (b.team === 'home' ? (three ? 0.5 : 0.72) : (three ? 0.36 : 0.55)) - (near < 1 ? 0.12 : 0);   // your team shoots better
+  const tgt = h.rim.clone(); tgt.y += 0.06;
+  if (!make) { const a = Math.random() * 6.28, r = rnd(0.24, 0.32); tgt.x += Math.cos(a) * r; tgt.z += Math.sin(a) * r; }
+  const T = 0.75 + dist * 0.07;
+  p.copy(start); ball.v.set((tgt.x - p.x) / T, (tgt.y - p.y) / T + 4.9 * T, (tgt.z - p.z) / T);
+  ball.bot = null; ball.shotFrom = start.clone(); bb.shooter = b.team; bb.lastTouch = b.team; bb.noCatch = 0.6; b.shootAnim = 0.5;
+  stadium.shotT = 2.8; stadium.rimHit = false; stadium.madeThisShot = false;
+  bb.stats[b.team + (make ? 'Good' : 'Miss')]++;
+}
+function bbPass(b, to) {
+  const p = ball.mesh.position, start = bbHand(b); start.y = 0.9;
+  const tp = to === 'you' ? (camera.getWorldPosition(headPos), headPos.clone().add(new THREE.Vector3(0, -0.35, 0))) : to.g.position.clone().setY(0.85);
+  const d = tp.distanceTo(start), T = 0.15 + d / 10;
+  p.copy(start); ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T);
+  ball.bot = null; bb.passTo = to; bb.lastTouch = b.team; bb.noCatch = 0.2;
+  if (to === 'you') showMessage('Pass to you!', 1, '#3cff7a');
+}
+function bbOpenMate(b) {                    // the teammate (or you) furthest from any defender, preferring ones nearer the hoop
+  const mates = [...bbTeam(b.team).filter(o => o !== b), ...(b.team === 'home' ? ['you'] : [])];
+  let best = null, bs = -Infinity;
+  for (const m of mates) {
+    const mp = posOf(m); let near = Infinity;
+    for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(mp));
+    const h = bbHoop(b.team).rim, score = near - Math.hypot(h.x - mp.x, h.z - mp.z) * 0.15 + (m === 'you' ? 1.2 : 0) + Math.random() * 0.5;
+    if (score > bs) { bs = score; best = m; }
+  }
+  return best;
+}
+function bbScored(hoop, pts) {
+  const team = hoop === hoops[1] ? 'home' : 'away';
+  bb[team] += pts; drawScoreboard();
+  if (team === 'home') arenaCheer(pts === 3 ? 'THREE!' : ['BUCKET!', 'SWISH!', 'GOPHERS SCORE!'][Math.floor(Math.random() * 3)], pts, pts === 3);
+  else { play(awwBuf, 0.6); stadium.cheerText = 'VISITORS SCORE'; }
+  showMessage(`${team === 'home' ? 'GOPHERS' : 'VISITORS'} +${pts}\n${bb.home} - ${bb.away}`, 1.6, team === 'home' ? '#3cff7a' : '#ff6a5a');
+  if (bb[team] >= BB_WIN) {
+    bb.phase = 'over'; bb.overT = 8; bb.winner = team;
+    stadium.cheer = team === 'home' ? 7 : 0; stadium.jumboMode = 'win'; stadium.jumboT = 8; stadium.jumboDirty = true;
+    if (team === 'home') { play(hornBuf, 0.6); confettiBurst(); play(cheerBuf, 1); addXP(50); setTimeout(() => showMessage(`YOU WIN ${bb.home} - ${bb.away}!\n+50 XP`, 5, '#ffd23a'), 1800); }
+    else { play(hornBuf, 0.4, 0.8); addXP(10); setTimeout(() => showMessage(`Visitors win ${bb.away} - ${bb.home}\n+10 XP for playing`, 5, '#ff8a7a'), 1800); }
+    return;
+  }
+  // the other team takes it out under the hoop that was scored on
+  const other = team === 'home' ? 'away' : 'home', h = hoop.rim;
+  bb.dead = 1.0; bb.inbound = [other, h.x + (hoop.s === 1 ? -0.6 : 0.6), CZ + 1.5];   // dead ball for a moment, then inbound
+}
+function bbAssist() {
+  // easy mode: a throw that's roughly toward the Gophers' hoop gets steered right into it
+  const h = bbHoop('home').rim, p = ball.mesh.position, v = ball.v;
+  const dx = h.x - p.x, dz = h.z - p.z, hd = Math.hypot(dx, dz), hs = Math.hypot(v.x, v.z);
+  if (hs < 1.5 || hd < 0.3 || hd > 12) return;
+  const cos = (v.x * dx + v.z * dz) / (hs * hd);
+  if (cos < Math.cos(0.55) || v.y < -0.5) return;
+  const T = Math.max(0.55, Math.min(1.6, 0.7 + hd * 0.07));
+  const ideal = new THREE.Vector3(dx / T, (h.y + 0.06 - p.y) / T + 4.9 * T, dz / T);
+  v.lerp(ideal, 0.88);
+}
+function bbUpdateBot(b, dt, t) {
+  const p = b.g.position, gph = b.gph, hasBall = ball.bot === b, offense = bb.offense === b.team;
+  let speed = 0;
+  if (bb.phase !== 'play') {                                  // after the game: winners celebrate
+    const win = bb.winner === b.team;
+    gph.armL.rotation.x = gph.armR.rotation.x = win ? -2.8 + Math.sin(t * 10 + b.idx) * 0.3 : -0.1;
+    p.y = win ? Math.abs(Math.sin(t * 7 + b.idx)) * 0.25 : 0; return;
+  }
+  const loose = !ball.bot && !ball.held;
+  if (hasBall) {
+    const h = bbHoop(b.team).rim, dist = Math.hypot(h.x - p.x, h.z - p.z);
+    b.hold += dt; b.cool -= dt;
+    const tgt = new THREE.Vector3(h.x + (h.x < 113 ? 1 : -1) * Math.min(dist, b.shootD) * 0.98, 0, CZ + (p.z - CZ) * 0.7);
+    speed = bbMove(b, dist > b.shootD ? tgt : p, 2.6 * b.speedK, dt);
+    bbFace(b, h.x, h.z, dt);
+    if (b.cool <= 0) {
+      b.cool = rnd(0.4, 0.9);
+      let near = Infinity; for (const o of bb.bots) if (o.team !== b.team) near = Math.min(near, o.g.position.distanceTo(p));
+      if (b.team === 'away') near = Math.min(near, youPos().distanceTo(p));
+      if (dist <= b.shootD + 0.3 || b.hold > 7) bbShoot(b);
+      else if ((near < 1.1 && Math.random() < 0.55) || Math.random() < 0.18) { const m = bbOpenMate(b); if (m) bbPass(b, m); }
+    }
+  } else if (loose) {
+    // nearest bot on each team goes for the loose ball, the rest get back into position
+    const bp = ball.mesh.position;
+    const mine = bbTeam(b.team).reduce((best, o) => o.g.position.distanceTo(bp) < best.g.position.distanceTo(bp) ? o : best);
+    if (mine === b && !(bb.passTo === 'you' && b.team === 'home')) speed = bbMove(b, bp, 3.6 * b.speedK, dt);
+    else speed = bbMove(b, bbSpot(b, offense), 3.0 * b.speedK, dt);
+    bbFace(b, bp.x, bp.z, dt);
+  } else {
+    speed = bbMove(b, bbSpot(b, offense), 3.0 * b.speedK, dt);
+    const bp = ball.mesh.position; bbFace(b, bp.x, bp.z, dt);
+    // defenders right on the dribbler can poke it away
+    if (!offense && ball.bot && ball.bot.team !== b.team && p.distanceTo(ball.bot.g.position) < 0.8 && Math.random() < 0.12 * dt) {
+      bbGiveBall(b, b.team); bb.stats.steals++; play(thumpBuf, 0.6, 1.4); if (b.team === 'away') stadium.hype = Math.min(stadium.hype, 0.15);
+    }
+    if (!offense && ball.held && b.team === 'away' && p.distanceTo(youPos()) < 0.75 && bb.stealCd <= 0 && Math.random() < 0.08 * dt) {
+      bbGiveBall(b, 'away'); showMessage('Stolen!', 1.2, '#ff6a5a'); bb.stealCd = 2;
+    }
+  }
+  // arms: dribbling hand, shooting arms up, defenders' arms up, running swing
+  b.shootAnim = Math.max(0, b.shootAnim - dt);
+  const sw = speed > 0.4 ? Math.sin(t * 11 + b.speedK * 9) * 0.6 : 0;
+  if (b.shootAnim > 0) gph.armL.rotation.x = gph.armR.rotation.x = -2.9;
+  else if (hasBall) { gph.armR.rotation.x = -0.9 + Math.sin(t * 9) * 0.25; gph.armL.rotation.x = -0.3 - sw * 0.5; }
+  else if (!offense && ball.bot && p.distanceTo(ball.bot.g.position) < 1.6) { gph.armL.rotation.x = -2.2; gph.armR.rotation.x = -2.0 + Math.sin(t * 7) * 0.3; }
+  else { gph.armL.rotation.x = -sw * 0.8; gph.armR.rotation.x = sw * 0.8; }
+  p.y = 0;
+}
+function updateBB(dt) {
+  const t = timer.getElapsed();
+  bb.noCatch = Math.max(0, bb.noCatch - dt); bb.stealCd = Math.max(0, bb.stealCd - dt);
+  if (bb.dead > 0) { bb.dead -= dt; bb.noCatch = Math.max(bb.noCatch, 0.05); if (bb.dead <= 0 && bb.phase === 'play' && bb.inbound) { bbInbound(...bb.inbound); bb.inbound = null; } }
+  if (bb.phase === 'over') { bb.overT -= dt; if (bb.overT <= 0) { bbNewGame(); stadium.jumboMode = 'score'; stadium.jumboT = 6; stadium.jumboDirty = true; showMessage('New game! First to 25', 2.5, '#ffd8a0'); } }
+  for (const b of bb.bots) bbUpdateBot(b, dt, t);
+  if (bb.phase !== 'play') return;
+  const bp = ball.mesh.position;
+  // a dribbling bot bounces the ball
+  if (ball.bot) {
+    const hnd = bbHand(ball.bot), ph = Math.abs(Math.sin(t * 8));
+    bp.set(hnd.x, BALL_R + ph * 0.62, hnd.z);
+    const up = Math.cos(t * 8) * Math.sin(t * 8) > 0; if (up && !bb.bounceUp && ph < 0.15) play(thumpBuf, 0.25, 1.3); bb.bounceUp = up;
+    ball.v.set(0, 0, 0);
+  }
+  if (ball.held) { bb.youHold += dt; bb.lastTouch = 'home'; bb.offense = 'home'; } else bb.youHold = 0;
+  // catching: bots grab a loose ball that comes near their chest (a pass, a rebound, or an interception)
+  if (!ball.bot && !ball.held && bb.noCatch <= 0 && bp.y < 2.0) {
+    let best = null, bd = 0.7;
+    for (const b of bb.bots) {
+      if (bb.passTo === 'you' && b.team === 'home') continue;
+      const d = Math.hypot(bp.x - b.g.position.x, bp.z - b.g.position.z) + Math.max(0, Math.abs(bp.y - 0.8) - 0.6);
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (best) { bbGiveBall(best, best.team); if (stadium.shotT > 0 && !stadium.madeThisShot) stadium.shotT = Math.min(stadium.shotT, 0.01); }
+  }
+  // a pass to you: caught automatically when it gets close
+  if (bb.passTo === 'you' && !ball.bot && !ball.held) {
+    camera.getWorldPosition(headPos);
+    if (renderer.xr.isPresenting) { for (const sd of ['right', 'left']) if (paws[sd].visible && paws[sd].position.distanceTo(bp) < 0.45) { ball.held = sd; bb.passTo = null; break; } }
+    else if (headPos.distanceTo(bp) < 1.3) { ball.held = 'desk'; bb.passTo = null; }
+    if (bp.y < 0.3) bb.passTo = null;
+  }
+  // out of bounds: a ball rolling off the court goes to the other team at the sideline
+  if (!ball.bot && !ball.held && bb.dead <= 0 && (bp.y < 0.4 || ball.v.length() < 1.5) && bp.y < 3 && (bp.x < COURT.x0 || bp.x > COURT.x1 || bp.z < COURT.z0 || bp.z > COURT.z1)) {
+    bb.outT += dt;
+    if (bb.outT > 0.8) { bb.outT = 0; const team = bb.lastTouch === 'home' ? 'away' : 'home'; bbInbound(team, Math.max(COURT.x0 + 0.5, Math.min(COURT.x1 - 0.5, bp.x)), Math.max(COURT.z0 + 0.3, Math.min(COURT.z1 - 0.3, bp.z))); showMessage(`Out of bounds\n${team === 'home' ? 'Gophers' : 'Visitors'} ball`, 1.5, '#fff'); }
+  } else bb.outT = 0;
+}
+// steal from a bot: on a computer press E next to them, in VR grab the ball out of their hands
+function bbTrySteal(fromPos, reach) {
+  if (!ball.bot || ball.bot.team === 'home' || bb.stealCd > 0) return false;
+  if (fromPos.distanceTo(ball.mesh.position) > reach) return false;
+  bb.stealCd = 0.8;
+  if (Math.random() < 0.5) { ball.bot = null; bb.offense = 'home'; bb.lastTouch = 'home'; play(thumpBuf, 0.7, 1.4); showMessage('STEAL!', 1.2, '#3cff7a'); stadium.hype = 0.9; return true; }
+  showMessage('Missed the steal', 0.9, '#ffb0a0'); return false;
+}
+function bbDeskPass() {                     // Q on a computer: pass to the teammate you're looking at most
+  if (ball.held !== 'desk') return;
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
+  let best = null, bs = 0.3;
+  for (const b of bbTeam('home')) { const d = b.g.position.clone().setY(headPos.y).sub(headPos); const s = d.normalize().dot(tmpV); if (s > bs) { bs = s; best = b; } }
+  if (!best) return;
+  const p = ball.mesh.position, tp = best.g.position.clone().setY(0.85), T = 0.15 + p.distanceTo(tp) / 10;
+  ball.held = null; ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T); bb.noCatch = 0.15; bb.passTo = best;
 }
 
 
@@ -7126,7 +7910,7 @@ function updateMine(dt) {
     const g = caveGround(headPos.x, headPos.z, rig.position.y);
     mineGrounded = rig.position.y <= g + 0.02;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
-    if (keysDown.Space && mineGrounded) body.vel.y = 6.2;
+    if (keysDown.Space && mineGrounded) body.vel.y = 8.2;
   }
   camera.getWorldPosition(headPos);
   const hd = caveD(headPos.x, headPos.y + 0.12, headPos.z);      // head against the rock above
@@ -8418,7 +9202,7 @@ function updateGunGame(dt) {
     camera.getWorldPosition(headPos);
     body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
     const g = groundAt(headPos.x, headPos.z, rig.position.y);   // low steps are just walked up
-    if (rig.position.y <= g + 0.02 && keysDown.Space) body.vel.y = 6.5;
+    if (rig.position.y <= g + 0.02 && keysDown.Space) body.vel.y = 8.6;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
   camera.getWorldPosition(headPos);
@@ -9214,7 +9998,7 @@ function updateTag(dt) {
     const g = groundAt(headPos.x, headPos.z, rig.position.y);
     tagGrounded = rig.position.y <= g + 0.02;
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
-    if (keysDown.Space && tagGrounded) body.vel.y = 7.6;
+    if (keysDown.Space && tagGrounded) body.vel.y = 10.1;
     camera.getWorldPosition(headPos);
   }
   // everyone the bots care about: you plus online players
@@ -11610,7 +12394,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, get gymScore() { return gymScore; }, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
