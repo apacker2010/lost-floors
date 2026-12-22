@@ -812,11 +812,11 @@ const FUR_SHADE_FRAG = `
     // a soft white patch of fur around each eye (Andrew). Only the head has fur at this spot, so nothing else changes.
     float eyeW = 1.0 - smoothstep(0.022, 0.04, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.049, 0.046, 0.182)));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.79, 0.74), eyeW * 0.8); }`;
-function furShade(sh, pale) {
+function furShade(sh, pale, noEye) {   // noEye: the body, whose fur happens to pass the eye spot near the floor
   sh.uniforms.furPale = { value: pale };
   sh.vertexShader = FUR_SHADE_VERT(sh.vertexShader);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;\nvarying vec3 vFurP;\nuniform vec3 furPale;')
-    .replace('#include <color_fragment>', '#include <color_fragment>' + FUR_SHADE_FRAG);
+    .replace('#include <color_fragment>', '#include <color_fragment>' + (noEye ? FUR_SHADE_FRAG.replace('eyeW * 0.8', '0.0') : FUR_SHADE_FRAG));
 }
 const FUR_PALE = new THREE.Color(1.55, 1.4, 1.25);
 const softFur = (map, sheen) => { const m = new THREE.MeshPhysicalMaterial({ map, normalMap: furNormal, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.9, sheen: 0.35, sheenRoughness: 0.55, sheenColor: new THREE.Color(sheen) });
@@ -920,12 +920,12 @@ function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.M
 function bodyBlendMat(furM, bellyM) {
   const m = furM.clone(); m.userData.bellyMap = bellyM.map;
   m.onBeforeCompile = (sh) => {
-    furShade(sh, FUR_PALE);
+    furShade(sh, FUR_PALE, true);
     sh.uniforms.bellyMap = { value: bellyM.map };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPos = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float bw = (1.0 - smoothstep(0.3, 1.15, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.33) / 0.3)))) * smoothstep(0.02, 0.16, vBodyPos.z);
+        float bw = 0.75 * (1.0 - smoothstep(0.25, 1.2, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.38) / 0.38)))) * smoothstep(0.0, 0.17, vBodyPos.z);
         vec4 bc = texture2D(bellyMap, vMapUv);
         diffuseColor.rgb = mix(diffuseColor.rgb, bc.rgb, bw);`);
   };
@@ -954,7 +954,7 @@ function shellMat(src, belly, i) {
   const m = new THREE.MeshStandardMaterial({ map: src.map, alphaMap: strandTex, alphaTest: 0.2 + i * 0.1, roughness: 1, color: new THREE.Color().setScalar(0.8 + i * 0.06) });
   m.alphaToCoverage = true;
   m.onBeforeCompile = (sh) => {
-    furShade(sh, FUR_PALE);
+    furShade(sh, FUR_PALE, !!belly);
     if (belly) sh.uniforms.bellyMap = { value: belly.map };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -964,7 +964,7 @@ function shellMat(src, belly, i) {
         if (length((modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition) > 4.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
     if (belly) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float bw = (1.0 - smoothstep(0.3, 1.15, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.33) / 0.3)))) * smoothstep(0.02, 0.16, vBodyPos.z);
+        float bw = 0.75 * (1.0 - smoothstep(0.25, 1.2, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.38) / 0.38)))) * smoothstep(0.0, 0.17, vBodyPos.z);
         diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(bellyMap, vMapUv).rgb, bw);`);
   };
   m.customProgramCacheKey = () => 'furshell2' + i + (belly ? 'b' : '');
@@ -1164,7 +1164,8 @@ function armHandGeo(sx, palm) {
   const C = new THREE.Vector3(), T = new THREE.Vector3(), W = new THREE.Vector3(), Th = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
   const bend0 = 0.76, bend1 = 0.9;                        // where along the length the arm turns into the hand
   const j0 = palm ? Math.round(M * 0.6) : 0, j1 = palm ? Math.round(M * 0.9) : M;   // the sole: only the bottom of the ring
-  for (let i = 0; i <= N; i++) {
+  const i0 = palm ? Math.round(N * 0.86) : 0;            // and only under the hand, not all the way up the arm
+  for (let i = i0; i <= N; i++) {
     const t = i / N, d = t * L; curve.getPointAt(t, C); curve.getTangentAt(t, T);
     const sb = THREE.MathUtils.smoothstep(t, bend0, bend1);
     W.copy(X).lerp(side, sb); W.addScaledVector(T, -W.dot(T)).normalize(); Th.crossVectors(T, W).normalize();
@@ -1179,7 +1180,7 @@ function armHandGeo(sx, palm) {
       pos.push(C.x + W.x * rw * cx + Th.x * rt * cy, C.y + W.y * rw * cx + Th.y * rt * cy, C.z + W.z * rw * cx + Th.z * rt * cy); uv.push(j / M * 2, d * 6); }
   }
   const R = j1 - j0 + 1;
-  for (let i = 0; i < N; i++) for (let j = 0; j < R - 1; j++) { const a = i * R + j, b = a + R; idx.push(a, a + 1, b, a + 1, b + 1, b); }   // wound so the faces point outward
+  for (let i = 0; i < N - i0; i++) for (let j = 0; j < R - 1; j++) { const a = i * R + j, b = a + R; idx.push(a, a + 1, b, a + 1, b + 1, b); }   // wound so the faces point outward
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -1202,7 +1203,7 @@ function makeGopher(fur = 0) {
   const g = new THREE.Group(), eyeBalls = [];
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
   // a soft, skinny oval body that flows up into the head (smoothed with a spline, no flat sides), no legs
-  const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];   // skinny oval
+  const ctrl = [[0.001, 0.0], [0.13, 0.008], [0.19, 0.045], [0.21, 0.12], [0.205, 0.24], [0.195, 0.36], [0.18, 0.47], [0.16, 0.57], [0.14, 0.65], [0.125, 0.72], [0.1, 0.79], [0.05, 0.84], [0.001, 0.855]];   // pear-shaped: sits heavy on its haunches, thick neck that flows into the head (no thin neck)
   const profile = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), bodyMat)); body.scale.z = 0.85;   // the belly is blended into this material
   const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
