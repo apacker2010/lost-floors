@@ -1325,22 +1325,28 @@ function makePaw(side) {
   g.userData.paw = { fingers, thumbK };
   return g;
 }
-// curl a paw's fingers: trig and grip go 0 (open) .. 1 (fully bent)
-function curlPaw(paw, trig, grip, dt) {
+// curl a paw's fingers: 0 (open) .. 1 (fully bent). trig = finger by the thumb, grip = the other two, mid / out = just the middle / outer one
+function curlPaw(paw, trig, grip, dt, mid = 0, out = 0) {
   const P = paw?.userData.paw; if (!P) return;
   const a = dt == null ? 1 : Math.min(1, dt * 18);
   for (const f of P.fingers) {
-    const want = f.k === P.thumbK ? trig : grip;
+    const want = f.k === P.thumbK ? trig : Math.max(grip, f.k === 0 ? mid : out);
     f.curl += (want - f.curl) * a;
     f.j1.rotation.x = -f.curl * 1.25; f.j2.rotation.x = -f.curl * 1.45;
   }
 }
-// read the trigger and grip of both controllers each frame
+// read the buttons of both controllers each frame. Every button moves a finger (Andrew):
+// trigger or stick press = finger by the thumb, grip = the other two, A / X = middle finger, B / Y = outer finger
+const FLASH_STATES = new Set(['play', 'dying', 'caught', 'escaped']);
 function updatePawCurl(dt) {
   const L = paws.left.children[0], R = flashPaw;
+  flashBody.material.visible = FLASH_STATES.has(state);   // the flashlight is only for Normal mode; elsewhere it just hid your right hand
+  for (const src of renderer.xr.getSession()?.inputSources || [])   // the headset can hand us new controller objects (after they sleep or you use bare hands): always read the live ones
+    if (src.gamepad && controllers[src.handedness]) controllers[src.handedness].userData.source = src;
   for (const [sd, paw] of [['left', L], ['right', R]]) {
     const gp = controllers[sd]?.userData.source?.gamepad;
-    curlPaw(paw, gp?.buttons[0]?.value || 0, gp?.buttons[1]?.value || 0, dt);
+    const b = (i) => { const x = gp?.buttons[i]; return x ? Math.max(x.value, x.pressed ? 1 : 0) : 0; };
+    curlPaw(paw, Math.max(b(0), b(3)), b(1), dt, b(4), b(5));
   }
 }
 
@@ -4060,7 +4066,7 @@ function enterLobby(text) {
   if (state === 'chess') leaveChess();
   if (state === 'golf') leaveGolf();
   if (state === 'hunt' || state === 'huntover' || state === 'vote') leaveHunt();
-  state = 'lobby'; resetBody(); sky.set(null); sandbox.visible = false;
+  state = 'lobby'; flashlight.intensity = 0; resetBody(); sky.set(null); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = i === 3 ? 14 : 70; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
@@ -9669,7 +9675,7 @@ function updatePeers(dt, t) {
     p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
     p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
     for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armR], [p.pawR, m.r, p.gph.armL]]) {
-      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt); arm.visible = true; reachArm(p.g, arm, paw); }
+      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt, +arr[5] || 0, +arr[6] || 0); arm.visible = true; reachArm(p.g, arm, paw); }
       else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
     }
     const speed = p.cur.h.distanceTo(before) / Math.max(dt, 1e-3);
@@ -9695,7 +9701,7 @@ function netUpdate(dt, t) {
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
     const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(',') };
     // position + how bent the fingers are (trigger finger, grip fingers)
-    const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const tf = P.fingers.find(f => f.k === P.thumbK), gf = P.fingers.find(f => f.k !== P.thumbK); return [r2(tf.curl), r2(gf.curl)]; };
+    const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const c = (k) => P.fingers.find(f => f.k === k).curl, m = c(0), o = c(-P.thumbK); return [c(P.thumbK), Math.min(m, o), m, o].map(r2); };
     if (paws.left.visible) m.l = [...paws.left.position.toArray().map(r2), ...fc(paws.left.children[0])];
     if (paws.right.visible) m.r = [...paws.right.position.toArray().map(r2), ...fc(flashPaw)];
     netSend(m);
