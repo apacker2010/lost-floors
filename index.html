@@ -5858,14 +5858,15 @@ function startBasketball() {
   stadium.hype = 0.5; stadium.cheer = 0; stadium.shotT = 0; stadium.chant = 8; stadium.jumboMode = 'chant'; stadium.jumboT = 4; stadium.jumboDirty = true;
   play(cheerBuf, 0.6);
   monster.group.position.set(9999, 0, 9999);
-  resetBall(); bbNewGame();
+  resetBall(); bbNewGame(); if (!hoopSigns.length) buildHoopSigns(); showYourTeam(true);
   camera.getWorldPosition(headPos);
   rig.position.x += 115 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(124, 0, CZ));      // face the Gophers' hoop
   else { rig.rotation.y = -Math.PI / 2; yaw = -Math.PI / 2; pitch = 0; }
-  showMessage(renderer.xr.isPresenting ? '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the hoop in front of you. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the right hoop. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
+  showMessage(renderer.xr.isPresenting ? '5 v 5! YOU ARE GREEN (Gophers): see your green wristbands.\nGreen arrows = your team, red = Visitors.\nShoot at the hoop with the green YOUR HOOP sign. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! YOU ARE GREEN (Gophers). Green arrows = your team, red = Visitors.\nShoot at the green YOUR HOOP. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
 }
 function leaveGym() {
+  showYourTeam(false);
   if (crowdLoop.isPlaying) crowdLoop.stop();
   scene.fog.color.set(0x1a160a); scene.background.set(0x14120a);
   camera.far = 80; camera.updateProjectionMatrix();
@@ -5978,12 +5979,12 @@ function updateGym(dt) {
     if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
     pawPrev[sd].copy(paws[sd].position);
   }
-  updateBB(dt);
+  updateBB(dt); updateTeamMarks(timer.getElapsed());
   updateBall(dt);
   updateArena(dt);
   camera.getWorldPosition(headPos);
   if (Math.abs(headPos.z - TZ) < 1.0 && headPos.x - GX0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · shoot at the RIGHT hoop · LOBBY tunnel at the left end`;
+  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · you are GREEN, shoot at the green YOUR HOOP · LOBBY tunnel at the left end`;
 }
 
 
@@ -6008,7 +6009,7 @@ function makeJersey(team, num) {
 }
 function makeBBBot(team, idx) {
   const gph = makeGopher(Math.random() < 0.4 ? 1 : 0), num = [3, 7, 11, 23, 32][idx];
-  gph.group.add(makeJersey(team, num)); gym.add(gph.group);
+  gph.group.add(makeJersey(team, num), ...teamMarks(team)); gym.add(gph.group);
   return { gph, g: gph.group, team, idx, num, speedK: 0.9 + Math.random() * 0.2, cool: 0, shootD: 4, hold: 0, shootAnim: 0, target: new THREE.Vector3() };
 }
 function bbEnsureBots() {
@@ -6240,6 +6241,47 @@ function bbDeskPass() {                     // Q on a computer: pass to the team
   ball.held = null; ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T); bb.noCatch = 0.15; bb.passTo = best;
 }
 
+
+// Which team is who (Andrew: "make it easier to know what team you are on"): green = your team, red = the Visitors.
+// Every player has a glowing ring on the floor and an arrow over the head; you wear green wristbands and a green
+// jersey; your hoop has a big green YOUR HOOP sign, theirs a red one.
+const TEAM_COL = { home: 0x2aff6a, away: 0xff3a2a };
+const markRingGeo = new THREE.RingGeometry(0.42, 0.56, 32).rotateX(-Math.PI / 2);
+const markArrowGeo = new THREE.ConeGeometry(0.1, 0.18, 4).rotateX(Math.PI);    // points down at the player
+const markMats = {}; for (const t of ['home', 'away']) markMats[t] = new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.75, depthWrite: false });
+function teamMarks(team) {
+  const ring = new THREE.Mesh(markRingGeo, markMats[team]); ring.position.y = 0.02 / GOPHER_SCALE; ring.renderOrder = 2;
+  const arrow = new THREE.Mesh(markArrowGeo, markMats[team]); arrow.position.y = 1.15 / GOPHER_SCALE; arrow.userData.bob = true;
+  return [ring, arrow];
+}
+const youWrist = {};
+for (const sd of ['left', 'right']) {          // green wristbands on your paws (basketball only)
+  const w = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.025, 8, 20), new THREE.MeshBasicMaterial({ color: TEAM_COL.home }));
+  w.rotation.x = Math.PI / 2; w.position.set(0, 0, 0.06); w.visible = false; paws[sd].add(w); youWrist[sd] = w;
+}
+const youRing = new THREE.Mesh(markRingGeo, markMats.home); youRing.visible = false; youRing.renderOrder = 2; gym.add(youRing);   // your own ring follows you
+const hoopSigns = [];
+function buildHoopSigns() {
+  for (const [team, text] of [['home', 'YOUR HOOP\nGOPHERS SHOOT HERE'], ['away', 'VISITORS HOOP']]) {
+    const h = bbHoop(team), col = '#' + new THREE.Color(TEAM_COL[team]).getHexString();
+    const sign = textPlane(text, 3.4, 1.3, '#0a0a0a', col, 120);
+    sign.position.set(h.rim.x + (h.s === 1 ? -0.5 : 0.5), 5.6, CZ); sign.rotation.y = h.s * Math.PI / 2; gym.add(sign);
+    const back = sign.clone(); back.rotation.y += Math.PI; back.position.x += h.s === 1 ? -0.01 : 0.01; gym.add(back);
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(RIM_R + 0.05, 0.02, 8, 32), new THREE.MeshBasicMaterial({ color: TEAM_COL[team], transparent: true, opacity: 0.8 }));
+    glow.rotation.x = Math.PI / 2; glow.position.copy(h.rim); glow.position.y += 0.03; gym.add(glow);
+    hoopSigns.push(sign, back, glow);
+  }
+}
+function showYourTeam(on) {
+  for (const sd of ['left', 'right']) youWrist[sd].visible = on;
+  youRing.visible = on && !renderer.xr.isPresenting;      // in VR you'd see it under you all the time; the wristbands do the job
+  if (fpJersey) fpJersey.visible = on;
+}
+let fpJersey = null;
+function updateTeamMarks(t) {
+  camera.getWorldPosition(headPos); youRing.position.set(headPos.x, 0.02, headPos.z);
+  for (const b of bb.bots) b.g.children.forEach(c => { if (c.userData.bob) { c.position.y = (1.15 + Math.sin(t * 3 + b.idx) * 0.05) / GOPHER_SCALE; c.rotation.y = t * 2; } });
+}
 
 // ---------- Sandbox ----------
 // A huge empty warehouse with a spawner wall. Spawn props, grab and stack them, throw them,
@@ -7392,6 +7434,7 @@ const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSO
 saveProfile();
 // First-person body (VR): your own gopher body under you and an arm from each shoulder to each paw, so the paws don't float
 const fpBody = makeGopher(0); fpBody.head.visible = fpBody.armL.visible = fpBody.armR.visible = false; fpBody.group.visible = false; scene.add(fpBody.group);
+fpJersey = makeJersey('home', 1); fpJersey.visible = false; fpBody.group.add(fpJersey);   // your green jersey in basketball
 const fpArmGeo = new THREE.CylinderGeometry(0.036, 0.042, 1, 16, 1, true); fpArmGeo.translate(0, 0.5, 0); fpArmGeo.scale(1.1, 1, 0.85);
 const fpArms = { left: new THREE.Mesh(fpArmGeo, furMat), right: new THREE.Mesh(fpArmGeo, furMat) };
 for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; scene.add(a); }
