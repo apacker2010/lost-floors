@@ -3059,7 +3059,7 @@ function begin() {
   if (state === 'menu') enterLobby('Welcome to the lobby');
   const look = new URLSearchParams(location.search).get('look');   // testing: ?look=school|hospital|hedge|tag|gun|gym jumps straight there
   if (look && MAPS.some(m => m.id === look) && look !== 'backrooms') { startHunt(look); hunt.timer = 0.05; }
-  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal })[look]?.();
+  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal, paintball: () => { startGunGame(); pbEnter('ffa'); }, paintball2: () => { startGunGame(); pbEnter('duo'); } })[look]?.();
 }
 function toggleFlashlight() { flashlightOn = !flashlightOn; play(stepBuf, 0.6, 3); }
 
@@ -4034,6 +4034,7 @@ function collideCreatures(pos) {
   const near = [];
   for (const p of net.peers.values()) if (p.g.visible) near.push(p.g.position);
   if (state === 'gun') for (const b of gg.bots) if (!b.dead) near.push(b.g.position);
+  if (state === 'gun' && pb.on) { if (pb.me && !pb.me.out) for (const f of pb.f) { if (!f.me && !f.out) near.push(f.pos); } else near.length = 0; }   // once you're out you pass through everyone
   if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
   if (state === 'gym') for (const b of bb.bots) near.push(b.g.position);
   const R2 = 0.5;
@@ -9007,9 +9008,9 @@ function buildArena() {
     }
     gunLamps.push(new THREE.Vector3(x, 8.6, z));
     const head = new THREE.Vector3(x, 8.85, z), aim = new THREE.Vector3(ACX + (x - ACX) * 0.25, 0, (AZ0 + AZ1) / 2 + (z - (AZ0 + AZ1) / 2) * 0.25);
-    arena.add(lightBeam(head, aim, 0.35, 5.5, 0xfff0d8, 0.1));
+    const beam = lightBeam(head, aim, 0.35, 5.5, 0xfff0d8, 0.1); arena.add(beam);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e0, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-    halo.scale.set(3, 3, 1); halo.position.set(x, 9, z); arena.add(halo);
+    halo.scale.set(3, 3, 1); halo.position.set(x, 9, z); arena.add(halo); gunNight.push(beam, halo);
   }
   { const im = new THREE.InstancedMesh(bagGeo, sbMat, sbAll.length); sbAll.forEach((M, i) => im.setMatrixAt(i, M)); im.castShadow = im.receiveShadow = true; arena.add(im); }
   // merge
@@ -9026,11 +9027,18 @@ function buildArena() {
   }
   // the loadout wall in the blue spawn (you're always blue)
   const panel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 13), new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.6, metalness: 0.4 }));
-  panel.position.set(AX0 + 0.05, 1.5, AMZ); arena.add(panel);
-  const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.11, 2.45, AMZ); title.rotation.y = Math.PI / 2; arena.add(title);
+  panel.position.set(AX0 + 0.36, 1.5, AMZ); arena.add(panel);        // stands just in front of the wall's pillars, so they don't cover the buttons
+  const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.42, 2.45, AMZ); title.rotation.y = Math.PI / 2; arena.add(title);
   GUN_IDS.forEach((id, i) => addGunPad({ id, kind: 'gun' }, AMZ - (i - 3) * 1.6, 1.75, GUNS[id].name, '#2a3a4a'));
   ['1v1', '2v2', '3v3', '4v4'].forEach((t, i) => addGunPad({ id: i + 1, kind: 'size' }, AMZ - (i - 2.5) * 1.6, 0.95, t, '#3a2a4a'));
   addGunPad({ id: 'start', kind: 'start' }, AMZ - 4.0, 0.95, 'START', '#1a6a2a');
+  // the paintball wall, to the left of the guns
+  const pz = AMZ + 11.6, ppanel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 8.4), panel.material); ppanel.position.set(AX0 + 0.36, 1.5, pz); arena.add(ppanel);
+  const ptitle = textPlane('PAINTBALL · pop both balloons, last one left wins', 7, 0.4, '#7affd0', 'rgba(0,0,0,0)', 64); ptitle.position.set(AX0 + 0.42, 2.45, pz); ptitle.rotation.y = Math.PI / 2; arena.add(ptitle);
+  addGunPad({ id: 'ffa', kind: 'pbkind' }, pz + 3.2, 1.75, 'FREE FOR ALL', '#5a2a6a'); addGunPad({ id: 'duo', kind: 'pbkind' }, pz + 1.6, 1.75, 'TEAMS OF 2', '#5a2a6a');
+  PB_SIZES.forEach((n, i) => addGunPad({ id: n, kind: 'pbsize' }, pz + (2 - i) * 1.6, 0.95, `${n} PLAYERS`, '#2a4a4a'));
+  addGunPad({ id: 'pbstart', kind: 'pbstart' }, pz - 3.2, 1.75, 'START', '#1a6a2a');
+  const psign = textPlane('\u25C4 PAINTBALL', 1.4, 0.5, '#7affd0', '#123a30', 60); psign.position.set(AX0 + 0.43, 0.95, AMZ + 5.6); psign.rotation.y = Math.PI / 2; arena.add(psign);
   // door back to the lobby, in the blue spawn's corner
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 1.4), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(AX0 + 0.05, 1.2, AZ1 - 1); arena.add(door);
   const dsign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); dsign.position.set(AX0 + 0.1, 2.65, AZ1 - 1); dsign.rotation.y = Math.PI / 2; arena.add(dsign);
@@ -9039,15 +9047,17 @@ function buildArena() {
   const sb2 = scoreBoard.mesh; sb2.position.set(ACX, 6.5, AZ0 + 0.2); arena.add(sb2);
   const sb3 = sb2.clone(); sb3.position.set(ACX, 6.5, AZ1 - 0.2); sb3.rotation.y = Math.PI; arena.add(sb3);
 }
-const gunLamps = [], barrierMeshes = [], gunPads = [], gunTowers = [];
+const gunNight = [], gunLamps = [], barrierMeshes = [], gunPads = [], gunTowers = [];
 let scoreBoard = null;
 function addGunPad(data, z, y, label, bg) {
-  const mesh = textPlane(label, 1.4, 0.6, '#fff', bg, 60); mesh.position.set(AX0 + 0.12, y, z); mesh.rotation.y = Math.PI / 2; arena.add(mesh);
+  const mesh = textPlane(label, 1.4, 0.6, '#fff', bg, 60); mesh.position.set(AX0 + 0.43, y, z); mesh.rotation.y = Math.PI / 2; arena.add(mesh);
   gunPads.push({ ...data, z, y, mesh, bg, label });
 }
 function refreshPads() {
   for (const p of gunPads) {
-    const on = (p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'size' && p.id === gg.size) || (p.kind === 'start' && gg.phase !== 'setup');
+    const on = (!pb.on && ((p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'size' && p.id === gg.size))) || (p.kind === 'start' && gg.phase !== 'setup')
+      || (pb.on && ((p.kind === 'pbkind' && p.id === pb.kind) || (p.kind === 'pbsize' && p.id === pb.size)));
+    if (p.kind === 'pbstart') { const go = pb.on && pb.phase !== 'setup', key = go ? 1 : 0; if (p.shown === key) continue; p.shown = key; const m = textPlane(go ? 'QUIT ROUND' : 'START', 1.4, 0.6, '#fff', go ? '#7a1a1a' : p.bg, 60); p.mesh.material.map.dispose(); p.mesh.material.map = m.material.map; p.mesh.material.needsUpdate = true; continue; }
     const label = p.kind === 'start' ? (gg.phase === 'setup' ? 'START' : 'QUIT MATCH') : p.label;
     const fresh = textPlane(label, 1.4, 0.6, on && p.kind !== 'start' ? '#111' : '#fff', on && p.kind !== 'start' ? '#ffd040' : (p.kind === 'start' && gg.phase !== 'setup' ? '#7a1a1a' : p.bg), 60);
     p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
@@ -9427,6 +9437,7 @@ function endMatch() {
   gg.dead = false; gg.hp = 100; redVeil.material.opacity = 0; drawScore(); refreshPads();
 }
 function pressGunPad(p) {
+  if (pbPad(p)) return;
   if (p.kind === 'gun') { givePlayerGun(p.id); return; }
   if (p.kind === 'size') { if (gg.phase === 'setup') { gg.size = p.id; refreshPads(); drawScore(); play(chimeBuf, 0.5, 1.5); } else showMessage('Quit the match to change team size', 2, '#ffd040'); return; }
   if (p.kind === 'start') { if (gg.phase === 'setup') startMatch(); else { endMatch(); showMessage('Match ended', 2, '#ffd040'); } }
@@ -9434,7 +9445,15 @@ function pressGunPad(p) {
 
 // ----- bots -----
 const NAVW = AX1 - AX0, NAVD = AZ1 - AZ0;
+// which floor squares are blocked, worked out once and kept (bots ask thousands of times a second)
+const navKeep = {};
 function navBlocked(cx, cz) {
+  if (cx < 0 || cz < 0 || cx >= NAVW || cz >= NAVD) return true;
+  const key = `${gg.barriers}|${arenaCover.length}`;
+  if (navKeep.key !== key) { navKeep.key = key; navKeep.grid = new Uint8Array(NAVW * NAVD); for (let z = 0; z < NAVD; z++) for (let x = 0; x < NAVW; x++) navKeep.grid[x + z * NAVW] = navSolid(x, z) ? 1 : 0; }
+  return !!navKeep.grid[cx + cz * NAVW];
+}
+function navSolid(cx, cz) {
   const x = AX0 + cx + 0.5, z = AZ0 + cz + 0.5;
   if (x < AX0 + 0.6 || x > AX1 - 0.6 || z < AZ0 + 0.6 || z > AZ1 - 0.6) return true;
   return solidBoxes().some(b => (b[5] || 0) < 1.9 && x > b[0] - 0.45 && x < b[1] + 0.45 && z > b[2] - 0.45 && z < b[3] + 0.45);
@@ -9537,6 +9556,7 @@ function updateBot(b, dt, t) {
 // ----- the player's gun -----
 let triggerHeld = false, deskZoom = false, deskFireHeld = false;
 function playerShoot() {
+  if (pb.on) { pbShoot(); return; }
   const G = GUNS[gg.playerGun];
   if (gg.dead || gg.reloadT > 0 || gg.fireCd > 0) return;
   if (gg.ammo <= 0) { play(clickBuf, 0.8, 1); gg.fireCd = 0.25; startReload(); return; }
@@ -9558,33 +9578,38 @@ addEventListener('mousedown', (e) => { if (state !== 'gun' || !document.pointerL
 addEventListener('mouseup', (e) => { if (e.button === 2) deskZoom = false; else deskFireHeld = false; });
 addEventListener('contextmenu', (e) => { if (state === 'gun') e.preventDefault(); });
 function gunKey(code) {
+  if (pb.on) { pbKey(code); return; }
+  if (code === 'KeyP') { pbPad({ kind: 'pbkind', id: pb.kind }); return; }
   const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(code); if (i >= 0) { givePlayerGun(GUN_IDS[i]); return; }
   const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(code); if (s >= 0) { pressGunPad({ kind: 'size', id: s + 1 }); return; }
   if (code === 'Enter') pressGunPad({ kind: 'start' });
   if (code === 'KeyR') startReload();
 }
 
+function gunNightLight() {                  // Gun Game is played at night under floodlights
+  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 100; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
+  scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
+  sky.set('night', ACX, AMZ, true, arena, 44); scene.fog.density = 0.01;
+  gunNight.forEach(o => o.visible = true);
+}
 function startGunGame() {
   if (!gunLamps.length) buildArena();
   state = 'gun'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; arena.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 100; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
-  scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
-  sky.set('night', ACX, AMZ, true, arena, 44); scene.fog.density = 0.01;
+  gunNightLight();
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
-  showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.' : '1-7 pick gun · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload', 7, '#ffd040');
+  showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.\nPAINTBALL is on the wall to the left.' : '1-7 pick gun · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload · P PAINTBALL', 7, '#ffd040');
 }
 function leaveGunGame() {
-  endMatch(); arena.visible = false; flashBody.visible = true;
+  pbExit(false); endMatch(); arena.visible = false; flashBody.visible = true;
   if (playerGunMesh) playerGunMesh.visible = false; if (deskGunMesh) deskGunMesh.visible = false;
   sky.set(null); scene.background.set(0x14120a); scene.fog.color.set(0x1a160a); camera.fov = 70; camera.updateProjectionMatrix();
 }
 let padCd = 0;
-function updateGunGame(dt) {
-  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
-  if (playerGunMesh) playerGunMesh.visible = inVR && !gg.dead; if (deskGunMesh) deskGunMesh.visible = !inVR && !gg.dead;
+// moving around the arena (Gun Game and paintball)
+function gunWalk(dt, inVR) {
   if (!gg.dead) updatePlayer(dt);
   if (!inVR && !gg.dead) {                            // on a computer: gravity, stairs and jumping (Space), so the towers work
     camera.getWorldPosition(headPos);
@@ -9594,6 +9619,26 @@ function updateGunGame(dt) {
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
   camera.getWorldPosition(headPos);
+}
+function touchGunPads(dt) {
+  // the loadout wall: touch with a paw (VR) — always reachable from your spawn
+  padCd -= dt;
+  if (padCd <= 0) for (const sd of ['left', 'right']) {
+    if (!paws[sd].visible) continue; const p = paws[sd].position;
+    if (p.x - AX0 > 0.59) continue;
+    const pad = gunPads.find(q => Math.abs(p.z - q.z) < 0.7 && Math.abs(p.y - q.y) < 0.3);
+    if (pad) { pressGunPad(pad); padCd = 0.6; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); break; }
+  }
+}
+function updateGunSmoke(dt) {
+  for (const p of smokePool) if (p.t > 0) { p.t -= dt; const f = 1 - p.t / p.life; p.v.multiplyScalar(Math.max(0, 1 - dt * 2.5)); p.v.y += dt * 0.12; p.s.position.addScaledVector(p.v, dt);
+    p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(f)); p.s.material.opacity = p.a * (1 - f) * Math.min(1, f * 12); if (p.t <= 0) p.s.visible = false; }
+}
+function updateGunGame(dt) {
+  if (pb.on) { updatePaintball(dt); return; }
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
+  if (playerGunMesh) playerGunMesh.visible = inVR && !gg.dead; if (deskGunMesh) deskGunMesh.visible = !inVR && !gg.dead;
+  gunWalk(dt, inVR);
   // phases
   gg.timer -= dt;
   if (gg.phase === 'countdown') {
@@ -9604,14 +9649,7 @@ function updateGunGame(dt) {
   } else if (gg.phase === 'roundover' && gg.timer <= 0) newRound();
   else if (gg.phase === 'won' && gg.timer <= 0) endMatch();
   rooms.gun.boxes = solidBoxes();
-  // the loadout wall: touch with a paw (VR) — always reachable from your spawn
-  padCd -= dt;
-  if (padCd <= 0) for (const sd of ['left', 'right']) {
-    if (!paws[sd].visible) continue; const p = paws[sd].position;
-    if (p.x - AX0 > 0.28) continue;
-    const pad = gunPads.find(q => Math.abs(p.z - q.z) < 0.7 && Math.abs(p.y - q.y) < 0.3);
-    if (pad) { pressGunPad(pad); padCd = 0.6; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); break; }
-  }
+  touchGunPads(dt);
   // shooting
   gg.fireCd -= dt;
   if (gg.reloadT > 0) { const RT = GUNS[gg.playerGun].reload, f0 = 1 - gg.reloadT / RT; gg.reloadT -= dt; const f1 = Math.min(1, 1 - gg.reloadT / RT);
@@ -9628,8 +9666,7 @@ function updateGunGame(dt) {
   for (const gm of [playerGunMesh, deskGunMesh]) if (gm) updateGunParts(gm, dt, gg.ammo, rf, true);
   updateCasings(dt);
   if (gunLightT > 0) { gunLightT -= dt; gunLight.intensity *= Math.max(0, 1 - dt * 30); if (gunLightT <= 0) gunLight.intensity = 0; }
-  for (const p of smokePool) if (p.t > 0) { p.t -= dt; const f = 1 - p.t / p.life; p.v.multiplyScalar(Math.max(0, 1 - dt * 2.5)); p.v.y += dt * 0.12; p.s.position.addScaledVector(p.v, dt);
-    p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(f)); p.s.material.opacity = p.a * (1 - f) * Math.min(1, f * 12); if (p.t <= 0) p.s.visible = false; }
+  updateGunSmoke(dt);
   if (!inVR) { const z = deskZoom && gg.playerGun === 'sniper' ? 18 : deskZoom ? 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
   // red screen fades after a hit (stays while you're dead)
   if (!gg.dead) redVeil.material.opacity = Math.max(0, redVeil.material.opacity - dt * 1.2);
@@ -9640,7 +9677,7 @@ function updateGunGame(dt) {
   // leave through the lobby door (only between matches)
   if (gg.phase === 'setup' && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
   const G = GUNS[gg.playerGun];
-  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun + team size, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · Z/X/C/V 1v1-4v4 · Enter start/quit · R reload`;
+  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun + team size, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · Z/X/C/V 1v1-4v4 · Enter start/quit · R reload · P paintball`;
   drawGunWrist();
 }
 function drawGunWrist() {
@@ -9654,6 +9691,637 @@ function drawGunWrist() {
 }
 
 
+// ---------- Paintball (a Gun Game mode, Andrew 2026-12-22) ----------
+// Two balloons float above everyone's head. Lose both and you're out; the last gopher (or pair) left wins the round.
+// FREE FOR ALL or TEAMS OF 2, 4 to 20 players. It uses the Gun Game arena with every wall open. Bots fill the empty places.
+// Online: each kind has its own rooms of 20. The room's host runs the rounds and the bots. Whoever shoots checks their own hits
+// and tells the host, and the host decides.
+const PB_COLS = [['RED', 0xff2a2a], ['BLUE', 0x2a6cff], ['YELLOW', 0xffe01a], ['GREEN', 0x22c83a], ['PINK', 0xff5ac8], ['ORANGE', 0xff8a14], ['PURPLE', 0x9a3cff], ['CYAN', 0x20e0f0], ['WHITE', 0xf4f4f4], ['LIME', 0xb4ff2a],
+  ['MAROON', 0x8a1424], ['NAVY', 0x1c2c9a], ['GOLD', 0xd8a020], ['TEAL', 0x0a9a8a], ['LILAC', 0xd0a0ff], ['BROWN', 0x8a5a2a], ['MINT', 0xa0ffd0], ['PEACH', 0xffb898], ['GREY', 0x8a8f96], ['OLIVE', 0x7a8a1a]];
+const PB_MAX = 20, PB_SIZES = [4, 8, 12, 16, 20], PB_READY = 6, PB_LIMIT = 240;
+const PB_SPEED = 42, PB_GRAV = 3, PB_MAG = 50, PB_CD = 0.14, PB_RELOAD = 1.5;
+const PB_TOP = 0.8, PB_UP = 0.36, PB_SIDE = 0.17, PB_R = 0.15;            // gopher height, balloon height above the head, half the gap between the two, balloon radius
+const PB_NEAR = 4, PB_NEAR_D = 14;                                       // only the closest bots get the full gopher model, the rest are one cheap batch
+const pb = { on: false, kind: 'ffa', size: 12, phase: 'setup', timer: 0, round: 0, f: [], me: null, ammo: PB_MAG, reloadT: 0, fireCd: 0, wins: 0, ready: true, autoT: 0, sendT: 0, shots: [], shotT: 0, lodT: 0, sndT: 0, recoil: 0 };
+const pbNetOn = () => netActive() && pb.ready;
+const pbHost = () => !netActive() || (pb.ready && net.host === net.id);
+const pbMyId = () => netActive() ? net.id : 0;
+const pbCol = (f) => PB_COLS[f.team % PB_COLS.length][1];
+const pbUp = (f) => f.up[0] + f.up[1];
+const pbName = (f) => f.me ? 'You' : f.bot ? `${PB_COLS[f.team % PB_COLS.length][0]} gopher` : (net.peers.get(f.id)?.name || 'A player');
+
+// ----- models -----
+// join coloured pieces into one mesh: [[geometry, colour], ...]
+function pbMerge(parts) {
+  return mergeGeometries(parts.map(([geo, col]) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone(); for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const c = new THREE.Color(col), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+  }));
+}
+const pbZCyl = (r, z0, z1, y, x = 0, seg = 14) => new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), seg).rotateX(Math.PI / 2).translate(x, y, (z0 + z1) / 2);
+// the paintball marker, built from real parts: ported two-piece barrel, milled body, regulator foregrip with a gauge, double trigger,
+// wrapped grip, carbon air tank and an air hose. Each part is [geometry, material name].
+const pbCyl = (r0, r1, z0, z1, y, x = 0, seg = 18) => new THREE.CylinderGeometry(r1, r0, Math.abs(z1 - z0), seg).rotateX(-Math.PI / 2).translate(x, y, (z0 + z1) / 2);
+const pbYCyl = (r0, r1, y0, y1, z, seg = 16) => new THREE.CylinderGeometry(r1, r0, Math.abs(y1 - y0), seg).translate(0, (y0 + y1) / 2, z);
+const pbGunParts = (() => {
+  const P = [], add = (m, ...g) => g.forEach(x => P.push([x, m])), Y = 0.045;
+  add('alu', pbCyl(0.0125, 0.0122, -0.12, -0.245, Y), pbCyl(0.0118, 0.0112, -0.249, -0.39, Y), pbCyl(0.0148, 0.0148, -0.118, -0.13, Y));
+  add('accent', pbCyl(0.0132, 0.0132, -0.236, -0.252, Y)); add('bright', pbCyl(0.0126, 0.012, -0.39, -0.404, Y));
+  { const c = new THREE.CircleGeometry(0.0088, 16); c.rotateY(Math.PI); c.translate(0, Y, -0.4045); add('hole', c); }
+  for (let i = 0; i < 24; i++) { const a = i * 0.785 + Math.floor(i / 8) * 0.4, z = -0.29 - i * 0.0036; add('hole', new THREE.CircleGeometry(0.0019, 8).translate(0, 0, 0.01175).rotateX(-Math.PI / 2).rotateZ(a).translate(0, Y, z)); }    // spiral porting
+  add('alu', gunProfile([[-0.122, 0.064], [-0.09, 0.071], [0.052, 0.071], [0.078, 0.062], [0.086, 0.046], [0.08, 0.026], [0.05, 0.021], [-0.06, 0.021], [-0.1, 0.018], [-0.118, 0.03]], 0.03, null, 0.006));
+  add('accent', gunProfile([[-0.106, 0.058], [-0.07, 0.062], [0.03, 0.062], [0.062, 0.052], [0.05, 0.042], [-0.02, 0.044], [-0.05, 0.034], [-0.1, 0.034]], 0.0325, [[[-0.036, 0.057], [0.02, 0.057], [0.012, 0.05], [-0.03, 0.05]]], 0.0012));     // coloured side panels with a cut-out
+  add('bright', pbCyl(0.0125, 0.0125, 0.076, 0.094, 0.047), pbCyl(0.008, 0.0065, 0.094, 0.1, 0.047));                                     // back cap
+  for (const x of [-0.0166, 0.0166]) for (const [z, y] of [[-0.088, 0.047], [0.066, 0.05], [-0.02, 0.028], [0.03, 0.03]]) { const b = new THREE.CylinderGeometry(0.0026, 0.0026, 0.0016, 10).rotateZ(Math.PI / 2).translate(x, y, z), h = new THREE.CylinderGeometry(0.0012, 0.0012, 0.002, 6).rotateZ(Math.PI / 2).translate(x, y, z); add('bright', b); add('hole', h); }
+  add('alu', pbYCyl(0.0165, 0.0165, 0.068, 0.092, -0.045), pbYCyl(0.0148, 0.0148, 0.09, 0.104, -0.045)); add('accent', new THREE.BoxGeometry(0.007, 0.007, 0.032).translate(0.019, 0.083, -0.045));   // clamping feed neck and its lever
+  add('alu', pbYCyl(0.0135, 0.0145, -0.066, 0.02, -0.088)); for (let k = 0; k < 7; k++) add('rubber', new THREE.TorusGeometry(0.0143, 0.0016, 6, 18).rotateX(Math.PI / 2).translate(0, -0.055 + k * 0.009, -0.088));
+  add('bright', pbYCyl(0.0105, 0.012, -0.076, -0.066, -0.088)); add('hole', new THREE.CylinderGeometry(0.0095, 0.0095, 0.008, 18).rotateZ(Math.PI / 2).translate(0.0165, 0.006, -0.088)); add('white', new THREE.CylinderGeometry(0.0078, 0.0078, 0.0006, 18).rotateZ(Math.PI / 2).translate(0.0208, 0.006, -0.088)); add('red', new THREE.BoxGeometry(0.0006, 0.0065, 0.0009).translate(0.0213, 0.008, -0.088));   // gauge
+  add('alu', gunProfile([[-0.058, 0.024], [0.012, 0.024], [0.012, -0.026], [0.004, -0.031], [-0.046, -0.028], [-0.056, -0.018]], 0.0095, [[[-0.053, 0.019], [0.006, 0.019], [0.006, -0.022], [0.001, -0.026], [-0.043, -0.0235], [-0.051, -0.015]]], 0.0015));
+  for (const [z, y] of [[-0.024, 0], [-0.018, -0.012]]) add('bright', gunProfile([[z + 0.008, y + 0.017], [z + 0.012, y + 0.017], [z + 0.006, y + 0.004], [z + 0.001, y - 0.005], [z - 0.003, y - 0.004], [z + 0.002, y + 0.005]], 0.0062, null, 0.001));
+  add('poly', gunProfile([[0.006, 0.024], [0.04, 0.024], [0.046, 0.008], [0.064, -0.07], [0.058, -0.082], [0.03, -0.084], [0.02, -0.06], [0.014, -0.045], [0.016, -0.03], [0.007, -0.018]], 0.027, null, 0.007));
+  for (let k = 0; k < 6; k++) add('rubber', new THREE.BoxGeometry(0.0292, 0.0042, 0.02).rotateX(0.22).translate(0, -0.012 - k * 0.0105, 0.033 + k * 0.0027));                                                // grooves in the grip wrap
+  add('alu', new THREE.BoxGeometry(0.018, 0.012, 0.06).translate(0, -0.09, 0.058), pbCyl(0.0145, 0.0145, 0.068, 0.1, -0.092));
+  add('bright', pbCyl(0.0125, 0.0125, 0.1, 0.12, -0.092), pbCyl(0.016, 0.0165, 0.12, 0.128, -0.092));
+  add('tank', new THREE.CapsuleGeometry(0.033, 0.085, 8, 26).rotateX(Math.PI / 2).translate(0, -0.092, 0.2)); add('accent', pbCyl(0.0334, 0.0334, 0.172, 0.182, -0.092, 0, 26)); add('white', pbCyl(0.03335, 0.03335, 0.2, 0.226, -0.092, 0, 26));
+  add('rubber', new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -0.09, 0.03], [-0.02, -0.1, -0.005], [-0.021, -0.093, -0.055], [-0.008, -0.076, -0.085], [0, -0.072, -0.088]].map(a => new THREE.Vector3(...a))), 20, 0.0032, 7));     // air hose
+  // hopper: black bottom half, collar and lid rim (the clear lid and the paintballs are added per gun)
+  const half = (top) => new THREE.SphereGeometry(1, 24, 9, 0, Math.PI * 2, top ? 0 : Math.PI / 2, Math.PI / 2).scale(0.034, top ? 0.03 : 0.028, 0.066).rotateX(0.1).translate(0, 0.136, -0.026);
+  add('poly', half(false), pbYCyl(0.0135, 0.016, 0.1, 0.12, -0.045)); add('accent', new THREE.TorusGeometry(1, 0.045, 8, 36).rotateX(Math.PI / 2).scale(0.0338, 0.04, 0.0655).rotateX(0.1).translate(0, 0.136, -0.026));
+  P.lid = half(true); return P;
+})();
+const PB_PART_COL = { alu: 0x25272b, bright: 0x9a9da2, poly: 0x141416, rubber: 0x0b0b0c, hole: 0x030303, white: 0xe8e8e8, red: 0xd02020, tank: 0x1c1e22, accent: 0x3a3e46 };
+const pbGunGeo = pbMerge(pbGunParts.map(([g, m]) => [g, PB_PART_COL[m]]));                     // everyone else's marker: all in one piece
+const pbGunMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.35 });
+const pbCarbon = canvasTex(64, 64, (g) => { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = (x + y) % 4 < 2 ? 34 : 14; g.fillStyle = `rgb(${v},${v + 1},${v + 3})`; g.fillRect(x * 8, y * 8, 8, 8); g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x * 8, y * 8 + ((x + y) % 4) * 2, 8, 1); } }, [10, 8]);
+const pbHopperMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, roughness: 0.18 });      // your paint: the balls in the hopper
+const pbAccentMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, metalness: 0.85, roughness: 0.3 });     // coloured anodised metal on your marker
+const pbLidMat = new THREE.MeshStandardMaterial({ color: 0xb8c4cc, transparent: true, opacity: 0.32, roughness: 0.03, metalness: 0.4, depthWrite: false });
+// the paintballs you can see in the hopper, stacked from the bottom up: fewer are drawn as you shoot
+const pbLoadGeo = (() => { const pts = [];
+  for (let tries = 0; tries < 6000 && pts.length < 70; tries++) { const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 1.3 - 0.75, Math.random() * 2 - 1); if (v.length() > 0.98) continue; v.multiply(new THREE.Vector3(0.026, 0.024, 0.056)); if (pts.every(q => q.distanceTo(v) > 0.0125)) pts.push(v); }
+  pts.sort((a, b) => a.y - b.y); return mergeGeometries(pts.map(v => new THREE.IcosahedronGeometry(0.0082, 2).translate(v.x, v.y, v.z))).rotateX(0.1).translate(0, 0.139, -0.026); })();
+function pbMakeGun(hopperMat) {             // the simple one, for bots and other players
+  const g = new THREE.Group(); g.add(new THREE.Mesh(pbGunGeo, pbGunMat), new THREE.Mesh(pbGunParts.lid, hopperMat));
+  const m = new THREE.Object3D(); m.position.set(0, 0.045, -0.41); g.add(m); g.userData.muzzle = m; return g;
+}
+function pbMakeMyGun() {                    // yours: real materials and a clear lid
+  const g = new THREE.Group(), by = {}, mats = { alu: gAlu, bright: gBright, poly: gPoly, rubber: gRubber, hole: gHole, accent: pbAccentMat, tank: new THREE.MeshStandardMaterial({ map: pbCarbon, roughness: 0.22, metalness: 0.2 }), white: new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.5 }), red: new THREE.MeshStandardMaterial({ color: 0xd02020 }) };
+  for (const [geo, m] of pbGunParts) (by[m] ||= []).push(geo);
+  for (const m in by) g.add(new THREE.Mesh(mergeGeometries(by[m].map(x => { const n = x.index ? x.toNonIndexed() : x.clone(); for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k); return n; })), mats[m]));
+  g.add(new THREE.Mesh(pbLoadGeo, pbHopperMat)); const lid = new THREE.Mesh(pbGunParts.lid, pbLidMat); lid.renderOrder = 3; g.add(lid);
+  const o = new THREE.Object3D(); o.position.set(0, 0.045, -0.41); g.add(o); g.userData.muzzle = o; return g;
+}
+let pbGunVR = null, pbGunDesk = null;
+// what everyone wears: a padded jersey in their own colour and paintball goggles
+const pbJerseyTex = canvasTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#26282c'; for (const x of [0, 128]) { g.beginPath(); g.moveTo(x - 20, 0); g.lineTo(x + 20, 0); g.lineTo(x + 12, h); g.lineTo(x - 12, h); g.fill(); } g.beginPath(); g.moveTo(236, 0); g.lineTo(256, 0); g.lineTo(256, h); g.lineTo(244, h); g.fill();
+  g.fillRect(0, 0, w, 7); g.fillRect(0, h - 10, w, 10);
+  for (const x of [64, 192]) { g.fillStyle = 'rgba(0,0,0,0.82)'; g.beginPath(); g.moveTo(x - 26, 26); g.lineTo(x + 26, 26); g.lineTo(x, 60); g.fill(); g.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 0; k < 4; k++) g.fillRect(x - 34, 74 + k * 10, 68, 4); }
+  for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.09})`; g.fillRect(Math.random() * w, Math.random() * h, 1, 2); }
+});
+const pbJerseyGeo = new THREE.LatheGeometry([[0.214, 0.17], [0.226, 0.2], [0.227, 0.3], [0.221, 0.4], [0.204, 0.5], [0.172, 0.6], [0.15, 0.645]].map(([a, y]) => new THREE.Vector2(a, y)), 32).rotateY(Math.PI / 2).scale(1, 1, 0.87);
+const pbVisor = (r, h, a) => new THREE.CylinderGeometry(r * 0.985, r, h, 28, 1, true, -a, a * 2).scale(1, 1, 1.06);
+const pbGogFrame = (() => { const pts = [], R = 0.226, A = 1.02;                                      // a rounded frame that follows the curved lens
+  for (let i = 0; i < 48; i++) { const t = i / 48 * Math.PI * 2, c = Math.cos(t), q = Math.sin(t), a = Math.sign(c) * Math.abs(c) ** 0.45 * A, y = Math.sign(q) * Math.abs(q) ** 0.6 * 0.052 - (Math.abs(a) < 0.2 && q < 0 ? -0.012 : 0); pts.push(new THREE.Vector3(Math.sin(a) * R, y, Math.cos(a) * R * 1.06)); }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 72, 0.0105, 7, true); })();
+const pbFrameMat = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.6 });
+const pbLensMat = new THREE.MeshStandardMaterial({ color: 0xffa030, transparent: true, opacity: 0.3, roughness: 0.03, metalness: 0.5, side: THREE.DoubleSide, depthWrite: false });
+function pbDress(gph, colMat) {             // returns the pieces so they can be taken off again
+  const j = new THREE.Mesh(pbJerseyGeo, colMat), k = new THREE.Group(); k.position.y = 0.045;
+  const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.219, 0.219, 0.034, 30, 1, true, 0.98, Math.PI * 2 - 1.96), colMat), lens = new THREE.Mesh(pbVisor(0.224, 0.096, 0.98), pbLensMat); lens.renderOrder = 3;
+  k.add(new THREE.Mesh(pbGogFrame, pbFrameMat), lens, strap); gph.head.add(k); gph.group.add(j); return [j, k];
+}
+const pbJerseyMat = () => new THREE.MeshStandardMaterial({ map: pbJerseyTex, roughness: 0.82, side: THREE.DoubleSide });
+// a cheap gopher for far away: same shape, about 700 triangles, all in one batch (the fur colour comes from the instance)
+const pbFarGeo = (() => {
+  const S = (r, sx, sy, sz, x, y, z) => new THREE.SphereGeometry(r, 12, 9).scale(sx, sy, sz).translate(x, y, z), W = 0xffffff, D = 0x222222;
+  const prof = [[0.001, 0], [0.15, 0.05], [0.2, 0.22], [0.2, 0.4], [0.165, 0.58], [0.09, 0.7], [0.001, 0.75]].map(([r, y]) => new THREE.Vector2(r, y));
+  const arm = (x) => { const a = new THREE.Vector3(x * 0.15, 0.6, 0.05), b = new THREE.Vector3(-0.04 + x * 0.05, 0.66, 0.5), d = b.clone().sub(a);
+    return new THREE.CylinderGeometry(0.05, 0.055, d.length(), 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); };
+  const geo = pbMerge([[new THREE.LatheGeometry(prof, 14).scale(1, 1, 0.85), W], [S(0.2, 0.95, 0.85, 1, 0, 0.83, 0.06), W], [S(0.11, 1, 0.8, 1, 0, 0.78, 0.22), W],
+    [new THREE.CylinderGeometry(0.205, 0.21, 0.1, 12, 1, true, -1, 2).translate(0, 0.875, 0.06), 0x2a1c0c], [S(0.022, 1.3, 0.8, 0.8, 0, 0.8, 0.325), D],
+    [new THREE.BoxGeometry(0.032, 0.035, 0.012).translate(0, 0.725, 0.31), 0xffd9a0], [arm(1), W], [arm(-1), W],
+    [new THREE.BoxGeometry(0.05, 0.07, 0.5).translate(-0.04, 0.72, 0.66), D], [S(0.06, 0.8, 0.8, 1.3, -0.04, 0.82, 0.56), 0x666666]]);
+  return geo.scale(GOPHER_SCALE, GOPHER_SCALE, GOPHER_SCALE);
+})();
+const PB_FURS = [0x6a4526, 0x45433f];
+
+// instanced batches: balloons, strings, paintballs, paint drops, splats, far gophers
+const pbGlow = (m, k) => { m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * ${k.toFixed(2)};`); }; return m; };   // a little glow in the paint's own colour, so it shows at night
+const pbGroup = new THREE.Group(); pbGroup.visible = false; pbGroup.userData.creature = true; arena.add(pbGroup);
+function pbBatch(geo, mat, n) { const im = new THREE.InstancedMesh(geo, mat, n); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.count = 0; im.frustumCulled = false; im.castShadow = false; pbGroup.add(im); return im; }
+const pbBalloonGeo = (() => {                // teardrop rubber balloon with a neck, a knot and a rolled lip
+  const R = PB_R * 0.92, prof = []; for (let i = 0; i <= 26; i++) { const a = i / 26 * Math.PI * 0.93, y = Math.cos(a), k = y < 0 ? 1 - 0.2 * y * y : 1; prof.push([Math.max(0.0005, Math.sin(a) * R * k), y * R * (y < 0 ? 1.24 : 1.04)]); }
+  prof.push([0.012, -R * 1.255], [0.007, -R * 1.29], [0.0095, -R * 1.32], [0.006, -R * 1.35], [0.016, -R * 1.43], [0.018, -R * 1.45], [0.001, -R * 1.42]);
+  return new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 26); })();
+// thin rubber: sunlight glows through the far side, the edges look deeper in colour, and the sky mirrors on top
+const pbRubber = new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 0 });
+pbRubber.onBeforeCompile = (sh) => { sh.uniforms.pbSun = pbSunView;
+  sh.fragmentShader = 'uniform vec3 pbSun;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    float pbF = 1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
+    vec3 pbC = diffuseColor.rgb;
+    totalEmissiveRadiance += pbC * (0.16 + 0.34 * pow(max(dot(-normalize(vNormal), pbSun) * 0.5 + 0.5, 0.0), 2.0)) * (1.0 - 0.55 * pbF * pbF);
+    diffuseColor.rgb = mix(pbC, pbC * pbC, 0.75 * pbF);`); };
+const pbSunView = { value: new THREE.Vector3(0, 1, 0) };
+const pbBalloons = pbBatch(pbBalloonGeo, pbRubber, PB_MAX * 2);
+const pbStringGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => new THREE.Vector3(Math.sin(i * 1.5) * 0.011 * Math.sin(i / 8 * Math.PI), i / 8, Math.cos(i * 1.9) * 0.009 * Math.sin(i / 8 * Math.PI)))), 20, 0.0021, 4);
+const pbStrings = pbBatch(pbStringGeo, new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.7 }), PB_MAX * 2);
+const pbBallMesh = pbBatch(new THREE.SphereGeometry(0.019, 12, 8), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.15 }), 0.3), 200);
+const pbDropMesh = pbBatch(new THREE.SphereGeometry(0.009, 7, 5), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.1 }), 0.15), 260);
+const pbFar = pbBatch(pbFarGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), PB_MAX);
+// paint splats: 4 shapes in one picture (2 round ones, 2 with runs dripping down). Drawn once as colour and once as height,
+// so the paint is thick, wet and rounded at the edges.
+function pbPaintSplat(g, S, seed, drip, height) {
+  const R = seeded(seed), c = S / 2, cy = drip ? S * 0.36 : c, base = S * (drip ? 0.15 : 0.18);
+  const dot = (x, y, a, b = a, rot = 0) => { if (x < a + 3 || y < b + 3 || x > S - a - 3 || y > S - b - 3) return; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, 7); g.fill(); };
+  const n = 11 + (R() * 5 | 0), arms = Array.from({ length: n }, (_, i) => [(i + R() * 0.9) / n * 6.283, 0.15 + R() * R() * 1.2]);
+  g.beginPath(); for (let i = 0; i <= 140; i++) { const a = i / 140 * 6.283; let r = base * (0.86 + 0.09 * Math.sin(a * 3 + seed) + 0.05 * Math.sin(a * 5 + seed * 2) + 0.03 * Math.sin(a * 11 + seed)); for (const [b, l] of arms) { const d = Math.atan2(Math.sin(a - b), Math.cos(a - b)); r += base * l * 0.6 * Math.exp(-d * d * 190); } g.lineTo(c + Math.cos(a) * r, cy + Math.sin(a) * r); } g.fill();
+  for (const [a, l] of arms) { const e = base * (1.25 + l * 0.75); dot(c + Math.cos(a) * e, cy + Math.sin(a) * e, base * (0.05 + R() * 0.08), base * 0.06, a); if (R() < 0.7) dot(c + Math.cos(a) * e * 1.22, cy + Math.sin(a) * e * 1.22, base * 0.1, base * 0.035, a); }
+  for (let i = 0; i < 46; i++) { const a = R() * 6.283, d = base * (1.15 + R() * R() * 1.9); dot(c + Math.cos(a) * d, cy + Math.sin(a) * d, S * (0.002 + R() * 0.007), S * (0.002 + R() * 0.005), a); }
+  if (drip) for (let i = 0; i < 5; i++) { const x = c + (i - 2) * base * 0.42 + (R() - 0.5) * base * 0.3, len = S * (0.1 + R() * 0.34), w = S * (0.007 + R() * 0.008); g.fillRect(x - w / 2, cy + base * 0.4, w, len); dot(x, cy + base * 0.4 + len, w * 0.85, w * 1.25); }
+}
+const pbAtlas = (g, w, height) => { for (let i = 0; i < 4; i++) { const S = w / 2; g.save(); g.translate((i % 2) * S, (i >> 1) * S); g.beginPath(); g.rect(0, 0, S, S); g.clip(); g.fillStyle = '#fff'; pbPaintSplat(g, S, 31 + i * 17, i > 1, height); g.restore(); } };
+const pbSplatTex = canvasTex(1024, 1024, (g, w) => pbAtlas(g, w, false));
+const pbSplatNor = normalFrom(512, (g, w, h) => { const c = document.createElement('canvas'); c.width = c.height = w; pbAtlas(c.getContext('2d'), w, true); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); for (const [b, a] of [[1, 0.35], [3, 0.35], [7, 0.4]]) { g.filter = `blur(${b}px)`; g.globalAlpha = a; g.drawImage(c, 0, 0); } g.filter = 'none'; g.globalAlpha = 1; }, null, 5);
+function pbSplatBatch(geo, n, glow, extra) {     // each splat picks one of the 4 shapes
+  const mat = pbGlow(new THREE.MeshStandardMaterial({ map: pbSplatTex, normalMap: pbSplatNor, normalScale: new THREE.Vector2(1, 1), transparent: true, alphaTest: 0.05, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, ...extra }), glow), base = mat.onBeforeCompile;
+  mat.onBeforeCompile = (s) => { base(s); s.vertexShader = 'attribute float aShape;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vec2 pbO = vec2(mod(aShape, 2.0), 1.0 - floor(aShape / 2.0)) * 0.5; vMapUv = vMapUv * 0.5 + pbO; vNormalMapUv = vNormalMapUv * 0.5 + pbO;'); };
+  mat.customProgramCacheKey = () => 'pbSplat' + glow; geo.setAttribute('aShape', new THREE.InstancedBufferAttribute(new Float32Array(n), 1)); return pbBatch(geo, mat, n);
+}
+const PB_SPLATS = 260, PB_OLD = 420, PB_MARKS = 100;
+const pbSplats = pbSplatBatch(new THREE.PlaneGeometry(1, 1), PB_SPLATS, 0.06, { roughness: 0.1 });
+const pbOldSplats = pbSplatBatch(new THREE.PlaneGeometry(1, 1), PB_OLD, 0, { roughness: 0.85, opacity: 0.8 });      // dried paint from other days
+const pbMarkGeo = (() => { const g = new THREE.PlaneGeometry(0.25, 0.25, 8, 8), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, -(p.getX(i) ** 2 + p.getY(i) ** 2 * 0.3) / 0.3); g.computeVertexNormals(); return g; })();
+const pbMarks = pbSplatBatch(pbMarkGeo, PB_MARKS, 0.06, { roughness: 0.15 });                                        // paint on gophers, bent round their bodies
+// torn bits of rubber when a balloon pops
+const pbShredMesh = pbBatch((() => { const g = new THREE.PlaneGeometry(0.06, 0.035, 4, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setXYZ(i, x, y * (1 - Math.abs(x) * 12) + Math.sin(x * 200) * 0.004, x * x * 12); } g.computeVertexNormals(); return g; })(), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.2, side: THREE.DoubleSide }), 0.15), 80);
+const pbShreds = Array.from({ length: 80 }, () => ({ t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, col: 0 })); let pbShredNext = 0;
+const pbShade = pbBatch(blobGeo, blobShadowMat, PB_MAX), pbFarWear = pbBatch(mergeGeometries([pbJerseyGeo.clone().toNonIndexed(), new THREE.CylinderGeometry(0.2, 0.2, 0.04, 14, 1, true).translate(0, 0.875, 0.05).toNonIndexed()]).scale(GOPHER_SCALE, GOPHER_SCALE, GOPHER_SCALE), pbJerseyMat(), PB_MAX);
+let pbSplatNext = 0;
+const pbMate = textPlane('YOUR TEAMMATE', 0.8, 0.15, '#fff', 'rgba(0,0,0,0.45)', 56); pbMate.material.depthTest = false; pbMate.material.fog = false; pbMate.renderOrder = 8; pbMate.visible = false; pbGroup.add(pbMate);
+
+// ----- sounds -----
+const pbShotBuf = gunSynth(0.16, (t, w, br) => w * Math.exp(-t * 70) * 0.7 + Math.sin(6.283 * (190 - t * 500) * t) * Math.exp(-t * 38) + br * 5 * Math.exp(-t * 30));
+const pbPopBuf = gunSynth(0.22, (t, w, br) => (t < 0.004 ? w * 1.6 : w * Math.exp(-t * 55)) + br * 9 * Math.exp(-t * 26));
+const pbSplatBuf = gunSynth(0.14, (t, w, br) => br * 8 * Math.exp(-t * 32) + w * 0.25 * Math.exp(-t * 60));
+function pbSound(buf, at, vol, rate = 1) { if (at.distanceToSquared(headPos) < 26 * 26) playAt(buf, at, vol, rate * (0.93 + Math.random() * 0.14)); }
+
+// ----- paint -----
+const _pbM = new THREE.Matrix4(), _pbP = new THREE.Vector3(), _pbQ = new THREE.Quaternion(), _pbS = new THREE.Vector3(), _pbC = new THREE.Color(), _pbUpV = new THREE.Vector3(0, 1, 0), _pbZ = new THREE.Vector3(0, 0, 1);
+function pbPut(im, i, p, q, s, col) { im.setMatrixAt(i, _pbM.compose(p, q, s)); if (col !== undefined) im.setColorAt(i, _pbC.set(col)); }
+function pbFlush(im, n) { im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+const PB_NOROT = new THREE.Quaternion();
+const pbBalls = Array.from({ length: 200 }, () => ({ on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), t: 0, by: null, det: false, col: 0 })); let pbBallNext = 0;
+const pbDrops = Array.from({ length: 260 }, () => ({ t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1, col: 0 })); let pbDropNext = 0;
+function pbBurst(at, col, n, speed) {
+  for (let i = 0; i < n; i++) { const d = pbDrops[pbDropNext]; pbDropNext = (pbDropNext + 1) % pbDrops.length;
+    d.p.copy(at); d.v.set(Math.random() - 0.5, Math.random() * 0.8 - 0.2, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8)); d.t = 0.45 + Math.random() * 0.35; d.s = 0.35 + Math.random() ** 3 * 1.6; d.col = col; }
+}
+function pbTear(at, col) {                  // the balloon rips: rubber bits fly off
+  for (let i = 0; i < 9; i++) { const d = pbShreds[pbShredNext]; pbShredNext = (pbShredNext + 1) % pbShreds.length; d.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize(); d.p.copy(at).addScaledVector(d.v, PB_R * 0.7); d.v.multiplyScalar(1.5 + Math.random() * 2.5);
+    d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); d.w.set(Math.random() * 20 - 10, Math.random() * 20 - 10, Math.random() * 20 - 10); d.s = 0.5 + Math.random(); d.t = 1.6 + Math.random(); d.col = col; }
+}
+function pbStick(im, i, at, n, col, size, up) {    // lay a splat flat on a surface; on walls the runs hang straight down
+  const wall = Math.abs(n.y) < 0.7, shape = wall && Math.random() < 0.65 ? 2 + (Math.random() * 2 | 0) : Math.random() * 2 | 0;
+  if (wall) { const x = new THREE.Vector3().crossVectors(_pbUpV, n).normalize(); _pbQ.setFromRotationMatrix(_pbM.makeBasis(x, new THREE.Vector3().crossVectors(n, x), n)); if (shape < 2) _pbQ.multiply(new THREE.Quaternion().setFromAxisAngle(_pbZ, Math.random() * 6.283)); }
+  else _pbQ.setFromUnitVectors(_pbZ, n).multiply(new THREE.Quaternion().setFromAxisAngle(_pbZ, Math.random() * 6.283));
+  pbPut(im, i, _pbP.copy(at).addScaledVector(n, up), _pbQ, _pbS.setScalar(size), col); im.geometry.attributes.aShape.setX(i, shape); im.geometry.attributes.aShape.needsUpdate = true;
+}
+function pbSplat(at, n, col, size) {
+  const i = pbSplatNext; pbSplatNext = (pbSplatNext + 1) % PB_SPLATS;
+  pbStick(pbSplats, i, at, n, col, size * 2.1, 0.006 + (i % 20) * 0.0002); pbFlush(pbSplats, Math.max(pbSplats.count, i + 1));
+}
+function pbUseField() {                     // the field has been played on: dried, faded paint all over the cover
+  if (pbOldSplats.count) return; const o = new THREE.Vector3(), d = new THREE.Vector3(), grey = new THREE.Color(0x8a8478); let n = 0;
+  for (let k = 0; k < 2500 && n < PB_OLD; k++) {
+    const x = Math.floor(Math.random() * NAVW), z = Math.floor(Math.random() * NAVD); if (navBlocked(x, z)) continue;
+    o.set(AX0 + x + 0.5, 0.4 + Math.random() * 1.1, AZ0 + z + 0.5); d.set(Math.random() - 0.5, (Math.random() - 0.55) * 0.3, Math.random() - 0.5).normalize(); if (!pbWorld(o, d, 14) || pbHit.t < 0.5 || (pbHit.n.y > 0.5 && Math.random() < 0.6)) continue;
+    pbStick(pbOldSplats, n++, o.addScaledVector(d, pbHit.t), pbHit.n, _pbC.set(PB_COLS[Math.random() * 10 | 0][1]).lerp(grey, 0.3 + Math.random() * 0.35).getHex(), 0.28 + Math.random() * 0.25, 0.004);
+  }
+  pbFlush(pbOldSplats, n);
+}
+function pbMark(f, at, col) {               // paint on a gopher's jersey or head, remembered in the gopher's own space
+  if (f.me) return; const x = at.x - f.pos.x, z = at.z - f.pos.z, a = Math.atan2(x, z) - f.yaw, y = at.y - f.pos.y, head = y > 0.54;
+  const r = head ? 0.17 : y > 0.4 ? 0.145 : 0.172, n = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+  f.marks.push({ p: new THREE.Vector3(n.x * r, Math.max(0.17, Math.min(0.72, y)), n.z * r * (head ? 1 : 0.88) + (head ? 0.03 : 0)), q: new THREE.Quaternion().setFromUnitVectors(_pbZ, n), col, shape: Math.random() * 4 | 0 }); if (f.marks.length > 5) f.marks.shift();
+}
+// nearest solid thing along a straight line; fills pbHit (no garbage: 20 players shoot a lot)
+const pbHit = { t: 0, n: new THREE.Vector3() };
+function pbWorld(o, d, len) {
+  let best = len, ax = -1, sg = 0;
+  const ix = 1 / (Math.abs(d.x) < 1e-9 ? 1e-9 : d.x), iy = 1 / (Math.abs(d.y) < 1e-9 ? 1e-9 : d.y), iz = 1 / (Math.abs(d.z) < 1e-9 ? 1e-9 : d.z);
+  for (const b of arenaCover) {
+    let x0 = (b[0] - o.x) * ix, x1 = (b[1] - o.x) * ix; if (x0 > x1) { const s = x0; x0 = x1; x1 = s; } if (x0 >= best || x1 < 0) continue;
+    let z0 = (b[2] - o.z) * iz, z1 = (b[3] - o.z) * iz; if (z0 > z1) { const s = z0; z0 = z1; z1 = s; } if (z0 >= best || z1 < 0) continue;
+    let y0 = ((b[5] || 0) - o.y) * iy, y1 = (b[4] - o.y) * iy; if (y0 > y1) { const s = y0; y0 = y1; y1 = s; }
+    const a = Math.max(x0, y0, z0), z = Math.min(x1, y1, z1); if (a > z || z < 0 || a >= best) continue;
+    best = Math.max(0, a); ax = a === x0 ? 0 : a === y0 ? 1 : 2;
+  }
+  if (d.y < 0 && -o.y * iy < best) { best = Math.max(0, -o.y * iy); ax = 1; }
+  let t = ((d.x > 0 ? AX1 : AX0) - o.x) * ix; if (t < best) { best = Math.max(0, t); ax = 0; }
+  t = ((d.z > 0 ? AZ1 : AZ0) - o.z) * iz; if (t < best) { best = Math.max(0, t); ax = 2; }
+  pbHit.t = best; sg = ax === 0 ? -Math.sign(d.x) : ax === 1 ? -Math.sign(d.y) : -Math.sign(d.z);
+  pbHit.n.set(ax === 0 ? sg : 0, ax === 1 ? sg : 0, ax === 2 ? sg : 0); return best < len;
+}
+// where balloon b of fighter f floats right now
+function pbBalloonAt(f, b, out) {
+  const t = timer.getElapsed(), s = b ? 1 : -1, w = t * 1.7 + f.sway + b * 2;
+  return out.set(f.pos.x + f.lagX + Math.cos(f.yaw) * s * PB_SIDE + Math.sin(w) * 0.03, f.top + PB_UP + b * 0.05 + Math.sin(w * 1.3) * 0.025, f.pos.z + f.lagZ - Math.sin(f.yaw) * s * PB_SIDE + Math.cos(w * 0.8) * 0.03);
+}
+function pbLaunch(by, o, v, det) {
+  const b = pbBalls[pbBallNext]; pbBallNext = (pbBallNext + 1) % pbBalls.length;
+  b.on = true; b.p.copy(o); b.v.copy(v); b.t = 2.4; b.by = by; b.det = det; b.col = by ? pbCol(by) : 0xffffff;
+  if (det && pbNetOn() && pb.shots.length < 60) pb.shots.push([by.id, ...[o.x, o.y, o.z].map(n => Math.round(n * 100) / 100), ...[v.x, v.y, v.z].map(n => Math.round(n * 10) / 10)]);
+}
+const _pbD = new THREE.Vector3(), _pbB = new THREE.Vector3();
+function pbUpdateBalls(dt) {
+  let n = 0;
+  for (const b of pbBalls) {
+    if (!b.on) continue;
+    b.t -= dt; b.v.y -= PB_GRAV * dt; const len = b.v.length() * dt; _pbD.copy(b.v).normalize();
+    const wall = pbWorld(b.p, _pbD, len); let best = pbHit.t, who = null, which = -1;
+    if (b.by) for (const f of pb.f) {
+      if (f.out || f.team === b.by.team || Math.abs(f.pos.x - b.p.x) > 2.5 + len || Math.abs(f.pos.z - b.p.z) > 2.5 + len) continue;
+      for (let k = 0; k < 2; k++) if (f.up[k]) { const t = raySphere(b.p, _pbD, pbBalloonAt(f, k, _pbB), PB_R + 0.02); if (t < best) { best = t; who = f; which = k; } }
+      _pbB.set(f.pos.x, f.top - 0.42, f.pos.z); let t = raySphere(b.p, _pbD, _pbB, 0.22); if (t < best) { best = t; who = f; which = -1; }
+      _pbB.y = f.top - 0.13; t = raySphere(b.p, _pbD, _pbB, 0.15); if (t < best) { best = t; who = f; which = -1; }
+    }
+    b.p.addScaledVector(_pbD, best);
+    if (who) {
+      b.on = false; pbBurst(b.p, b.col, 9, 2.2); if (which < 0) pbMark(who, b.p, b.col); if (b.p.distanceToSquared(headPos) < 100) puff(b.p, _pbB.set(0, 0.2, 0), b.col, 0.04, 0.3, 0.4, 0.35); pbSound(pbSplatBuf, b.p, 0.6);
+      if (which >= 0 && b.det && pb.phase === 'fight') pbTryPop(who, which, b.by);
+      else if (which < 0 && who.me && b.det) for (const c of Object.values(controllers)) c?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.25, 30);   // just paint on your fur
+      continue;
+    }
+    if (wall) { b.on = false; pbSplat(b.p, pbHit.n, b.col, 0.22 + Math.random() * 0.14); pbBurst(b.p, b.col, 7, 1.7); if (b.p.distanceToSquared(headPos) < 100) puff(b.p, _pbB.copy(pbHit.n).multiplyScalar(0.4), b.col, 0.04, 0.28, 0.35, 0.3); pbSound(pbSplatBuf, b.p, 0.35); continue; }
+    if (b.t <= 0) { b.on = false; continue; }
+    pbPut(pbBallMesh, n++, b.p, _pbQ.setFromUnitVectors(_pbZ, _pbD), _pbS.set(0.95, 0.95, 2.4), b.col);      // stretched a little, like a photo of something fast
+  }
+  pbFlush(pbBallMesh, n); n = 0;
+  for (const d of pbDrops) if (d.t > 0) { d.t -= dt; d.v.y -= 9 * dt; d.p.addScaledVector(d.v, dt); if (d.p.y < 0.01) d.t = 0; else { const k = d.s * Math.min(1, d.t * 5); pbPut(pbDropMesh, n++, d.p, _pbQ.setFromUnitVectors(_pbZ, _pbD.copy(d.v).normalize()), _pbS.set(k, k, k * (1 + d.v.length() * 0.35)), d.col); } }
+  pbFlush(pbDropMesh, n); n = 0;
+  for (const d of pbShreds) if (d.t > 0) { d.t -= dt; if (d.p.y > 0.02) { d.v.multiplyScalar(Math.max(0, 1 - dt * 2.2)); d.v.y -= 5 * dt; d.p.addScaledVector(d.v, dt); d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt; } else { d.p.y = 0.015; d.r.x = -Math.PI / 2; d.r.y = 0; } pbPut(pbShredMesh, n++, d.p, _pbQ.setFromEuler(d.r), _pbS.setScalar(d.s * Math.min(1, d.t * 3)), d.col); }
+  pbFlush(pbShredMesh, n);
+}
+
+// ----- popping -----
+function pbTryPop(f, b, by) {
+  if (!f.up[b] || f.out) return;
+  if (pbHost()) { pbPop(f, b, by); if (pbNetOn()) netSend({ t: 'ev', k: 'pb', a: 'popped', v: f.id, b, by: by ? by.id : -1, rd: pb.round }); pbCheckEnd(); }
+  else { f.hold = performance.now() + 1200; pbPop(f, b, by); netSend({ t: 'ev', k: 'pb', a: 'pop', v: f.id, b, rd: pb.round }); }
+}
+function pbPop(f, b, by) {
+  if (!f.up[b]) return;
+  const at = pbBalloonAt(f, b, new THREE.Vector3()), col = pbCol(f);
+  f.up[b] = 0; pbTear(at, col); pbBurst(at, by ? pbCol(by) : col, 24, 3.2); if (by) { by.pops++; }
+  if (f.me || by?.me) play(pbPopBuf, 1.2, f.me ? 0.85 : 1.1); else pbSound(pbPopBuf, at, 1.6);
+  for (const sd of f.me ? ['left', 'right'] : by?.me ? ['right'] : []) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(f.me ? 1 : 0.5, f.me ? 160 : 60);
+  if (pbUp(f)) {
+    if (f.me) showMessage(`POP! ${by ? pbName(by) + ' got one' : ''}\n1 balloon left!`, 1.8, '#ffd040');
+    else if (by?.me) showMessage('POP! One more!', 0.9, '#8aff9a');
+    return;
+  }
+  f.out = true; f.goneT = 0.6;
+  pbBurst(at.setY(f.top - 0.3), col, 22, 2.6); if (!f.me) pbSplat(_pbB.set(f.pos.x, f.pos.y, f.pos.z), _pbUpV, col, 1.1);
+  if (f.me) showMessage(`YOU'RE OUT!\n${by ? `${pbName(by)} popped you` : ''}\nWalk around and watch`, 3.5, '#ff8a6a');
+  else if (by?.me) showMessage(`You got ${pbName(f)} OUT!`, 1.5, '#8aff9a');
+  else if (pb.me && f.team === pb.me.team && !pb.me.out) showMessage('Your teammate is out!\nIt\'s all on you', 2, '#ffd040');
+}
+const pbTeamsLeft = () => new Set(pb.f.filter(f => !f.out).map(f => f.team));
+function pbCheckEnd() {
+  if (pb.phase !== 'fight' || !pbHost()) return;
+  const left = pbTeamsLeft(); if (left.size <= 1) pbWin(left.size ? [...left][0] : -1);
+}
+function pbWin(team) {
+  pb.phase = 'won'; pb.timer = 8; pb.winner = team;
+  const mine = pb.me && pb.me.team === team, T = PB_COLS[Math.max(0, team) % PB_COLS.length][0], solo = pb.f.find(f => f.team === team);
+  if (mine) pb.wins++;
+  showMessage(team < 0 ? 'TIME!\nIt\'s a tie' : mine ? `YOU${pb.kind === 'duo' ? 'R TEAM' : ''} WIN${pb.kind === 'duo' ? 'S' : ''}!\n${pb.me.pops} balloon${pb.me.pops === 1 ? '' : 's'} popped` : pb.kind === 'duo' ? `${T} TEAM WINS` : `${solo ? pbName(solo) : T} wins!`, 5, mine ? '#8aff9a' : '#ffd040');
+  play(chimeBuf, 1.2, mine ? 1 : 0.6); pbDrawBoard();
+}
+function pbTimeUp() {                       // time ran out: most balloons left wins
+  const sum = new Map(); for (const f of pb.f) sum.set(f.team, (sum.get(f.team) || 0) + (f.out ? 0 : pbUp(f)));
+  const top = Math.max(...sum.values()), best = [...sum].filter(([, n]) => n === top); pbWin(best.length === 1 ? best[0][0] : -1);
+}
+
+// ----- rounds -----
+function pbFighter(id, team, bot) {
+  return { id, team, bot, me: false, up: [1, 1], out: false, pops: 0, pos: new THREE.Vector3(), yaw: 0, top: PB_TOP, sway: Math.random() * 6, fur: Math.random() < 0.5 ? 0 : 1, goneT: 0, hold: 0, net: null, model: null,
+    path: [], pathT: Math.random(), lookT: Math.random() * 0.2, target: null, sees: false, seeT: 0, strafe: 1, strafeT: 0, fireCd: Math.random(), ammo: PB_MAG, reloadT: 0, burst: 0, skill: 0.75 + Math.random() * 0.6, gait: Math.random() * 6, moving: 0, marks: [], lagX: 0, lagZ: 0, px: NaN, pz: 0 };
+}
+// spread-out open starting spots, one per team, with room for a teammate beside it
+function pbSpots(teams, per) {
+  const open = []; const seen = new Uint8Array(NAVW * NAVD), q = [];
+  for (let z = 1; z < NAVD - 1 && !q.length; z++) if (!navBlocked(4, z)) q.push(4 + z * NAVW);
+  seen[q[0]] = 1;
+  for (let h = 0; h < q.length; h++) { const c = q[h], x = c % NAVW, z = (c / NAVW) | 0; open.push([x, z]);            // everywhere you can walk to
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, nz = z + dz, n = nx + nz * NAVW; if (nx < 0 || nz < 0 || nx >= NAVW || nz >= NAVD || seen[n] || navBlocked(nx, nz)) continue; seen[n] = 1; q.push(n); } }
+  const isOpen = (x, z) => x >= 0 && z >= 0 && x < NAVW && z < NAVD && !!seen[x + z * NAVW], roomy = open.filter(([x, z]) => isOpen(x + 1, z) && isOpen(x - 1, z) && isOpen(x, z + 1));
+  const picks = [roomy[Math.floor(Math.random() * roomy.length)]];
+  while (picks.length < teams) { let best = null, bd = -1; for (const c of roomy) { let d = Infinity; for (const p of picks) d = Math.min(d, (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2); d *= 0.8 + Math.random() * 0.4; if (d > bd) { bd = d; best = c; } } picks.push(best); }
+  return picks.map(([x, z]) => Array.from({ length: per }, (_, i) => new THREE.Vector3(AX0 + x + 0.5 + i, 0, AZ0 + z + 0.5)));
+}
+function pbNewRound() {                     // host only
+  pb.round++; pb.phase = 'countdown'; pb.timer = PB_READY; pb.winner = -1;
+  const humans = [pbMyId(), ...(pbNetOn() ? [...net.peers.keys()] : [])].slice(0, PB_MAX), per = pb.kind === 'duo' ? 2 : 1;
+  const total = Math.min(PB_MAX, Math.max(pb.size, humans.length + humans.length % per)), spots = pbSpots(total / per, per).sort(() => Math.random() - 0.5);
+  pbClearFighters();
+  for (let i = 0; i < total; i++) {
+    const human = i < humans.length, f = pbFighter(human ? humans[i] : 1e6 + i, Math.floor(i / per), !human);
+    f.me = human && f.id === pbMyId(); f.pos.copy(spots[f.team][i % per]); f.yaw = Math.atan2(ACX - f.pos.x, AMZ - f.pos.z); pb.f.push(f); if (f.me) pb.me = f;
+  }
+  pbRoundStarted(); if (pbNetOn()) netSend(pbState());
+}
+function pbRoundStarted() {                 // everyone: clean paint, go to your spot
+  for (const b of pbBalls) b.on = false; pbSplats.count = 0; pbSplatNext = 0; pb.shots.length = 0;
+  pb.ammo = PB_MAG; pb.reloadT = 0; pb.lodT = 0;
+  const me = pb.me;
+  if (me) {
+    pbHopperMat.color.set(pbCol(me)); pbAccentMat.color.set(pbCol(me)); resetBody(); camera.getWorldPosition(headPos); rig.position.x += me.pos.x - headPos.x; rig.position.z += me.pos.z - headPos.z;
+    if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(ACX, 0, AMZ)); else { yaw = Math.atan2(me.pos.x - ACX, me.pos.z - AMZ); pitch = 0; }
+    showMessage(`Round ${pb.round}: you are ${PB_COLS[me.team % 20][0]}\n${pb.kind === 'duo' ? 'Stick with your teammate.' : 'Everyone is against you.'}\nPop both balloons to get a gopher out`, 4, '#' + new THREE.Color(pbCol(me)).lerp(new THREE.Color(0xffffff), 0.35).getHexString());
+  } else showMessage('A round is going.\nYou join the next one!', 4, '#ffd040');
+  play(rackBuf, 0.7, 1); refreshPads(); pbDrawBoard();
+}
+function pbClearFighters() { for (const f of pb.f) pbFreeModel(f); pb.f = []; pb.me = null; }
+function pbStop() { pbClearFighters(); pb.phase = 'setup'; pb.timer = 0; pb.autoT = 0; for (const b of pbBalls) b.on = false; pbMate.visible = false; refreshPads(); pbDrawBoard(); }
+function pbDayLight() {                     // paintball is played on a sunny day
+  poolLights.forEach(l => { l.intensity = 0; }); gunNight.forEach(o => o.visible = false); ambient.intensity = 1.5; sky.set('day', ACX, AMZ, true, arena, 44); sky.sun.intensity = 4; scene.fog.density = 0.004;
+}
+const pbHelp = () => showMessage(renderer.xr.isPresenting ? `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nPick how many players on the wall,\nthen touch START` : `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\n1 free for all · 2 teams of 2 · Z/X/C/V/B players\nEnter start · P back to Gun Game`, 6, '#ffd040');
+function pbEnter(kind) {
+  const was = pb.on; if (!was) { endMatch(); pb.wins = 0; pb.round = 0; }
+  if (was && pb.kind === kind) return;
+  pb.on = true; pb.kind = kind; pb.ready = !ONLINE || !net.connected; if (was) pbStop();
+  gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); rooms.gun.boxes = arenaCover; pbGroup.visible = true; if (!was) pbDayLight(); pbUseField();
+  if (!pbGunVR) { pbGunVR = pbMakeMyGun(); pbGunVR.position.set(0, -0.01, 0.02); pbGunDesk = pbMakeMyGun(); pbGunDesk.position.set(0.17, -0.25, -0.42); }
+  paws.right.add(pbGunVR); camera.add(pbGunDesk); pb.ammo = PB_MAG; pb.reloadT = 0; pbSplats.count = 0; pbSplatNext = 0;
+  refreshPads(); pbDrawBoard(); play(chimeBuf, 0.6, 1.4); pbHelp();
+}
+function pbExit(back) {                     // back to the normal Gun Game (or leaving the arena)
+  if (!pb.on) return;
+  pbStop(); pb.on = false; pbGroup.visible = false; if (pbGunVR) pbGunVR.visible = pbGunDesk.visible = false;
+  for (const m of pbModels) m.g.visible = false;
+  gg.barriers = true; barrierMeshes.forEach(m => m.visible = true); refreshPads(); drawScore();
+  gunNight.forEach(o => o.visible = true); if (back) { gunNightLight(); placePlayerAtSpawn(); play(chimeBuf, 0.6, 1); showMessage('Back to normal Gun Game', 2, '#ffd040'); }
+}
+const pbOnlyHost = () => { if (pbHost()) return true; showMessage('Only the first player in this room\ncan do that', 2, '#ffd040'); return false; };
+function pbPad(p) {                         // returns true when paintball handled this button
+  if (p.kind === 'pbkind') {
+    if (pb.on && pb.phase !== 'setup' && p.id !== pb.kind) { showMessage('Quit the round first', 2, '#ffd040'); return true; }
+    if (!pb.on && gg.phase !== 'setup') { showMessage('Quit the match first', 2, '#ffd040'); return true; }
+    pbEnter(p.id); return true;
+  }
+  if (p.kind === 'pbsize') {
+    if (pb.on && !pbOnlyHost()) return true;
+    if (pb.on && pb.phase !== 'setup') { showMessage('Quit the round to change players', 2, '#ffd040'); return true; }
+    pb.size = p.id; if (!pb.on) pbEnter(pb.kind); play(chimeBuf, 0.5, 1.5); refreshPads(); pbDrawBoard(); return true;
+  }
+  if (p.kind === 'pbstart') {
+    if (!pb.on) { if (gg.phase !== 'setup') { showMessage('Quit the match first', 2, '#ffd040'); return true; } pbEnter(pb.kind); }
+    if (!pb.ready) { showMessage('Joining a room...', 1.5, '#9cf'); return true; }
+    if (!pbOnlyHost()) return true;
+    if (pb.phase === 'setup') pbNewRound(); else { pbStop(); if (pbNetOn()) netSend(pbState()); placePlayerAtSpawn(); showMessage('Paintball stopped', 2, '#ffd040'); }
+    return true;
+  }
+  if (!pb.on) return false;
+  if (pb.phase !== 'setup') { showMessage('Quit paintball first', 2, '#ffd040'); return true; }
+  pbExit(true); return false;               // touched a normal gun or team size: back to Gun Game with that choice
+}
+function pbKey(code) {
+  const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB'].indexOf(code);
+  if (code === 'Digit1') pbPad({ kind: 'pbkind', id: 'ffa' }); else if (code === 'Digit2') pbPad({ kind: 'pbkind', id: 'duo' });
+  else if (s >= 0) pbPad({ kind: 'pbsize', id: PB_SIZES[s] }); else if (code === 'Enter') pbPad({ kind: 'pbstart' });
+  else if (code === 'KeyR') pbReload(); else if (code === 'KeyP') { if (pb.phase !== 'setup') showMessage('Press Enter to quit the round first', 2, '#ffd040'); else pbExit(true); }
+}
+
+// ----- your marker -----
+function pbReload() { if (pb.reloadT <= 0 && pb.ammo < PB_MAG) { pb.reloadT = PB_RELOAD; play(RELOAD_BUF.shellIn, 0.8, 0.8); } }
+function pbShoot() {
+  if (!pb.me || pb.me.out || pb.phase !== 'fight' || pb.reloadT > 0 || pb.fireCd > 0) return;
+  if (pb.ammo <= 0) { play(clickBuf, 0.8, 1); pb.fireCd = 0.25; pbReload(); return; }
+  const inVR = renderer.xr.isPresenting, gm = inVR ? pbGunVR : pbGunDesk, o = gm.userData.muzzle.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3();
+  if (inVR) d.set(0, 0, -1).applyQuaternion(gm.getWorldQuaternion(_pbQ));
+  else {                                   // on a computer the ball flies from the barrel to what the crosshair is on
+    camera.getWorldPosition(headPos); camera.getWorldDirection(d); pbWorld(headPos, d, 30); const aim = headPos.clone().addScaledVector(d, Math.max(2, pbHit.t));
+    pbWorld(headPos, _pbD.copy(o).sub(headPos).normalize(), o.distanceTo(headPos)); if (pbHit.t < o.distanceTo(headPos) - 0.01) o.copy(headPos);     // barrel is poking through a wall
+    d.copy(aim).sub(o).normalize();
+  }
+  d.x += (Math.random() - 0.5) * 0.014; d.y += (Math.random() - 0.5) * 0.014; d.z += (Math.random() - 0.5) * 0.014;
+  pbLaunch(pb.me, o, d.normalize().multiplyScalar(PB_SPEED), true);
+  play(pbShotBuf, 0.7, 0.95 + Math.random() * 0.1); puff(o, d.clone().multiplyScalar(0.8), 0xffffff, 0.02, 0.12, 0.12, 0.3); pb.recoil = 1;
+  controllers.right?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.35, 35);
+  pb.ammo--; pb.fireCd = PB_CD; if (pb.ammo <= 0) pbReload();
+}
+
+// ----- bots -----
+const _pbE = new THREE.Vector3(), _pbT = new THREE.Vector3();
+function pbCanHit(f, o) {                   // can f see one of o's balloons from its gun? leaves the spot in _pbT
+  _pbE.set(f.pos.x, f.pos.y + 0.55, f.pos.z);
+  for (let k = 0; k < 2; k++) if (o.up[k]) { pbBalloonAt(o, k, _pbT); _pbD.copy(_pbT).sub(_pbE); const len = _pbD.length(); _pbD.divideScalar(len); if (!pbWorld(_pbE, _pbD, len)) return true; }
+  return false;
+}
+let pbPathBudget = 0;
+function pbBot(f, dt) {
+  if (f.out || pb.phase !== 'fight') { f.moving = 0; return; }
+  f.lookT -= dt;
+  if (f.lookT <= 0 || (f.target && f.target.out)) {
+    f.lookT = 0.2 + Math.random() * 0.12;
+    const foes = pb.f.filter(o => !o.out && o.team !== f.team).map(o => [o.pos.distanceToSquared(f.pos), o]).sort((a, b) => a[0] - b[0]);
+    f.target = foes[0]?.[1] || null; let sees = false;
+    for (const [d2, o] of foes.slice(0, 4)) if (d2 < 32 * 32 && pbCanHit(f, o)) { f.target = o; sees = true; break; }
+    if (!sees) f.seeT = 0; f.sees = sees;
+  }
+  const T = f.target; if (!T) { f.moving = 0; return; }
+  const mv = _pbB.set(0, 0, 0), dx = T.pos.x - f.pos.x, dz = T.pos.z - f.pos.z, dist = Math.hypot(dx, dz) || 1e-3; let aim = f.yaw;
+  f.fireCd -= dt; if (f.reloadT > 0) { f.reloadT -= dt; if (f.reloadT <= 0) f.ammo = PB_MAG; }
+  if (f.sees && dist < 30) {
+    f.seeT += dt; f.strafeT -= dt; if (f.strafeT <= 0) { f.strafe = Math.random() < 0.5 ? -1 : 1; f.strafeT = 0.5 + Math.random() * 1.1; }
+    const ux = dx / dist, uz = dz / dist, go = dist > 12 ? 0.6 : dist < 4 ? -0.6 : 0; mv.set(-uz * f.strafe * 0.7 + ux * go, 0, ux * f.strafe * 0.7 + uz * go); aim = Math.atan2(dx, dz);
+    if (f.seeT > 0.55 && f.fireCd <= 0 && f.reloadT <= 0 && pb.timer < PB_LIMIT - 3) {      // bots wait 3 seconds, so nobody is out right at the start
+      if (pbCanHit(f, T)) {
+        const o = _pbE.clone(), d = _pbT.clone().sub(o), len = d.length(), fly = len / PB_SPEED, e = (0.068 + (f.moving ? 0.015 : 0)) * f.skill * (T.bot ? 1 : 1.35);     // and aim a bit worse at real players
+        d.y += 0.5 * PB_GRAV * fly * fly; d.normalize(); o.addScaledVector(d, 0.4);
+        d.x += (Math.random() - 0.5) * 2 * e; d.y += (Math.random() - 0.5) * 2 * e; d.z += (Math.random() - 0.5) * 2 * e;
+        pbLaunch(f, o, d.normalize().multiplyScalar(PB_SPEED), true); if (pb.sndT <= 0) { pbSound(pbShotBuf, o, 0.8); pb.sndT = 0.04; }
+        if (--f.ammo <= 0) f.reloadT = PB_RELOAD * 1.3;
+      }
+      f.burst = (f.burst + 1) % 5; f.fireCd = f.burst ? 0.2 + Math.random() * 0.08 : 0.8 + Math.random() * 0.7;
+    }
+  } else {
+    f.pathT -= dt;
+    if ((f.pathT <= 0 || !f.path.length) && pbPathBudget > 0) { pbPathBudget--; f.path = botPath(f.pos, T.pos); if (!f.path.length) f.path = botPath(f.pos, new THREE.Vector3(AX0 + 2 + Math.random() * (NAVW - 4), 0, AZ0 + 2 + Math.random() * (NAVD - 4))); f.pathT = 1.4 + Math.random() * 0.8; }
+    while (f.path.length && Math.hypot(f.path[0].x - f.pos.x, f.path[0].z - f.pos.z) < 0.5) f.path.shift();
+    if (f.path.length) { mv.copy(f.path[0]).sub(f.pos).setY(0).normalize(); aim = Math.atan2(mv.x, mv.z); }
+  }
+  for (const o of pb.f) if (o !== f && !o.out) { const ox = f.pos.x - o.pos.x, oz = f.pos.z - o.pos.z, d2 = ox * ox + oz * oz; if (d2 < 0.64 && d2 > 1e-6) { const d = Math.sqrt(d2); mv.x += ox / d * (0.8 - d) * 2; mv.z += oz / d * (0.8 - d) * 2; } }   // don't stand inside each other
+  f.moving = mv.lengthSq() > 0.01 ? 1 : 0;
+  f.pos.x += mv.x * 2.8 * dt; f.pos.z += mv.z * 2.8 * dt; botCollide(f.pos);
+  let dy = aim - f.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.yaw += dy * Math.min(1, dt * 9);
+}
+
+// ----- drawing everyone -----
+const pbModels = [];
+function pbNewModel() {
+  const gph = makeGopher(), g = gph.group, gun = pbMakeGun(new THREE.MeshStandardMaterial({ roughness: 0.3 })); g.visible = false; arena.add(g);
+  gun.scale.setScalar(1.25); gun.rotation.y = Math.PI; gun.position.set(-0.04, 0.6, 0.56); g.add(gun);
+  // both arms reach forward to the marker
+  for (const [arm, tx, tz] of [[gph.armL, -0.05, 0.6], [gph.armR, -0.02, 0.72]]) { const d = new THREE.Vector3(tx, 0.58, tz).sub(arm.position), len = d.length(); arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.normalize()); arm.scale.set(1, len / ARM_REACH, 1); }
+  const jersey = pbJerseyMat(); pbDress(gph, jersey);
+  pbModels.push({ gph, g, hopper: gun.children[1].material, jersey, fur: 0, f: null });
+}
+function pbFreeModel(f) { if (f.model) { f.model.f = null; f.model.g.visible = false; f.model = null; } }
+const pbPeerShown = (f) => { const p = net.peers.get(f.id); return p && p.pose && p.seen < 5 ? p : null; };
+function pbDraw(dt, t) {
+  camera.getWorldPosition(headPos);
+  if (pbModels.length < PB_NEAR) pbNewModel();                             // one per frame, so starting doesn't freeze the picture
+  pb.lodT -= dt;
+  if (pb.lodT <= 0) {
+    pb.lodT = 0.25; const D = PB_NEAR_D * PB_NEAR_D;
+    const close = pb.f.filter(f => !f.me && (!f.out || f.goneT > 0)).map(f => [f.pos.distanceToSquared(headPos) * (f.model ? 0.8 : 1), f]).filter(([d]) => d < D).sort((a, b) => a[0] - b[0]).slice(0, PB_NEAR).map(([, f]) => f);
+    for (const f of pb.f) { f.close = close.includes(f); if (f.model && !f.close) pbFreeModel(f); }
+    for (const f of close) if (f.bot && !f.model) { const m = pbModels.find(m => !m.f); if (!m) break; m.f = f; f.model = m; m.hopper.color.set(pbCol(f)); m.jersey.color.set(pbCol(f)); if (m.fur !== f.fur) { refur(m.g, f.fur); m.fur = f.fur; } }
+  }
+  pbSunView.value.copy(sky.mat.uniforms.sunDir.value).transformDirection(camera.matrixWorldInverse);
+  let nb = 0, nf = 0, nm = 0;
+  for (const f of pb.f) {
+    if (f.out) f.goneT -= dt;
+    if (!f.me && (!f.out || f.goneT > 0) && (f.bot || pbPeerShown(f))) {
+      f.gait += dt * 11 * f.moving; const s = f.out ? Math.max(0.01, f.goneT / 0.6) : 1, y = f.pos.y + Math.abs(Math.sin(f.gait)) * 0.045 * f.moving + (f.out ? (1 - s) * 0.5 : 0);
+      if (f.model) { const g = f.model.g; g.visible = true; g.position.set(f.pos.x, y, f.pos.z); g.rotation.set(0, f.yaw + (f.out ? (1 - s) * 7 : 0), Math.sin(f.gait) * 0.05 * f.moving); g.scale.setScalar(GOPHER_SCALE * s); }
+      else if (f.bot || !f.close) { _pbP.set(f.pos.x, y, f.pos.z); _pbQ.setFromAxisAngle(_pbUpV, f.yaw); _pbS.setScalar(s); pbPut(pbFarWear, nf, _pbP, _pbQ, _pbS, pbCol(f)); pbPut(pbFar, nf, _pbP, _pbQ, _pbS, PB_FURS[f.bot ? f.fur : (net.peers.get(f.id)?.fur || 0) % 2]); pbPut(pbShade, nf++, _pbP.setY(f.pos.y + 0.012), PB_NOROT, _pbS.setScalar(0.62), 0xffffff); }
+      if (!f.out) for (const m of f.marks) if (nm < PB_MARKS) { _pbQ.setFromAxisAngle(_pbUpV, f.yaw); _pbP.copy(m.p).applyQuaternion(_pbQ); _pbP.x += f.pos.x; _pbP.y += y; _pbP.z += f.pos.z; pbPut(pbMarks, nm, _pbP, _pbQ.multiply(m.q), _pbS.setScalar(1), m.col); pbMarks.geometry.attributes.aShape.setX(nm++, m.shape); }
+    } else if (f.model) pbFreeModel(f);
+    if (f.out || (!f.me && !f.bot && !pbPeerShown(f))) continue;
+    for (let b = 0; b < 2; b++) if (f.up[b]) {                              // the balloons and their strings
+      const at = pbBalloonAt(f, b, _pbB); _pbE.set(f.pos.x, f.top - 0.02, f.pos.z); _pbD.copy(at).sub(_pbE); const far = _pbD.length(), len = Math.max(0.02, far - PB_R * 1.26); _pbQ.setFromUnitVectors(_pbUpV, _pbD.divideScalar(far));   // the string ends right at the knot
+      pbPut(pbStrings, nb, _pbE, _pbQ, _pbS.set(1, len, 1), 0xffffff); pbPut(pbBalloons, nb++, at, _pbQ, _pbS.set(1, 1, 1), pbCol(f));
+    }
+  }
+  pbFlush(pbBalloons, nb); pbFlush(pbStrings, nb); pbFlush(pbFar, nf); pbFlush(pbFarWear, nf); pbFlush(pbShade, nf); pbFlush(pbMarks, nm); pbMarks.geometry.attributes.aShape.needsUpdate = true;
+  const mate = pb.kind === 'duo' && pb.me && pb.f.find(f => f !== pb.me && f.team === pb.me.team && !f.out); pbMate.visible = !!mate;
+  if (mate) { pbMate.position.set(mate.pos.x, mate.top + 0.78, mate.pos.z); pbMate.quaternion.copy(camera.getWorldQuaternion(_pbQ)); pbMate.scale.setScalar(Math.max(1, pbMate.position.distanceTo(headPos) / 7)); }
+}
+// online players in the arena: hidden once they're out, and drawn by the cheap batch when they're far away
+function pbPeerLook(p) {
+  const f = pb.f.find(f => f.id === p.id); if (!f) return;
+  if (!p.pbGun) { p.pbGun = pbMakeGun(new THREE.MeshStandardMaterial({ roughness: 0.3 })); p.pbGun.position.set(0, -0.01, 0.02); p.pawR.add(p.pbGun); p.pbMat = pbJerseyMat(); pbDress(p.gph, p.pbMat); }   // their marker, in their right paw
+  p.pbGun.children[1].material.color.set(pbCol(f)); p.pbMat.color.set(pbCol(f));
+  if (f.out || !f.close) p.g.visible = p.pawL.visible = p.pawR.visible = false;
+}
+
+// ----- signs -----
+function pbDrawBoard() {
+  if (!scoreBoard || !pb.on) return;
+  const { g, c, tex } = scoreBoard, left = pb.f.filter(f => !f.out).length;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(0, 0, c.width, c.height); g.textAlign = 'center';
+  g.font = 'bold 26px sans-serif'; g.fillStyle = '#ddd'; g.fillText(`PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}`, 256, 32);
+  g.font = 'bold 56px sans-serif'; g.fillStyle = '#ffd040';
+  g.fillText(pb.phase === 'setup' ? `${pb.size} PLAYERS` : pb.phase === 'countdown' ? `READY ${Math.max(0, Math.ceil(pb.timer))}` : pb.phase === 'won' ? 'ROUND OVER' : pb.kind === 'duo' ? `${pbTeamsLeft().size} TEAMS LEFT` : `${left} LEFT`, 256, 92); g.textAlign = 'left';
+  if (pb.phase === 'fight') { g.font = '20px sans-serif'; g.fillStyle = '#ddd'; const s = Math.max(0, Math.ceil(pb.timer)); g.fillText(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 12, 118); }
+  tex.needsUpdate = true;
+}
+function pbDrawWrist() {
+  const { g, c, tex } = wrist, me = pb.me;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
+  for (let b = 0; b < 2; b++) { g.beginPath(); g.ellipse(26 + b * 40, 26, 14, 17, 0, 0, 7); g.lineWidth = 2; g.strokeStyle = '#888'; g.stroke(); if (me && me.up[b]) { g.fillStyle = '#' + _pbC.set(pbCol(me)).getHexString(); g.fill(); } }
+  g.font = 'bold 26px sans-serif'; g.fillStyle = '#ffd25a'; g.fillText(pb.reloadT > 0 ? 'RELOAD' : `${pb.ammo}/${PB_MAG}`, 128, 34);
+  g.font = 'bold 22px sans-serif'; g.fillStyle = '#ddd'; g.fillText(pb.phase === 'setup' ? 'touch START' : me?.out ? "YOU'RE OUT" : pb.kind === 'duo' ? `${pbTeamsLeft().size} teams left` : `${pb.f.filter(f => !f.out).length} left`, 10, 74);
+  g.fillStyle = '#8aff9a'; g.fillText(`pops ${me ? me.pops : 0}`, 10, 108); g.fillStyle = '#9cf'; g.fillText(`wins ${pb.wins}`, 140, 108); tex.needsUpdate = true;
+}
+
+// ----- every frame -----
+function updatePaintball(dt) {
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting, armed = pb.phase === 'setup' || (pb.me && !pb.me.out);
+  if (playerGunMesh) playerGunMesh.visible = false; if (deskGunMesh) deskGunMesh.visible = false;
+  pbGunVR.visible = inVR && armed; pbGunDesk.visible = !inVR && armed;
+  gunWalk(dt, inVR); touchGunPads(dt); if (!pb.on || state !== 'gun') return;
+  if (netActive() && pb.f.length && pb.ready) for (const f of pb.f) if (f.me && pbHost()) f.id = net.id;
+  // where everybody is
+  for (const f of pb.f) {
+    if (f.me) { f.pos.set(headPos.x, rig.position.y, headPos.z); f.top = headPos.y + 0.12; camera.getWorldDirection(_pbD); f.yaw = Math.atan2(_pbD.x, _pbD.z); }
+    else if (f.bot) f.top = f.pos.y + PB_TOP;
+    else { const p = net.peers.get(f.id); if (p?.pose) { f.moving = p.cur.h.distanceToSquared(f.pos) > 1e-4 ? 1 : 0; f.pos.set(p.cur.h.x, p.cur.feet, p.cur.h.z); f.yaw = p.cur.yaw; f.top = f.pos.y + PB_TOP; } }
+  }
+  for (const f of pb.f) {                  // balloons trail behind when you move and swing back when you stop
+    if (Number.isNaN(f.px) || Math.hypot(f.pos.x - f.px, f.pos.z - f.pz) > 1) { f.px = f.pos.x; f.pz = f.pos.z; }
+    const k = Math.min(1, dt * 5), c = (v) => Math.max(-0.16, Math.min(0.16, -v / Math.max(dt, 1e-3) * 0.045)); f.lagX += (c(f.pos.x - f.px) - f.lagX) * k; f.lagZ += (c(f.pos.z - f.pz) - f.lagZ) * k; f.px = f.pos.x; f.pz = f.pos.z;
+  }
+  // the round
+  const before = Math.ceil(pb.timer); if (pb.phase !== 'setup') pb.timer -= dt; const now = Math.ceil(pb.timer);
+  if (now !== before && pb.phase !== 'setup') { pbDrawBoard(); if (pb.phase === 'countdown' && now <= 3 && now > 0) { play(clickBuf, 1, 0.6); showMessage(String(now), 0.9, '#ffd040'); } if (pb.phase === 'fight' && now === 30) showMessage('30 seconds left!', 1.5, '#ffd040'); }
+  if (pbHost()) {
+    if (pb.phase === 'countdown' && pb.timer <= 0) pbFight();
+    else if (pb.phase === 'fight') { for (const f of pb.f) if (!f.bot && !f.me && !f.out && !net.peers.has(f.id)) { f.up = [0, 0]; f.out = true; } pbCheckEnd(); if (pb.phase === 'fight' && pb.timer <= 0) pbTimeUp(); }   // someone left the game
+    else if (pb.phase === 'won' && pb.timer <= 0) pbNewRound();
+    else if (pb.phase === 'setup' && pbNetOn() && net.peers.size) { const b4 = pb.autoT; pb.autoT += dt; if (b4 === 0) showMessage('Another player is here!\nStarting in 15 seconds', 3, '#9cf'); if (pb.autoT > 15) pbNewRound(); }
+    pbPathBudget = 1; const k = pb.round % 2; if (k) for (const f of pb.f) { if (f.bot) pbBot(f, dt); } else for (let i = pb.f.length - 1; i >= 0; i--) if (pb.f[i].bot) pbBot(pb.f[i], dt);
+    if (pbNetOn()) { pb.sendT -= dt; if (pb.sendT <= 0) { pb.sendT = 0.1; netSend(pbState()); } }
+  } else for (const f of pb.f) if (f.bot && f.net) {        // follow the host's bots smoothly
+    const k = Math.min(1, dt * 10), ox = f.pos.x, oz = f.pos.z; f.pos.x += (f.net[0] - ox) * k; f.pos.z += (f.net[1] - oz) * k; f.moving = Math.hypot(f.pos.x - ox, f.pos.z - oz) > dt * 0.4 ? 1 : 0;
+    let dy = f.net[2] - f.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.yaw += dy * k;
+  }
+  // your marker
+  pb.fireCd -= dt; pb.sndT -= dt; if (pb.reloadT > 0) { pb.reloadT -= dt; if (pb.reloadT <= 0) { pb.ammo = PB_MAG; play(RELOAD_BUF.magIn, 0.7, 1.2); } }
+  const R = controllers.right?.userData.source?.gamepad, L = controllers.left?.userData.source?.gamepad;
+  if (inVR && R) { if (R.buttons[0]?.pressed) pbShoot(); if (R.buttons[5]?.pressed || L?.buttons[5]?.pressed) pbReload(); } else if (deskFireHeld) pbShoot();
+  pb.recoil = Math.max(0, pb.recoil - dt * 9); const tip = pb.reloadT > 0 ? Math.sin(Math.PI * (1 - pb.reloadT / PB_RELOAD)) * 0.7 : 0;
+  pbGunVR.position.z = 0.02 + pb.recoil * 0.012; pbGunVR.rotation.z = tip; pbLoadGeo.setDrawRange(0, Math.ceil(pbLoadGeo.attributes.position.count / 960 * (pb.reloadT > 0 ? 1 - pb.reloadT / PB_RELOAD : pb.ammo / PB_MAG)) * 960); pbGunDesk.position.z = -0.42 + pb.recoil * 0.02; pbGunDesk.rotation.set(pb.recoil * 0.02, 0, tip);
+  if (!inVR) { const z = deskZoom ? 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
+  pbUpdateBalls(dt); updateGunSmoke(dt); updateCasings(dt); pbDraw(dt, t);
+  if (pbNetOn()) { pb.shotT -= dt; if (pb.shotT <= 0 && pb.shots.length) { pb.shotT = 0.08; netSend({ t: 'ev', k: 'pb', a: 'sh', s: pb.shots }); pb.shots = []; } }
+  if ((pb.phase === 'setup' || !pb.me || pb.me.out) && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  const left = pb.f.filter(f => !f.out).length;
+  desktopHud.textContent = `Paintball · ${pb.kind === 'duo' ? 'teams of 2' : 'free for all'} · ${pb.phase === 'setup' ? `${pb.size} players` : `${left}/${pb.f.length} left · your balloons: ${pb.me && !pb.me.out ? pbUp(pb.me) : 'OUT'} · pops ${pb.me ? pb.me.pops : 0}`} · ${pb.reloadT > 0 ? 'reloading...' : `${pb.ammo}/${PB_MAG}`} · 1 free for all · 2 teams of 2 · Z/X/C/V/B 4-20 players · Enter start/quit · R reload · P normal Gun Game`;
+  pbDrawWrist();
+}
+function pbFight() { pb.phase = 'fight'; pb.timer = PB_LIMIT; play(alarmBuf, 1, 1.2); showMessage('GO!', 1.2, '#8aff9a'); pbDrawBoard(); }
+
+// ----- online -----
+function pbState() {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { t: 'state', k: 'pb', kd: pb.kind, sz: pb.size, ph: pb.phase, tm: r2(pb.timer), rd: pb.round, w: pb.winner ?? -1, f: pb.f.map(f => [f.id, f.team, f.bot ? 1 : 0, f.up[0] | f.up[1] << 1, f.pops, r2(f.pos.x), r2(f.pos.z), r2(f.yaw), f.fur]) };
+}
+function pbApply(m) {
+  if (pbHost() || !Array.isArray(m.f) || m.kd !== pb.kind) return;
+  const num = (v) => Number.isFinite(+v) ? +v : 0, rows = m.f.slice(0, PB_MAX).filter(Array.isArray), was = pb.phase, ph = ['setup', 'countdown', 'fight', 'won'].includes(m.ph) ? m.ph : 'setup';
+  if (PB_SIZES.includes(m.sz) && m.sz !== pb.size) { pb.size = m.sz; refreshPads(); pbDrawBoard(); }
+  if (ph === 'setup') { if (was !== 'setup') { pbStop(); placePlayerAtSpawn(); } return; }
+  const fresh = num(m.rd) !== pb.round || was === 'setup' || pb.f.length !== rows.length;
+  if (fresh) {
+    pbClearFighters(); pb.round = num(m.rd);
+    for (const r of rows) { const f = pbFighter(num(r[0]), Math.abs(num(r[1]) | 0), !!r[2]); f.me = !f.bot && f.id === net.id; f.fur = r[8] ? 1 : 0; f.pos.set(num(r[5]), 0, num(r[6])); f.yaw = num(r[7]); f.up = [r[3] & 1, r[3] >> 1 & 1]; f.out = !pbUp(f); pb.f.push(f); if (f.me) pb.me = f; }
+  }
+  pb.timer = num(m.tm); pb.winner = num(m.w);
+  if (fresh) { pb.phase = ph; pbRoundStarted(); }
+  const ms = performance.now();
+  rows.forEach((r, i) => { const f = pb.f[i]; if (f.id !== num(r[0])) return; f.net = [num(r[5]), num(r[6]), num(r[7])]; f.pops = num(r[4]);
+    for (let b = 0; b < 2; b++) { const up = r[3] >> b & 1; if (!up && f.up[b]) pbPop(f, b, null); else if (up && !f.up[b] && ms > f.hold) { f.up[b] = 1; f.out = false; } } });
+  if (!fresh && was !== ph) { if (ph === 'fight') { pbFight(); pb.timer = num(m.tm); } else if (ph === 'won') { pbWin(pb.winner); pb.timer = num(m.tm); } else pb.phase = ph; }
+}
+function pbNet(m) {
+  if (!pb.on || state !== 'gun') return;
+  if (m.t === 'welcome') {
+    pb.ready = m.mode === netModeOf('gun'); if (!pb.ready) return;
+    if (m.host === m.id) { if (pb.me) pb.me.id = net.id; } else { pbStop(); showMessage(`Joined a paintball room\nwith ${m.peers.length} other player${m.peers.length > 1 ? 's' : ''}`, 2.5, '#9cf'); }
+    return;
+  }
+  if (m.t === 'host') { if (pbHost()) for (const f of pb.f) f.path = []; return; }
+  if (m.k !== 'pb') return;
+  if (m.t === 'state') { if (m.from === net.host) pbApply(m); return; }
+  if (m.a === 'sh' && Array.isArray(m.s)) {
+    for (const s of m.s.slice(0, 60)) { if (!Array.isArray(s) || !s.slice(0, 7).every(Number.isFinite)) continue;
+      const f = pb.f.find(f => f.id === s[0]); if (!f || !(f.id === m.from || (f.bot && m.from === net.host))) continue;
+      const o = new THREE.Vector3(s[1], s[2], s[3]); pbLaunch(f, o, new THREE.Vector3(s[4], s[5], s[6]).clampLength(1, 60), false); if (pb.sndT <= 0) { pbSound(pbShotBuf, o, 0.8); pb.sndT = 0.04; } }
+    return;
+  }
+  if (m.rd !== pb.round || pb.phase !== 'fight' || (m.b !== 0 && m.b !== 1)) return;
+  const v = pb.f.find(f => f.id === m.v);
+  if (m.a === 'pop' && pbHost()) { const by = pb.f.find(f => f.id === m.from); if (v && by && !by.out && by.team !== v.team) pbTryPop(v, m.b, by); }
+  if (m.a === 'popped' && m.from === net.host && v) pbPop(v, m.b, pb.f.find(f => f.id === m.by) || null);
+}
+
 // ---------- Online play ----------
 // Off until the game is released. Before then it only turns on with ?online=1 in the link (for testing).
 // Each mode is its own set of rooms on the server (up to 10 players per room). You see the other players
@@ -9664,7 +10332,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: pb.on ? (pb.kind === 'duo' ? 'paintduo' : 'paintffa') : 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
@@ -9681,6 +10349,7 @@ function netConnect() {
 function netMessage(m) {
   if (state === 'chess' && m.t !== 'pose') queueMicrotask(() => chessNet(m));     // after the normal handling below
   if (state === 'golf' && m.t !== 'pose') queueMicrotask(() => golfNet(m));
+  if (state === 'gun' && m.t !== 'pose') queueMicrotask(() => pbNet(m));
   if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; net.roomCode = m.code || ''; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
@@ -9736,6 +10405,7 @@ function updatePeers(dt, t) {
     const green = state === 'tag' && !!p.it;
     if (green !== !!p.greenShown) { setGreen(p.g, green); setGreen(p.pawL, green); setGreen(p.pawR, green); p.greenShown = green; }
     p.g.visible = p.seen < 5;
+    if (state === 'gun' && pb.on) pbPeerLook(p);
   }
 }
 function netUpdate(dt, t) {
@@ -9743,7 +10413,7 @@ function netUpdate(dt, t) {
   if (!net.ws) { net.retryT -= dt; if (net.retryT <= 0) netConnect(); return; }
   if (!net.connected) return;
   const mode = netModeOf(state);
-  if (mode && mode !== net.mode) { net.mode = mode; clearPeers(); netSend({ t: 'mode', mode, code: net.code }); }
+  if (mode && mode !== net.mode) { net.mode = mode; if (pb.on) pb.ready = false; clearPeers(); netSend({ t: 'mode', mode, code: net.code }); }
   // send where you are ~12 times a second
   net.sendT -= dt;
   if (net.sendT <= 0) {
@@ -12817,6 +13487,7 @@ const LOOKS = {
   sandbox:    [0xe8e4dc, 0x3a3630, 0.5, 1.1],
   mine:       [0xffd8a8, 0x1a1410, 0.8, 1.45],
   gun:        [0x7a8cc0, 0x222428, 0.5, 1.2],
+  paintball:  [0xd4e2f6, 0x8a8070, 0.75, 1.1],
   tag:        [0xbcd6ff, 0x4a5a2a, 0.25, 1.0],
   chess:      [0xffd8b0, 0x3a2414, 0.55, 1.15],
   golf:       [0xc4dcff, 0x46602a, 0.25, 0.95],
@@ -12828,7 +13499,7 @@ const roomLook = (() => {
   const baseEnv = scene.environment;
   let key = '', shots = [], envRT = null;
   const keyNow = () => (state === 'hunt' || state === 'huntover' || state === 'vote') ? hunt.map || 'backrooms'
-    : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state;
+    : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state === 'gun' && pb.on ? 'paintball' : state;
   function capture() {
     camera.getWorldPosition(cubeCam.position);
     const skyOn = sky.m.visible; if (skyOn) sky.m.position.copy(cubeCam.position);
@@ -12948,7 +13619,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
