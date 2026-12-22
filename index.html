@@ -1199,12 +1199,12 @@ function addBlobShadow(owner, size) {
   b.onBeforeRender = () => { owner.getWorldPosition(wp); wp.y += 0.012; b.matrixWorld.compose(wp, one, sc); };
   owner.add(b); return b;
 }
+const GOPHER_BODY = [[0.001, 0.0], [0.13, 0.008], [0.19, 0.045], [0.21, 0.12], [0.205, 0.24], [0.195, 0.36], [0.18, 0.47], [0.16, 0.57], [0.14, 0.65], [0.125, 0.72], [0.1, 0.79], [0.05, 0.84], [0.001, 0.855]];   // pear-shaped: sits heavy on its haunches, thick neck that flows into the head (no thin neck) Shirts and shop dummies use it too
 function makeGopher(fur = 0) {
   const g = new THREE.Group(), eyeBalls = [];
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
-  // a soft, skinny oval body that flows up into the head (smoothed with a spline, no flat sides), no legs
-  const ctrl = [[0.001, 0.0], [0.13, 0.008], [0.19, 0.045], [0.21, 0.12], [0.205, 0.24], [0.195, 0.36], [0.18, 0.47], [0.16, 0.57], [0.14, 0.65], [0.125, 0.72], [0.1, 0.79], [0.05, 0.84], [0.001, 0.855]];   // pear-shaped: sits heavy on its haunches, thick neck that flows into the head (no thin neck)
-  const profile = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
+  // a soft body that flows up into the head (smoothed with a spline, no flat sides), no legs
+  const profile = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), bodyMat)); body.scale.z = 0.85;   // the belly is blended into this material
   const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(new THREE.Mesh(GOPHER_HEAD_GEO, furMat)));                                // skull, muzzle and cheek pouches as ONE smooth furry shape (no seams)
@@ -5917,7 +5917,7 @@ function scored(hoop) {
   const pts = far ? 3 : 2;
   if (bb.phase !== 'play') return;
   play(chimeBuf, 1, far ? 1.25 : 1); stadium.madeThisShot = true;
-  if (ball.yours && hoop === hoops[1]) { questProgress('hoops'); questProgress('hoops15'); if (far) questProgress('threes'); }   // only your own baskets count for quests
+  if (ball.yours) { questProgress('hoops'); questProgress('hoops15'); if (far) questProgress('threes'); }   // only your own baskets count for quests (either hoop)
   ball.shotFrom = null;
   bbScored(hoop, pts); ball.assisted = null;
 }
@@ -6018,8 +6018,8 @@ function makeJersey(team, num) {
   g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const x of [64, 192]) g.fillText(String(num), x, 68);              // number on the front and the back
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.214, 0.36, 24, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
-  m.position.y = 0.37; m.scale.z = 0.88; m.rotation.y = -Math.PI / 2;     // the front number faces +z
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.226, 0.36, 40, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
+  m.position.y = 0.37; m.scale.x = 0.86; m.rotation.y = -Math.PI / 2;     // the front number faces +z (turned, so its x is the body's front-to-back)
   return m;
 }
 function makeBBBot(team, idx) {
@@ -6270,9 +6270,9 @@ function teamMarks(team) {
   return [ring, arrow];
 }
 const youWrist = {};
-for (const sd of ['left', 'right']) {          // green wristbands on your paws (basketball only)
-  const w = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.025, 8, 20), new THREE.MeshBasicMaterial({ color: TEAM_COL.home }));
-  w.rotation.x = Math.PI / 2; w.position.set(0, 0, 0.06); w.visible = false; paws[sd].add(w); youWrist[sd] = w;
+for (const sd of ['left', 'right']) {          // green wristbands round your wrists, where the arm meets the hand (basketball only)
+  const w = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.01, 10, 24), new THREE.MeshBasicMaterial({ color: TEAM_COL.home }));
+  w.scale.set(1, 0.72, 1.6); w.position.set(0, 0, 0.075); w.visible = false; paws[sd].add(w); youWrist[sd] = w;
 }
 const youRing = new THREE.Mesh(markRingGeo, markMats.home); youRing.visible = false; youRing.renderOrder = 2; gym.add(youRing);   // your own ring follows you
 const hoopSigns = [];
@@ -7603,8 +7603,7 @@ function glassesArms(P, mat, x = 0.14, t = 0.012) {
 let _shirtGeo = null;
 function shirtGeo() {     // a shell just outside the gopher's body, from the hips up to the neck; the front is the middle of the picture
   if (_shirtGeo) return _shirtGeo;
-  const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];
-  const pts = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(60).filter(p => p.y > 0.13 && p.y < 0.67).map(p => new THREE.Vector2(p.x * 1.07 + 0.004, p.y));
+  const pts = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(60).filter(p => p.y > 0.13 && p.y < 0.67).map(p => new THREE.Vector2(p.x * 1.07 + 0.004, p.y));
   return _shirtGeo = new THREE.LatheGeometry(pts, 36).rotateY(Math.PI).scale(1, 1, 0.85);
 }
 const shirtMats = {};
@@ -7677,7 +7676,7 @@ function buildCosmetic(id) {
     case 'scarf': { const t = P(new THREE.TorusGeometry(0.155, 0.038, 10, 32), M.scarf, 0, 0.63, 0.02, 1, 0.88, 1); t.rotation.x = Math.PI / 2 - 0.15;
       const a = P(new THREE.BoxGeometry(0.075, 0.22, 0.03), M.scarf, 0.07, 0.5, 0.16); a.rotation.set(0.25, 0, 0.12);
       const b = P(new THREE.BoxGeometry(0.075, 0.17, 0.03), M.scarf, 0.0, 0.52, 0.17); b.rotation.set(0.2, 0, -0.1); break; }
-    case 'chain': { const t = P(new THREE.TorusGeometry(0.165, 0.011, 8, 36), M.gold, 0, 0.6, 0.03, 1, 0.9, 1); t.rotation.x = Math.PI / 2 - 0.5;
+    case 'chain': { const t = P(new THREE.TorusGeometry(0.186, 0.011, 8, 36), M.gold, 0, 0.6, 0.025, 1, 0.92, 1); t.rotation.x = Math.PI / 2 - 0.5;
       const m = P(cyl(0.042, 0.042, 0.012, 24), M.gold, 0, 0.49, 0.175); m.rotation.x = Math.PI / 2 - 0.25;
       const gem = P(new THREE.SphereGeometry(0.016, 10, 8), M.gemR, 0, 0.49, 0.183); break; }
     case 'cape': P(cyl(0.2, 0.33, 0.62, 24, true, Math.PI - 1.05, 2.1), M.velvet, 0, 0.33, -0.02, 1, 1, 0.9);
@@ -7736,8 +7735,7 @@ function dressGopher(gph, ids) {
 let bustParts = null;
 function makeBust() {
   if (!bustParts) {
-    const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];
-    const prof = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(24);
+    const prof = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(24);
     bustParts = { body: new THREE.LatheGeometry(prof, 24).scale(1, 1, 0.85), skull: new THREE.SphereGeometry(0.19, 20, 14).scale(1, 0.9, 1.1), snout: new THREE.SphereGeometry(0.1, 14, 10).scale(1, 0.85, 1),
       mat: new THREE.MeshStandardMaterial({ color: 0xb4ada2, roughness: 0.55 }) };
   }
