@@ -57,6 +57,7 @@ const GORE = new URLSearchParams(location.search).get('gore') !== 'off';   // ad
 
 // ---------- Renderer, scene, player rig ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+let frameNo = 0;                                  // counts drawn frames
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
@@ -811,11 +812,11 @@ const FUR_SHADE_FRAG = `
     // a soft white patch of fur around each eye (Andrew). Only the head has fur at this spot, so nothing else changes.
     float eyeW = 1.0 - smoothstep(0.022, 0.04, distance(vec3(abs(vFurP.x), vFurP.y, vFurP.z), vec3(0.049, 0.046, 0.182)));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.79, 0.74), eyeW * 0.8); }`;
-function furShade(sh, pale) {
+function furShade(sh, pale, noEye) {   // noEye: the body, whose fur happens to pass the eye spot near the floor
   sh.uniforms.furPale = { value: pale };
   sh.vertexShader = FUR_SHADE_VERT(sh.vertexShader);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFurN;\nvarying vec3 vFurP;\nuniform vec3 furPale;')
-    .replace('#include <color_fragment>', '#include <color_fragment>' + FUR_SHADE_FRAG);
+    .replace('#include <color_fragment>', '#include <color_fragment>' + (noEye ? FUR_SHADE_FRAG.replace('eyeW * 0.8', '0.0') : FUR_SHADE_FRAG));
 }
 const FUR_PALE = new THREE.Color(1.55, 1.4, 1.25);
 const softFur = (map, sheen) => { const m = new THREE.MeshPhysicalMaterial({ map, normalMap: furNormal, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.9, sheen: 0.35, sheenRoughness: 0.55, sheenColor: new THREE.Color(sheen) });
@@ -919,12 +920,12 @@ function part(geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) { const m = new THREE.M
 function bodyBlendMat(furM, bellyM) {
   const m = furM.clone(); m.userData.bellyMap = bellyM.map;
   m.onBeforeCompile = (sh) => {
-    furShade(sh, FUR_PALE);
+    furShade(sh, FUR_PALE, true);
     sh.uniforms.bellyMap = { value: bellyM.map };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPos = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float bw = (1.0 - smoothstep(0.3, 1.15, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.33) / 0.3)))) * smoothstep(0.02, 0.16, vBodyPos.z);
+        float bw = 0.75 * (1.0 - smoothstep(0.25, 1.2, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.38) / 0.38)))) * smoothstep(0.0, 0.17, vBodyPos.z);
         vec4 bc = texture2D(bellyMap, vMapUv);
         diffuseColor.rgb = mix(diffuseColor.rgb, bc.rgb, bw);`);
   };
@@ -953,7 +954,7 @@ function shellMat(src, belly, i) {
   const m = new THREE.MeshStandardMaterial({ map: src.map, alphaMap: strandTex, alphaTest: 0.2 + i * 0.1, roughness: 1, color: new THREE.Color().setScalar(0.8 + i * 0.06) });
   m.alphaToCoverage = true;
   m.onBeforeCompile = (sh) => {
-    furShade(sh, FUR_PALE);
+    furShade(sh, FUR_PALE, !!belly);
     if (belly) sh.uniforms.bellyMap = { value: belly.map };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -963,7 +964,7 @@ function shellMat(src, belly, i) {
         if (length((modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition) > 4.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
     if (belly) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPos;\nuniform sampler2D bellyMap;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float bw = (1.0 - smoothstep(0.3, 1.15, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.33) / 0.3)))) * smoothstep(0.02, 0.16, vBodyPos.z);
+        float bw = 0.75 * (1.0 - smoothstep(0.25, 1.2, length(vec2(vBodyPos.x / 0.15, (vBodyPos.y - 0.38) / 0.38)))) * smoothstep(0.0, 0.17, vBodyPos.z);
         diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(bellyMap, vMapUv).rgb, bw);`);
   };
   m.customProgramCacheKey = () => 'furshell2' + i + (belly ? 'b' : '');
@@ -1163,7 +1164,8 @@ function armHandGeo(sx, palm) {
   const C = new THREE.Vector3(), T = new THREE.Vector3(), W = new THREE.Vector3(), Th = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
   const bend0 = 0.76, bend1 = 0.9;                        // where along the length the arm turns into the hand
   const j0 = palm ? Math.round(M * 0.6) : 0, j1 = palm ? Math.round(M * 0.9) : M;   // the sole: only the bottom of the ring
-  for (let i = 0; i <= N; i++) {
+  const i0 = palm ? Math.round(N * 0.86) : 0;            // and only under the hand, not all the way up the arm
+  for (let i = i0; i <= N; i++) {
     const t = i / N, d = t * L; curve.getPointAt(t, C); curve.getTangentAt(t, T);
     const sb = THREE.MathUtils.smoothstep(t, bend0, bend1);
     W.copy(X).lerp(side, sb); W.addScaledVector(T, -W.dot(T)).normalize(); Th.crossVectors(T, W).normalize();
@@ -1178,7 +1180,7 @@ function armHandGeo(sx, palm) {
       pos.push(C.x + W.x * rw * cx + Th.x * rt * cy, C.y + W.y * rw * cx + Th.y * rt * cy, C.z + W.z * rw * cx + Th.z * rt * cy); uv.push(j / M * 2, d * 6); }
   }
   const R = j1 - j0 + 1;
-  for (let i = 0; i < N; i++) for (let j = 0; j < R - 1; j++) { const a = i * R + j, b = a + R; idx.push(a, a + 1, b, a + 1, b + 1, b); }   // wound so the faces point outward
+  for (let i = 0; i < N - i0; i++) for (let j = 0; j < R - 1; j++) { const a = i * R + j, b = a + R; idx.push(a, a + 1, b, a + 1, b + 1, b); }   // wound so the faces point outward
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -1197,12 +1199,12 @@ function addBlobShadow(owner, size) {
   b.onBeforeRender = () => { owner.getWorldPosition(wp); wp.y += 0.012; b.matrixWorld.compose(wp, one, sc); };
   owner.add(b); return b;
 }
+const GOPHER_BODY = [[0.001, 0.0], [0.13, 0.008], [0.19, 0.045], [0.21, 0.12], [0.205, 0.24], [0.195, 0.36], [0.18, 0.47], [0.16, 0.57], [0.14, 0.65], [0.125, 0.72], [0.1, 0.79], [0.05, 0.84], [0.001, 0.855]];   // pear-shaped: sits heavy on its haunches, thick neck that flows into the head (no thin neck) Shirts and shop dummies use it too
 function makeGopher(fur = 0) {
   const g = new THREE.Group(), eyeBalls = [];
   const S = (r) => new THREE.SphereGeometry(r, 24, 16);
-  // a soft, skinny oval body that flows up into the head (smoothed with a spline, no flat sides), no legs
-  const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];   // skinny oval
-  const profile = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
+  // a soft body that flows up into the head (smoothed with a spline, no flat sides), no legs
+  const profile = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(36); profile[0].x = 0.001; profile[profile.length - 1].x = 0.001;
   const body = furry(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), bodyMat)); body.scale.z = 0.85;   // the belly is blended into this material
   const head = new THREE.Group(); head.position.set(0, 0.82, 0.03); head.scale.setScalar(1.15); head.userData.isHead = true;
   head.add(furry(new THREE.Mesh(GOPHER_HEAD_GEO, furMat)));                                // skull, muzzle and cheek pouches as ONE smooth furry shape (no seams)
@@ -1324,22 +1326,28 @@ function makePaw(side) {
   g.userData.paw = { fingers, thumbK };
   return g;
 }
-// curl a paw's fingers: trig and grip go 0 (open) .. 1 (fully bent)
-function curlPaw(paw, trig, grip, dt) {
+// curl a paw's fingers: 0 (open) .. 1 (fully bent). trig = finger by the thumb, grip = the other two, mid / out = just the middle / outer one
+function curlPaw(paw, trig, grip, dt, mid = 0, out = 0) {
   const P = paw?.userData.paw; if (!P) return;
   const a = dt == null ? 1 : Math.min(1, dt * 18);
   for (const f of P.fingers) {
-    const want = f.k === P.thumbK ? trig : grip;
+    const want = f.k === P.thumbK ? trig : Math.max(grip, f.k === 0 ? mid : out);
     f.curl += (want - f.curl) * a;
     f.j1.rotation.x = -f.curl * 1.25; f.j2.rotation.x = -f.curl * 1.45;
   }
 }
-// read the trigger and grip of both controllers each frame
+// read the buttons of both controllers each frame. Every button moves a finger (Andrew):
+// trigger or stick press = finger by the thumb, grip = the other two, A / X = middle finger, B / Y = outer finger
+const FLASH_STATES = new Set(['play', 'dying', 'caught', 'escaped']);
 function updatePawCurl(dt) {
   const L = paws.left.children[0], R = flashPaw;
+  flashBody.material.visible = FLASH_STATES.has(state);   // the flashlight is only for Normal mode; elsewhere it just hid your right hand
+  for (const src of renderer.xr.getSession()?.inputSources || [])   // the headset can hand us new controller objects (after they sleep or you use bare hands): always read the live ones
+    if (src.gamepad && controllers[src.handedness]) controllers[src.handedness].userData.source = src;
   for (const [sd, paw] of [['left', L], ['right', R]]) {
     const gp = controllers[sd]?.userData.source?.gamepad;
-    curlPaw(paw, gp?.buttons[0]?.value || 0, gp?.buttons[1]?.value || 0, dt);
+    const b = (i) => { const x = gp?.buttons[i]; return x ? Math.max(x.value, x.pressed ? 1 : 0) : 0; };
+    curlPaw(paw, Math.max(b(0), b(3)), b(1), dt, b(4), b(5));
   }
 }
 
@@ -3368,11 +3376,13 @@ function collide(pos) {
 // ---------- Arm-swing movement ----------
 // Put a paw on the floor or a wall and push: the world stays put and you move the other way.
 // Let go while pushing and you keep your speed, so you can run, jump and climb with your arms.
-const HAND_R = 0.06, MAX_SPEED = 5.5, LAUNCH = 1.0, GROUND_FRICTION = 6, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m
+const HAND_R = 0.06, MAX_SPEED = 6, LAUNCH = 1.3, GROUND_FRICTION = 3.5, GRAVITY = 30, AIR_DRAG = 1.5, MAX_JUMP_UP = 8;   // heavy (Andrew 2026-12-19: "kinda floaty"): you drop fast and jumps top out near 1 m. 2026-12-21 "very hard to move": pushes carry you further along the floor, falling is unchanged
 // Jumps: the higher you lift your arms before slamming them down on the floor, and the faster you bring them down, the higher you go
 // (a small hop for a little push, up to about 1 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
 const SWING_HEIGHT_K = 3.5, SWING_SPEED_K = 0.45, STILL_SPEED = 0.3;
+const PUSH_SLACK = 0.008, PUSH_SMOOTH = 60;   // a resting paw may wobble 8 mm before it moves you; pushes are smoothed over about a frame so hand shake doesn't shake your view
 const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
+const stick = { x: 0, z: 0 };   // the left stick, eased
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
 // If point p is inside the world, return where it should be pushed out to; otherwise null
@@ -3478,16 +3488,14 @@ function updateArmMovement(dt) {
   }
   if (touching) {
     push.divideScalar(touching);
-    // standing still with a paw resting on something: little wobbles and tracking jitter don't move you
+    // standing still with a paw resting on something: tiny wobbles and tracking jitter don't move you, but any real push does, even a slow one
     const onGround = rig.position.y <= groundAt(rig.position.x, rig.position.z, rig.position.y) + 0.02;
-    if (onGround && push.length() / Math.max(dt, 1e-3) < STILL_SPEED && body.vel.length() < STILL_SPEED) {
-      for (const side of ['left', 'right']) { const h = handState[side]; if (h.touch) { h.anchor.sub(h.push); h.vis.copy(h.anchor); } }
-      push.set(0, 0, 0);
-    }
+    const plen = push.length(), slack = onGround ? PUSH_SLACK * Math.max(0, 1 - body.vel.length() / (STILL_SPEED * 3)) : 0;   // the slack fades out once you're moving
+    push.multiplyScalar(plen > slack ? (1 - slack / plen) * (1 - Math.exp(-PUSH_SMOOTH * dt)) : 0);
     rig.position.add(push);
     body.hist.push(push.clone().divideScalar(Math.max(dt, 1e-3)));
-    if (body.hist.length > 3) body.hist.shift();
-    body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length).multiplyScalar(LAUNCH);
+    if (body.hist.length > 5) body.hist.shift();
+    body.vel.set(0, 0, 0); body.hist.forEach(v => body.vel.add(v)); body.vel.divideScalar(body.hist.length); body.vel.x *= LAUNCH; body.vel.z *= LAUNCH;
   } else {
     body.hist.length = 0;
     // both paws just left the floor while pushing up: launch as high as the swing earned
@@ -3510,17 +3518,20 @@ function updateArmMovement(dt) {
   camera.getWorldPosition(headPos);
   const ceil = (curRoom()?.h ?? mazeCeil(headPos.x, headPos.z)) - 0.15;
   if (headPos.y > ceil) { rig.position.y -= headPos.y - ceil; if (body.vel.y > 0) body.vel.y = 0; }
-  // paws follow the controllers' rotation, sitting where they hit
+  const hs = Math.hypot(body.vel.x, body.vel.z);
+  return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
+}
+// paws follow the controllers, sitting where they hit. Runs last, once you've stopped moving for this frame, so they never trail behind you
+function placePaws() {
   rig.updateMatrixWorld(true);
   for (const side of ['left', 'right']) {
     const c = controllers[side]; if (!c) continue;
     if (!handState[side].touch) c.getWorldPosition(handState[side].vis);
     paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
   }
-  const hs = Math.hypot(body.vel.x, body.vel.z);
-  return Math.max(noise, hs > 3.5 ? 14 : hs > 1 ? 5 : 0);
 }
-function resetBody() { body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
+function resetBody() { stick.x = stick.z = 0; for (const h of Object.values(handState)) { h.touch = false; h.swing = null; }
+  body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
 
 // ---------- Monster arm-swing walking (Be the Monster, VR) ----------
 // The monster stands tall, so it can't push off the floor like a gopher. Swing your arms back and forth like you're
@@ -3565,12 +3576,7 @@ function updateMonsterSwing(dt) {
     noise = monSwing.speed > 3 ? 14 : 5;
   }
   // claws follow your real hands (no sticking to walls as the monster)
-  rig.updateMatrixWorld(true);
-  for (const side of ['left', 'right']) {
-    const c = controllers[side]; if (!c) continue;
-    handState[side].touch = false;
-    c.getWorldPosition(handState[side].vis); paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
-  }
+  handState.left.touch = handState.right.touch = false;   // placePaws() puts them there
   return noise;
 }
 
@@ -3590,6 +3596,7 @@ function updatePlayer(dt) {
         const ang = -Math.sign(turn) * Math.PI / 6;
         rig.position.sub(headPos).applyAxisAngle(new THREE.Vector3(0, 1, 0), ang).add(headPos);
         rig.rotation.y += ang;
+        handState.left.touch = handState.right.touch = false;   // a planted paw lets go, or it would drag you back
       } else if (Math.abs(turn) < 0.3) snapReady = true;
     }
   } else {
@@ -3599,8 +3606,8 @@ function updatePlayer(dt) {
     rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ');
   }
 
-  const mag = Math.min(1, Math.hypot(mx, mz));
-  if (mag < (inVR ? 0.25 : 0.15)) { mx = mz = 0; }     // a bigger dead zone in VR so a worn stick doesn't walk you around
+  let mag = Math.min(1, Math.hypot(mx, mz));
+  if (mag < (inVR ? 0.25 : 0.15)) { mx = mz = mag = 0; }     // a bigger dead zone in VR so a worn stick doesn't walk you around
   if (stamina < 5) exhausted = true;
   if (exhausted && stamina > 35) exhausted = false;
   running = running && !exhausted && mag > 0.15;
@@ -3610,13 +3617,14 @@ function updatePlayer(dt) {
   camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
   const fwd = tmpV.clone(), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const speed = running ? RUN : WALK;
+  if (inVR) { const k = 1 - Math.exp(-(mag ? 12 : 25) * dt); stick.x += (mx - stick.x) * k; stick.z += (mz - stick.z) * k;   // ease in and out of walking, no jerks
+    if (!mag && Math.hypot(stick.x, stick.z) < 0.02) stick.x = stick.z = 0; mx = stick.x; mz = stick.z; }
   const move = right.multiplyScalar(mx).add(fwd.multiplyScalar(-mz));
   if (move.lengthSq() > 1) move.normalize();
   move.multiplyScalar(speed * dt);
 
   // arm-swing movement (VR only)
   const armNoise = inVR ? (state === 'hunt' ? updateMonsterSwing(dt) : updateArmMovement(dt)) : 0;
-  updateFpBody(dt);
 
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
@@ -3627,7 +3635,14 @@ function updatePlayer(dt) {
   const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
   if (Math.abs(bx) > 1e-4) body.vel.x = 0;
   if (Math.abs(bz) > 1e-4) body.vel.z = 0;
-  rig.position.x += p.x - headPos.x; rig.position.z += p.z - headPos.z;
+  const sx = p.x - headPos.x, sz = p.z - headPos.z;
+  rig.position.x += sx; rig.position.z += sz;
+  if (inVR) {
+    // walking with the stick carries planted paws along (they used to hold you in place)
+    if (mx || mz) for (const h of Object.values(handState)) if (h.touch) { h.anchor.x += sx; h.anchor.z += sz; h.vis.copy(h.anchor); }
+    placePaws();
+  }
+  updateFpBody(dt);
 
   // footsteps and noise
   let noise = armNoise;
@@ -4053,7 +4068,7 @@ function enterLobby(text) {
   if (state === 'chess') leaveChess();
   if (state === 'golf') leaveGolf();
   if (state === 'hunt' || state === 'huntover' || state === 'vote') leaveHunt();
-  state = 'lobby'; resetBody(); sky.set(null); sandbox.visible = false;
+  state = 'lobby'; flashlight.intensity = 0; resetBody(); sky.set(null); sandbox.visible = false;
   level.visible = false; lobby.visible = true; gym.visible = false; ball.held = null;
   poolLights.forEach((l, i) => { const p = lobbyLights[i]; if (p) { l.position.copy(p); l.intensity = i === 3 ? 14 : 70; l.distance = 0; l.color.set(i === 3 ? 0xff8a3a : 0xffd8a8); } else l.intensity = 0; });
   lobbyNoteTimer = 0;
@@ -5859,14 +5874,15 @@ function startBasketball() {
   stadium.hype = 0.5; stadium.cheer = 0; stadium.shotT = 0; stadium.chant = 8; stadium.jumboMode = 'chant'; stadium.jumboT = 4; stadium.jumboDirty = true;
   play(cheerBuf, 0.6);
   monster.group.position.set(9999, 0, 9999);
-  resetBall(); bbNewGame();
+  resetBall(); bbNewGame(); if (!hoopSigns.length) buildHoopSigns(); showYourTeam(true);
   camera.getWorldPosition(headPos);
-  rig.position.x += 112.5 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
-  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(102, 0, CZ));
-  else { rig.rotation.y = Math.PI / 2; yaw = Math.PI / 2; pitch = 0; }
-  showMessage(renderer.xr.isPresenting ? '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the hoop on your right. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! You + 4 Gophers (green) vs Visitors (red).\nShoot at the right hoop. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
+  rig.position.x += 115 - headPos.x; rig.position.z += CZ + 1.2 - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(124, 0, CZ));      // face the Gophers' hoop
+  else { rig.rotation.y = -Math.PI / 2; yaw = -Math.PI / 2; pitch = 0; }
+  showMessage(renderer.xr.isPresenting ? '5 v 5! YOU ARE GREEN (Gophers): see your green wristbands.\nGreen arrows = your team, red = Visitors.\nShoot at the hoop with the green YOUR HOOP sign. First to 25 wins.\nGrab the ball with grip or trigger. Grab it off a Visitor to steal.' : '5 v 5! YOU ARE GREEN (Gophers). Green arrows = your team, red = Visitors.\nShoot at the green YOUR HOOP. First to 25 wins.\nE = grab / shoot / steal, Q = pass', 6, '#ffd8a0');
 }
 function leaveGym() {
+  showYourTeam(false);
   if (crowdLoop.isPlaying) crowdLoop.stop();
   scene.fog.color.set(0x1a160a); scene.background.set(0x14120a);
   camera.far = 80; camera.updateProjectionMatrix();
@@ -5875,7 +5891,7 @@ function leaveGym() {
 function gymGrab(side) {
   if (ball.held || !paws[side]?.visible) return;
   if (ball.bot) { if (bbTrySteal(paws[side].position, 0.4)) ball.held = side; return; }
-  if (paws[side].position.distanceTo(ball.mesh.position) < 0.32) {
+  if (paws[side].position.distanceTo(ball.mesh.position) < 0.45) {
     ball.held = side; controllers[side]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
   }
 }
@@ -5883,7 +5899,7 @@ function gymRelease(side) {
   if (ball.held !== side) return;
   ball.held = null;
   ball.v.copy(avgVel(pawVel[side])).multiplyScalar(1.3);      // a little throw assist
-  bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home'; ball.yours = true;
+  bbAssist(); bb.noCatch = ball.assisted ? 1.8 : 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home'; ball.yours = true;
   ball.shotFrom = ball.mesh.position.clone(); shotUp();
 }
 function deskGrabOrThrow() {
@@ -5891,7 +5907,7 @@ function deskGrabOrThrow() {
   if (ball.held === 'desk') {
     camera.getWorldDirection(tmpV);
     ball.held = null; ball.v.copy(tmpV).multiplyScalar(7.2); ball.v.y += 3.2;
-    bbAssist(); bb.noCatch = 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home'; ball.yours = true;
+    bbAssist(); bb.noCatch = ball.assisted ? 1.8 : 0.3; bb.passTo = null; bb.lastTouch = 'home'; bb.shooter = 'home'; ball.yours = true;
     ball.shotFrom = ball.mesh.position.clone(); shotUp();
   } else if (ball.bot) { if (bbTrySteal(headPos, 1.6)) ball.held = 'desk'; }
   else if (!ball.held && headPos.distanceTo(ball.mesh.position) < 2.2) { ball.held = 'desk'; bb.offense = 'home'; }
@@ -5902,9 +5918,9 @@ function scored(hoop) {
   const pts = far ? 3 : 2;
   if (bb.phase !== 'play') return;
   play(chimeBuf, 1, far ? 1.25 : 1); stadium.madeThisShot = true;
-  if (ball.yours && hoop === hoops[1]) { questProgress('hoops'); questProgress('hoops15'); if (far) questProgress('threes'); }   // only your own baskets count for quests
+  if (ball.yours) { questProgress('hoops'); questProgress('hoops15'); if (far) questProgress('threes'); }   // only your own baskets count for quests (either hoop)
   ball.shotFrom = null;
-  bbScored(hoop, pts);
+  bbScored(hoop, pts); ball.assisted = null;
 }
 function ballVsBox(p, v, x0, x1, z0, z1, top, bottom, e) {
   const c = new THREE.Vector3(Math.max(x0, Math.min(p.x, x1)), Math.max(bottom, Math.min(p.y, top)), Math.max(z0, Math.min(p.z, z1)));
@@ -5943,7 +5959,7 @@ function updateBall(dt) {
       const r = hoop.rim, dx = p.x - r.x, dz = p.z - r.z, dh = Math.hypot(dx, dz);
       // rim: the closest point on the ring
       const q = dh > 1e-6 ? new THREE.Vector3(r.x + dx / dh * RIM_R, r.y, r.z + dz / dh * RIM_R) : new THREE.Vector3(r.x + RIM_R, r.y, r.z);
-      const d = p.distanceTo(q);
+      const d = ball.assisted === hoop ? 9 : p.distanceTo(q);   // your helped shots never rim out
       if (d < BALL_R + 0.012) {
         const n = p.clone().sub(q).divideScalar(Math.max(d, 1e-6)); p.copy(q).addScaledVector(n, BALL_R + 0.012);
         const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.5 * vn); v.x += rnd(-0.08, 0.08); v.z += rnd(-0.08, 0.08); if (-vn > 0.8) play(clangBuf, Math.min(1, -vn * 0.3), 1); if (stadium.shotT > 0) stadium.rimHit = true; }
@@ -5951,7 +5967,7 @@ function updateBall(dt) {
       // net slows the ball
       if (dh < RIM_R && p.y < r.y && p.y > r.y - 0.45) { const f = Math.max(0, 1 - 5 * h); v.x *= f; v.z *= f; hoop.net.scale.set(1.05, 1.08, 1.05); }
       // through the hoop, going down
-      if (ball.prevY >= r.y && p.y < r.y && dh < RIM_R - BALL_R * 0.4 && v.y < 0) scored(hoop);
+      if (ball.prevY >= r.y && p.y < r.y && dh < (ball.yours ? RIM_R + 0.12 : RIM_R - BALL_R * 0.4) && v.y < 0) scored(hoop);
     }
   }
   // paws knock the ball around (dribbling, slapping, blocking)
@@ -5979,12 +5995,12 @@ function updateGym(dt) {
     if (v.length() < 25) { pawVel[sd].push(v); if (pawVel[sd].length > 4) pawVel[sd].shift(); }
     pawPrev[sd].copy(paws[sd].position);
   }
-  updateBB(dt);
+  updateBB(dt); updateTeamMarks(timer.getElapsed());
   updateBall(dt);
   updateArena(dt);
   camera.getWorldPosition(headPos);
   if (Math.abs(headPos.z - TZ) < 1.0 && headPos.x - GX0 < 0.95) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
-  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · shoot at the RIGHT hoop · LOBBY tunnel at the left end`;
+  desktopHud.textContent = `5 v 5 · Gophers ${bb.home} - ${bb.away} Visitors · first to ${BB_WIN} · E grab / shoot / steal · Q pass · you are GREEN, shoot at the green YOUR HOOP · LOBBY tunnel at the left end`;
 }
 
 
@@ -6003,13 +6019,13 @@ function makeJersey(team, num) {
   g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const x of [64, 192]) g.fillText(String(num), x, 68);              // number on the front and the back
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.214, 0.36, 24, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
-  m.position.y = 0.37; m.scale.z = 0.88; m.rotation.y = -Math.PI / 2;     // the front number faces +z
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.226, 0.36, 40, 1, true), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.DoubleSide }));
+  m.position.y = 0.37; m.scale.x = 0.86; m.rotation.y = -Math.PI / 2;     // the front number faces +z (turned, so its x is the body's front-to-back)
   return m;
 }
 function makeBBBot(team, idx) {
   const gph = makeGopher(Math.random() < 0.4 ? 1 : 0), num = [3, 7, 11, 23, 32][idx];
-  gph.group.add(makeJersey(team, num)); gym.add(gph.group);
+  gph.group.add(makeJersey(team, num), ...teamMarks(team)); gym.add(gph.group);
   return { gph, g: gph.group, team, idx, num, speedK: 0.9 + Math.random() * 0.2, cool: 0, shootD: 4, hold: 0, shootAnim: 0, target: new THREE.Vector3() };
 }
 function bbEnsureBots() {
@@ -6025,7 +6041,7 @@ function bbMark(b) {                         // the opponent this bot guards: sa
 }
 const posOf = (who) => who === 'you' ? youPos() : who.g.position.clone().setY(0);
 function bbGiveBall(who, team) {             // hand the ball to a bot (or you) and make their team the offense
-  ball.held = null; ball.bot = null; ball.yours = false; ball.v.set(0, 0, 0);
+  ball.held = null; ball.bot = null; ball.yours = false; ball.assisted = null; ball.v.set(0, 0, 0);
   if (who === 'you') { if (!renderer.xr.isPresenting) ball.held = 'desk'; else { ball.mesh.position.copy(youPos()).setY(1.0); } }
   else { ball.bot = who; who.hold = 0; who.cool = rnd(0.6, 1.2); who.shootD = Math.random() < 0.3 ? rnd(6.3, 7.2) : rnd(1.8, 4.5); }
   bb.offense = team; bb.lastTouch = team; bb.passTo = null;
@@ -6098,7 +6114,7 @@ function bbOpenMate(b) {                    // the teammate (or you) furthest fr
   return best;
 }
 function bbScored(hoop, pts) {
-  const team = hoop === hoops[1] ? 'home' : 'away';
+  const team = ball.yours || hoop === hoops[1] ? 'home' : 'away';
   bb[team] += pts; drawScoreboard();
   if (team === 'home') arenaCheer(pts === 3 ? 'THREE!' : ['BUCKET!', 'SWISH!', 'GOPHERS SCORE!'][Math.floor(Math.random() * 3)], pts, pts === 3);
   else { play(awwBuf, 0.6); stadium.cheerText = 'VISITORS SCORE'; }
@@ -6115,15 +6131,25 @@ function bbScored(hoop, pts) {
   bb.dead = 1.0; bb.inbound = [other, h.x + (hoop.s === 1 ? -0.6 : 0.6), CZ + 1.5];   // dead ball for a moment, then inbound
 }
 function bbAssist() {
-  // easy mode: a throw that's roughly toward the Gophers' hoop gets steered right into it
-  const h = bbHoop('home').rim, p = ball.mesh.position, v = ball.v;
-  const dx = h.x - p.x, dz = h.z - p.z, hd = Math.hypot(dx, dz), hs = Math.hypot(v.x, v.z);
-  if (hs < 1.5 || hd < 0.3 || hd > 12) return;
-  const cos = (v.x * dx + v.z * dz) / (hs * hd);
-  if (cos < Math.cos(0.55) || v.y < -0.5) return;
-  const T = Math.max(0.55, Math.min(1.6, 0.7 + hd * 0.07));
-  const ideal = new THREE.Vector3(dx / T, (h.y + 0.06 - p.y) / T + 4.9 * T, dz / T);
-  v.lerp(ideal, 0.88);
+  // easy mode (Andrew: "very hard to score, make it easier"): any real throw that's even loosely toward a hoop
+  // (within about 75 degrees, from anywhere on the court) flies straight into it. Your baskets count for the
+  // Gophers in either hoop, so a shot at the wrong end still scores.
+  const p = ball.mesh.position, v = ball.v, hs = Math.hypot(v.x, v.z);
+  ball.assisted = null;
+  if (v.length() < 1.2) return;                                  // just dropped it
+  let best = null, bc = Math.cos(1.3);
+  for (const hp of hoops) {
+    const dx = hp.rim.x - p.x, dz = hp.rim.z - p.z, hd = Math.hypot(dx, dz);
+    if (hd > 22) continue;
+    const cos = hs > 0.3 && hd > 0.3 ? (v.x * dx + v.z * dz) / (hs * hd) : 1;   // straight up under the rim counts too
+    const c = cos + (hp === bbHoop('home') ? 0.15 : 0);
+    if (c > bc) { bc = c; best = hp; }
+  }
+  if (!best) return;
+  const h = best.rim, dx = h.x - p.x, dz = h.z - p.z, hd = Math.hypot(dx, dz);
+  const T = Math.max(0.5, Math.min(1.6, 0.65 + hd * 0.07));
+  v.set(dx / T, (h.y + 0.08 - p.y) / T + 4.9 * T, dz / T);       // a perfect arc into the middle of the rim
+  ball.assisted = best;
 }
 function bbUpdateBot(b, dt, t) {
   const p = b.g.position, gph = b.gph, hasBall = ball.bot === b, offense = bb.offense === b.team;
@@ -6161,7 +6187,7 @@ function bbUpdateBot(b, dt, t) {
     if (!offense && ball.bot && ball.bot.team !== b.team && p.distanceTo(ball.bot.g.position) < 0.8 && Math.random() < 0.12 * dt) {
       bbGiveBall(b, b.team); bb.stats.steals++; play(thumpBuf, 0.6, 1.4); if (b.team === 'away') stadium.hype = Math.min(stadium.hype, 0.15);
     }
-    if (!offense && ball.held && b.team === 'away' && p.distanceTo(youPos()) < 0.75 && bb.stealCd <= 0 && Math.random() < 0.08 * dt) {
+    if (!offense && ball.held && b.team === 'away' && p.distanceTo(youPos()) < 0.6 && bb.stealCd <= 0 && Math.random() < 0.03 * dt) {
       bbGiveBall(b, 'away'); showMessage('Stolen!', 1.2, '#ff6a5a'); bb.stealCd = 2;
     }
   }
@@ -6231,6 +6257,47 @@ function bbDeskPass() {                     // Q on a computer: pass to the team
   ball.held = null; ball.v.set((tp.x - p.x) / T, (tp.y - p.y) / T + 4.9 * T, (tp.z - p.z) / T); bb.noCatch = 0.15; bb.passTo = best;
 }
 
+
+// Which team is who (Andrew: "make it easier to know what team you are on"): green = your team, red = the Visitors.
+// Every player has a glowing ring on the floor and an arrow over the head; you wear green wristbands and a green
+// jersey; your hoop has a big green YOUR HOOP sign, theirs a red one.
+const TEAM_COL = { home: 0x2aff6a, away: 0xff3a2a };
+const markRingGeo = new THREE.RingGeometry(0.42, 0.56, 32).rotateX(-Math.PI / 2);
+const markArrowGeo = new THREE.ConeGeometry(0.1, 0.18, 4).rotateX(Math.PI);    // points down at the player
+const markMats = {}; for (const t of ['home', 'away']) markMats[t] = new THREE.MeshBasicMaterial({ color: TEAM_COL[t], transparent: true, opacity: 0.75, depthWrite: false });
+function teamMarks(team) {
+  const ring = new THREE.Mesh(markRingGeo, markMats[team]); ring.position.y = 0.02 / GOPHER_SCALE; ring.renderOrder = 2;
+  const arrow = new THREE.Mesh(markArrowGeo, markMats[team]); arrow.position.y = 1.15 / GOPHER_SCALE; arrow.userData.bob = true;
+  return [ring, arrow];
+}
+const youWrist = {};
+for (const sd of ['left', 'right']) {          // green wristbands round your wrists, where the arm meets the hand (basketball only)
+  const w = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.01, 10, 24), new THREE.MeshBasicMaterial({ color: TEAM_COL.home }));
+  w.scale.set(1, 0.72, 1.6); w.position.set(0, 0, 0.075); w.visible = false; paws[sd].add(w); youWrist[sd] = w;
+}
+const youRing = new THREE.Mesh(markRingGeo, markMats.home); youRing.visible = false; youRing.renderOrder = 2; gym.add(youRing);   // your own ring follows you
+const hoopSigns = [];
+function buildHoopSigns() {
+  for (const [team, text] of [['home', 'YOUR HOOP\nGOPHERS SHOOT HERE'], ['away', 'VISITORS HOOP']]) {
+    const h = bbHoop(team), col = '#' + new THREE.Color(TEAM_COL[team]).getHexString();
+    const sign = textPlane(text, 3.4, 1.3, '#0a0a0a', col, 120);
+    sign.position.set(h.rim.x + (h.s === 1 ? -0.5 : 0.5), 5.6, CZ); sign.rotation.y = h.s * Math.PI / 2; gym.add(sign);
+    const back = sign.clone(); back.rotation.y += Math.PI; back.position.x += h.s === 1 ? -0.01 : 0.01; gym.add(back);
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(RIM_R + 0.05, 0.02, 8, 32), new THREE.MeshBasicMaterial({ color: TEAM_COL[team], transparent: true, opacity: 0.8 }));
+    glow.rotation.x = Math.PI / 2; glow.position.copy(h.rim); glow.position.y += 0.03; gym.add(glow);
+    hoopSigns.push(sign, back, glow);
+  }
+}
+function showYourTeam(on) {
+  for (const sd of ['left', 'right']) youWrist[sd].visible = on;
+  youRing.visible = on && !renderer.xr.isPresenting;      // in VR you'd see it under you all the time; the wristbands do the job
+  if (fpJersey) fpJersey.visible = on;
+}
+let fpJersey = null;
+function updateTeamMarks(t) {
+  camera.getWorldPosition(headPos); youRing.position.set(headPos.x, 0.02, headPos.z);
+  for (const b of bb.bots) b.g.children.forEach(c => { if (c.userData.bob) { c.position.y = (1.15 + Math.sin(t * 3 + b.idx) * 0.05) / GOPHER_SCALE; c.rotation.y = t * 2; } });
+}
 
 // ---------- Sandbox ----------
 // A huge empty warehouse with a spawner wall. Spawn props, grab and stack them, throw them,
@@ -7383,9 +7450,48 @@ const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSO
 saveProfile();
 // First-person body (VR): your own gopher body under you and an arm from each shoulder to each paw, so the paws don't float
 const fpBody = makeGopher(0); fpBody.head.visible = fpBody.armL.visible = fpBody.armR.visible = false; fpBody.group.visible = false; scene.add(fpBody.group);
-const fpArmGeo = new THREE.CylinderGeometry(0.036, 0.042, 1, 16, 1, true); fpArmGeo.translate(0, 0.5, 0); fpArmGeo.scale(1.1, 1, 0.85);
-const fpArms = { left: new THREE.Mesh(fpArmGeo, furMat), right: new THREE.Mesh(fpArmGeo, furMat) };
-for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; scene.add(a); }
+// Each arm is one smooth tube, bent fresh every frame: round at the shoulder, then flattening into the exact shape of the back of
+// the paw and ending inside it, so arm and hand are always joined however you turn your wrist (Andrew: no gap)
+const FP_RINGS = 14, FP_SIDES = 16;
+function fpArmGeo() {
+  const g = new THREE.BufferGeometry(), uv = [], idx = [], R = FP_SIDES + 1;
+  for (let i = 0; i <= FP_RINGS; i++) for (let j = 0; j <= FP_SIDES; j++) uv.push(j / FP_SIDES, i / FP_RINGS);
+  for (let i = 0; i < FP_RINGS; i++) for (let j = 0; j < FP_SIDES; j++) { const a = i * R + j, b = a + R; idx.push(a, b, a + 1, a + 1, b, b + 1); }   // wound so the faces point outward
+  for (const k of ['position', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array((FP_RINGS + 1) * R * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); return g;
+}
+const fpArms = { left: new THREE.Mesh(fpArmGeo(), furMat), right: new THREE.Mesh(fpArmGeo(), furMat) };
+for (const a of Object.values(fpArms)) { a.visible = false; a.castShadow = true; a.frustumCulled = false; scene.add(a); }
+const _faP1 = new THREE.Vector3(), _faP2 = new THREE.Vector3(), _faC = new THREE.Vector3(), _faT = new THREE.Vector3(), _faW = new THREE.Vector3(), _faH = new THREE.Vector3(), _faX = new THREE.Vector3(), _faX0 = new THREE.Vector3(), _faZ = new THREE.Vector3(), _faN = new THREE.Vector3(), _faQ = new THREE.Quaternion();
+// S = shoulder, E = a point inside the back of the hand (both world space), hand = the paw model the arm joins
+function bendFpArm(arm, S, E, hand) {
+  hand.getWorldQuaternion(_faQ); _faX.set(1, 0, 0).applyQuaternion(_faQ); _faZ.set(0, 0, 1).applyQuaternion(_faQ);   // the hand's side, and straight out of its back
+  const len = S.distanceTo(E);
+  arm.position.copy(S);                                                    // points below are measured from the shoulder
+  _faP2.copy(E).sub(S); _faT.copy(_faP2).normalize();
+  _faP1.copy(_faT).multiplyScalar(len * 0.35);                             // leaves the shoulder toward the hand...
+  const bend = Math.min(0.11, len * 0.4), ex = _faP2.x, ey = _faP2.y, ez = _faP2.z;
+  _faP2.addScaledVector(_faZ, bend);                                       // ...and comes into the hand from straight behind it
+  _faX0.crossVectors(_faT, _fpUp); if (_faX0.lengthSq() < 1e-4) _faX0.copy(_faX); _faX0.normalize(); if (_faX0.dot(_faX) < 0) _faX0.negate();
+  const P = arm.geometry.attributes.position, N = arm.geometry.attributes.normal; let v = 0;
+  for (let i = 0; i <= FP_RINGS; i++) {
+    const t = i / FP_RINGS, u = 1 - t, a = 3 * u * u * t, b = 3 * u * t * t, c = t * t * t;
+    _faC.set(_faP1.x * a + _faP2.x * b + ex * c, _faP1.y * a + _faP2.y * b + ey * c, _faP1.z * a + _faP2.z * b + ez * c);
+    const da = 3 * u * u, db = 6 * u * t, dc = 3 * t * t;                  // direction of the arm here
+    _faT.set(_faP1.x * da + (_faP2.x - _faP1.x) * db + (ex - _faP2.x) * dc, _faP1.y * da + (_faP2.y - _faP1.y) * db + (ey - _faP2.y) * dc, _faP1.z * da + (_faP2.z - _faP1.z) * db + (ez - _faP2.z) * dc);
+    if (_faT.lengthSq() < 1e-10) _faT.copy(_faZ).negate(); _faT.normalize();
+    _faW.copy(_faX0).lerp(_faX, THREE.MathUtils.smoothstep(t, 0, 0.85)); _faW.addScaledVector(_faT, -_faW.dot(_faT));
+    if (_faW.lengthSq() < 1e-6) _faW.copy(_faX); _faW.normalize(); _faH.crossVectors(_faW, _faT);
+    const k = THREE.MathUtils.smoothstep(t, 0.55, 0.97), rw = THREE.MathUtils.lerp(0.045, 0.0385, k), rh = THREE.MathUtils.lerp(0.038, 0.0195, k), n = THREE.MathUtils.lerp(2, 3, k);
+    for (let j = 0; j <= FP_SIDES; j++) {
+      const an = j / FP_SIDES * Math.PI * 2, ca = Math.cos(an), sa = Math.sin(an), x = Math.sign(ca) * Math.abs(ca) ** (2 / n), y = Math.sign(sa) * Math.abs(sa) ** (2 / n);
+      P.setXYZ(v, _faC.x + _faW.x * rw * x + _faH.x * rh * y, _faC.y + _faW.y * rw * x + _faH.y * rh * y, _faC.z + _faW.z * rw * x + _faH.z * rh * y);
+      _faN.copy(_faW).multiplyScalar(ca / rw).addScaledVector(_faH, sa / rh).normalize(); N.setXYZ(v++, _faN.x, _faN.y, _faN.z);
+    }
+  }
+  P.needsUpdate = N.needsUpdate = true;
+}
+fpJersey = makeJersey('home', 1); fpJersey.visible = false; fpBody.group.add(fpJersey);   // your green jersey in basketball
 // your first-person body is on layer 6: you see it, the shop mirrors don't (they show a full gopher of you instead)
 camera.layers.enable(6); for (const o of [fpBody.group, ...Object.values(fpArms)]) o.traverse(c => c.layers.set(6));
 let fpYaw;
@@ -7406,9 +7512,10 @@ function updateFpBody(dt) {
     a.visible = paw.visible; if (!a.visible) continue;
     // shoulder on the same side as the paw
     _fpE.set(sx * 0.1 * sc, 0.608 * sc, 0.02 * sc); g.localToWorld(_fpE); a.position.copy(_fpE);   // same shoulder joint as makeGopher: inside the body, no gap
-    _fpD.set(0, 0, 0.1); paw.localToWorld(_fpD);            // the back end of the paw
-    _fpD.sub(_fpE); const len = _fpD.length(); if (len < 1e-3) { a.visible = false; continue; }
-    a.quaternion.setFromUnitVectors(_fpUp, _fpD.divideScalar(len)); a.scale.set(1, len, 1);
+    const hand = side === 'left' ? paw.children[0] : flashPaw;   // the hand model itself (the right one sits lower, holding the flashlight)
+    hand.updateWorldMatrix(true, false); _fpD.set(0, 0.0025, 0.02); hand.localToWorld(_fpD);   // the fur wraps over the back edge of the hand, so there's no seam
+    if (_fpD.distanceToSquared(_fpE) < 1e-6) { a.visible = false; continue; }
+    bendFpArm(a, _fpE, _fpD, hand);
   }
 }
 const applyMyFur = () => { refur(paws.left, profile.fur); refur(flashPaw, profile.fur); refur(fpBody.group, profile.fur); for (const a of Object.values(fpArms)) refur(a, profile.fur); };
@@ -7497,8 +7604,7 @@ function glassesArms(P, mat, x = 0.14, t = 0.012) {
 let _shirtGeo = null;
 function shirtGeo() {     // a shell just outside the gopher's body, from the hips up to the neck; the front is the middle of the picture
   if (_shirtGeo) return _shirtGeo;
-  const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];
-  const pts = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(60).filter(p => p.y > 0.13 && p.y < 0.67).map(p => new THREE.Vector2(p.x * 1.07 + 0.004, p.y));
+  const pts = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(60).filter(p => p.y > 0.13 && p.y < 0.67).map(p => new THREE.Vector2(p.x * 1.07 + 0.004, p.y));
   return _shirtGeo = new THREE.LatheGeometry(pts, 36).rotateY(Math.PI).scale(1, 1, 0.85);
 }
 const shirtMats = {};
@@ -7571,7 +7677,7 @@ function buildCosmetic(id) {
     case 'scarf': { const t = P(new THREE.TorusGeometry(0.155, 0.038, 10, 32), M.scarf, 0, 0.63, 0.02, 1, 0.88, 1); t.rotation.x = Math.PI / 2 - 0.15;
       const a = P(new THREE.BoxGeometry(0.075, 0.22, 0.03), M.scarf, 0.07, 0.5, 0.16); a.rotation.set(0.25, 0, 0.12);
       const b = P(new THREE.BoxGeometry(0.075, 0.17, 0.03), M.scarf, 0.0, 0.52, 0.17); b.rotation.set(0.2, 0, -0.1); break; }
-    case 'chain': { const t = P(new THREE.TorusGeometry(0.165, 0.011, 8, 36), M.gold, 0, 0.6, 0.03, 1, 0.9, 1); t.rotation.x = Math.PI / 2 - 0.5;
+    case 'chain': { const t = P(new THREE.TorusGeometry(0.186, 0.011, 8, 36), M.gold, 0, 0.6, 0.025, 1, 0.92, 1); t.rotation.x = Math.PI / 2 - 0.5;
       const m = P(cyl(0.042, 0.042, 0.012, 24), M.gold, 0, 0.49, 0.175); m.rotation.x = Math.PI / 2 - 0.25;
       const gem = P(new THREE.SphereGeometry(0.016, 10, 8), M.gemR, 0, 0.49, 0.183); break; }
     case 'cape': P(cyl(0.2, 0.33, 0.62, 24, true, Math.PI - 1.05, 2.1), M.velvet, 0, 0.33, -0.02, 1, 1, 0.9);
@@ -7630,8 +7736,7 @@ function dressGopher(gph, ids) {
 let bustParts = null;
 function makeBust() {
   if (!bustParts) {
-    const ctrl = [[0.001, 0.0], [0.09, 0.015], [0.15, 0.06], [0.185, 0.14], [0.2, 0.25], [0.2, 0.37], [0.19, 0.48], [0.165, 0.58], [0.125, 0.66], [0.07, 0.725], [0.001, 0.75]];
-    const prof = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(24);
+    const prof = new THREE.SplineCurve(GOPHER_BODY.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(24);
     bustParts = { body: new THREE.LatheGeometry(prof, 24).scale(1, 1, 0.85), skull: new THREE.SphereGeometry(0.19, 20, 14).scale(1, 0.9, 1.1), snout: new THREE.SphereGeometry(0.1, 14, 10).scale(1, 0.85, 1),
       mat: new THREE.MeshStandardMaterial({ color: 0xb4ada2, roughness: 0.55 }) };
   }
@@ -7716,6 +7821,8 @@ function addMirror(parent, w, h, x, y, z, ry, frameMat, stand = false) {
     refl = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xc8c8c8, clipBias: 0.003 });
     refl.position.z = 0.018; refl.visible = false; g.add(refl);
     const orig = refl.getReflectionCamera.bind(refl);
+    const draw = refl.onBeforeRender; let drawn = -1;   // in VR both eyes share one reflection: a second one costs a whole extra picture of the room
+    refl.onBeforeRender = function (...a) { if (renderer.xr.isPresenting) { if (drawn === frameNo) return; drawn = frameNo; } draw.apply(this, a); };
     refl.getReflectionCamera = (cam) => { const rc = orig(cam); rc.layers.enable(5); rc.layers.disable(6); return rc; };
   }
   const m = { refl, back, pos: new THREE.Vector3(x, y, z) };
@@ -10162,7 +10269,7 @@ function updatePeers(dt, t) {
     p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
     p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
     for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armR], [p.pawR, m.r, p.gph.armL]]) {
-      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt); arm.visible = true; reachArm(p.g, arm, paw); }
+      if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt, +arr[5] || 0, +arr[6] || 0); arm.visible = true; reachArm(p.g, arm, paw); }
       else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
     }
     const speed = p.cur.h.distanceTo(before) / Math.max(dt, 1e-3);
@@ -10189,7 +10296,7 @@ function netUpdate(dt, t) {
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
     const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(',') };
     // position + how bent the fingers are (trigger finger, grip fingers)
-    const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const tf = P.fingers.find(f => f.k === P.thumbK), gf = P.fingers.find(f => f.k !== P.thumbK); return [r2(tf.curl), r2(gf.curl)]; };
+    const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const c = (k) => P.fingers.find(f => f.k === k).curl, m = c(0), o = c(-P.thumbK); return [c(P.thumbK), Math.min(m, o), m, o].map(r2); };
     if (paws.left.visible) m.l = [...paws.left.position.toArray().map(r2), ...fc(paws.left.children[0])];
     if (paws.right.visible) m.r = [...paws.right.position.toArray().map(r2), ...fc(flashPaw)];
     netSend(m);
@@ -13289,7 +13396,8 @@ const roomLook = (() => {
   };
 })();
 function tick() {
-  timer.update();
+  timer.update(); frameNo++;
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // use this frame's head position (not the last one's), so your body and arms don't trail your head
   const dt = Math.min(0.05, timer.getDelta());
   const t = timer.getElapsed(); gTime.value = t;
   if (sky.m.visible) { camera.getWorldPosition(sky.m.position); sky.mat.uniforms.time.value = t; sky.update(dt); }
@@ -13383,7 +13491,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
