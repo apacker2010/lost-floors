@@ -21,12 +21,20 @@ Computer: E or click swings, Space jumps, F toggles the headlamp.
 Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
 Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
 
+### Gun shops
+Shops on the arena's spawn wall: GUN SHOP (golf balls) and COIN GUN SHOP (coins from the mines, 100 to 20,000) right of the free guns, and PAINT GUN SHOP (both) left of the paintball wall. In the coin rows every more expensive gun is better. Winning a match pays 20 coins. Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
+Computer: stand close and click a price tag twice. 8 switches between bought guns, 3 does the same in paintball. Add `&testgolf` to a link for 20,000 golf balls and 50,000 coins while testing.
+
+### Paintball
+On the wall to the left of the guns, pick FREE FOR ALL or TEAMS OF 2 and 4 to 20 players, then START. Everyone has two balloons floating above their head. Lose both and you're out until the next round; the last gopher (or pair) left wins. Your teammate can't pop your balloons. Bots fill the empty places. Rounds last at most 4 minutes, then whoever has the most balloons left wins.
+Computer: P opens paintball (and goes back), 1 free for all, 2 teams of 2, Z/X/C/V/B player count, Enter start/quit, click shoots, R reloads. Testing links: `?look=paintball` and `?look=paintball2`.
+
 ## Tag (infection)
 Walk through the light green TAG door. One random player starts as the tagger. Anyone who gets tagged turns green and can tag others too. When everyone is green (or after 2:30) a new round starts with a new random tagger. Climb the tower and platforms with your arms to escape. Touch the board on the fence to pick 4, 6, 8 or 10 players. For now the other players are bots.
 Computer: WASD + Shift run, Space jump, walk into someone to tag them, Z/X/C/V player count, Enter new round.
 
 ## Online play (not released yet)
-Online is switched off. For testing only, add `?online=1` to the link. Rooms hold 20 players (8 in Gun Game). You see other players as gophers; in Tag the first player in a room runs the round and bots fill the empty spots.
+Online is switched off. For testing only, add `?online=1` to the link. Rooms hold 20 players (8 in Gun Game, 20 in paintball). You see other players as gophers; in Tag the first player in a room runs the round and bots fill the empty spots.
 Voice chat: you hear players standing near you (within about 22 m), from the direction they're standing. Voice goes through the server, so nobody's internet address is shared. Touch a player's name tag to mute them; the lobby's back wall has a VOICE CHAT on/off switch (M on a computer).
 The server is in `server/` (Node + WebSocket). `render.yaml` sets it up on Render's free plan. To release online play for everyone, set `RELEASED = true` in index.html.
 
