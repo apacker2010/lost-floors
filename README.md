@@ -21,6 +21,10 @@ Computer: E or click swings, Space jumps, F toggles the headlamp.
 Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
 Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
 
+### Gun shops
+Two shops on the arena's spawn wall sell guns for golf balls: GUN SHOP (right of the free guns) and PAINT GUN SHOP (left of the paintball wall). Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
+Computer: stand close and click a price tag twice. 8 switches between bought guns, 3 does the same in paintball. Add `&testgolf` to a link for 20,000 golf balls while testing.
+
 ### Paintball
 On the wall to the left of the guns, pick FREE FOR ALL or TEAMS OF 2 and 4 to 20 players, then START. Everyone has two balloons floating above their head. Lose both and you're out until the next round; the last gopher (or pair) left wins. Your teammate can't pop your balloons. Bots fill the empty places. Rounds last at most 4 minutes, then whoever has the most balloons left wins.
 Computer: P opens paintball (and goes back), 1 free for all, 2 teams of 2, Z/X/C/V/B player count, Enter start/quit, click shoots, R reloads. Testing links: `?look=paintball` and `?look=paintball2`.
