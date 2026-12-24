@@ -3014,6 +3014,7 @@ addEventListener('keydown', (e) => {
   if (state === 'mine' && e.code === 'KeyE') deskSwing();
   if (state === 'mine') mineKey(e.code);
   if (state === 'gun') gunKey(e.code);
+  if (state === 'pick') pickKey(e.code);
   if (state === 'tag') tagKey(e.code);
   if (state === 'chess') chessKey(e.code);
   if (state === 'golf') golfKey(e.code);
@@ -3059,7 +3060,7 @@ function begin() {
   if (state === 'menu') enterLobby('Welcome to the lobby');
   const look = new URLSearchParams(location.search).get('look');   // testing: ?look=school|hospital|hedge|tag|gun|gym jumps straight there
   if (look && MAPS.some(m => m.id === look) && look !== 'backrooms') { startHunt(look); hunt.timer = 0.05; }
-  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: startGunGame, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal })[look]?.();
+  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: () => startGunServer('gun'), pick: enterPickRoom, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal, paintball: () => startGunServer('ffa'), paintball2: () => startGunServer('duo') })[look]?.();
 }
 function toggleFlashlight() { flashlightOn = !flashlightOn; play(stepBuf, 0.6, 3); }
 
@@ -3660,7 +3661,7 @@ const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metr
 const SPAWN_X = LX1 - 3.2, SPAWN_Z = 5.6;                  // you start in the front-right corner (by the Golf door), facing the doors (Andrew's ask)
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
-function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : state === 'golf' ? rooms.golf : null; }
+function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'pick' ? rooms.pick : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : state === 'golf' ? rooms.golf : null; }
 // highest surface under (x, z) that you're standing on or above
 function groundAt(x, z, y) {
   const room = curRoom(); let g = state === 'golf' ? gfFloorY(x, z) : 0;
@@ -3969,7 +3970,7 @@ function buildLobby() {
     { mode: 'Normal', open: true, color: 0xd8c460, start: () => startNormal() },
     { mode: 'Basketball', open: true, color: 0xff9a40, start: () => startBasketball() },
     { mode: 'Sandbox', open: true, color: 0x5a9aff, start: () => startSandbox() },
-    { mode: 'Gun Game', open: true, color: 0x40c060, start: () => startGunGame() },
+    { mode: 'Gun Game', open: true, color: 0x40c060, start: () => enterPickRoom() },
     { mode: 'Tag', open: true, color: 0x7aff7a, start: () => startTag() },
     { mode: 'Chess', open: true, color: 0xe8dcc0, start: () => startChess() },
     { mode: 'Golf', open: true, color: 0x8ad860, start: () => startGolf() },
@@ -4034,6 +4035,7 @@ function collideCreatures(pos) {
   const near = [];
   for (const p of net.peers.values()) if (p.g.visible) near.push(p.g.position);
   if (state === 'gun') for (const b of gg.bots) if (!b.dead) near.push(b.g.position);
+  if (state === 'gun' && pb.on) { if (pb.me && !pb.me.out) for (const f of pb.f) { if (!f.me && !f.out) near.push(f.pos); } else near.length = 0; }   // once you're out you pass through everyone
   if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
   if (state === 'gym') for (const b of bb.bots) near.push(b.g.position);
   const R2 = 0.5;
@@ -4063,6 +4065,7 @@ function enterLobby(text) {
   if (state === 'sandbox') leaveSandbox();
   if (state === 'mine') leaveMine();
   if (state === 'gun') leaveGunGame();
+  if (state === 'pick') pickRoom.visible = false;
   if (state === 'tag') leaveTag();
   if (state === 'chess') leaveChess();
   if (state === 'golf') leaveGolf();
@@ -7443,7 +7446,9 @@ const XP_DEALS = [[100, 10], [1000, 100], [3000, 300]];          // [coins, xp]
 const PLAYER_COLORS = [['Yellow', '#f2b81c'], ['Red', '#d83a2a'], ['Orange', '#f07a1a'], ['Green', '#3ab04a'], ['Blue', '#2a6ad8'], ['Purple', '#8a4ad8'], ['Pink', '#f07ab8'], ['Teal', '#2ab0a8'], ['White', '#eeeeee'], ['Black', '#2a2a2a']];
 const profile = (() => {
   let p = {}; try { p = JSON.parse(localStorage.getItem('lostfloors.profile') || '{}'); } catch {}
-  return { coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length), fur: p.fur ?? 0, monster: p.monster ?? 0 };
+  if (!p || typeof p !== 'object') p = {};
+  return { ...p, coins: p.coins ?? 0, xp: p.xp ?? 0, level: p.level ?? 1, golf: p.golf ?? 0, color: p.color ?? Math.floor(Math.random() * PLAYER_COLORS.length), fur: p.fur ?? 0, monster: p.monster ?? 0,
+    guns: Array.isArray(p.guns) ? p.guns : [], marker: p.marker ?? 'std' };
 })();
 const saveProfile = () => { try { localStorage.setItem('lostfloors.profile', JSON.stringify(profile)); } catch {} };
 saveProfile();
@@ -7569,7 +7574,7 @@ const HEAD_SLOTS = ['head', 'glasses', 'face'];
 if (!Array.isArray(profile.owned)) profile.owned = [];
 if (!profile.wear || typeof profile.wear !== 'object') profile.wear = {};
 if (profile.wear.face === 'shades' || profile.wear.face === 'monocle') { profile.wear.glasses = profile.wear.face; delete profile.wear.face; }   // glasses got their own slot
-if (new URLSearchParams(location.search).has('testgolf')) profile.golf = Math.max(profile.golf, 20000);   // testing only
+if (new URLSearchParams(location.search).has('testgolf')) { profile.golf = Math.max(profile.golf, 20000); profile.coins = Math.max(profile.coins, 50000); }   // testing only
 const wornIds = () => SLOTS.map(s => profile.wear[s]).filter(id => id && COS[id] && profile.owned.includes(id));
 
 let cosMats = null;
@@ -8394,9 +8399,26 @@ const GUNS = {
   rifle:    { name: 'RIFLE', dmg: 22, cd: 0.11, auto: true, spread: 0.02, mag: 25, reload: 1.8, range: 80, pellets: 1, kick: 0.3 },
   lmg:      { name: 'LMG', dmg: 18, cd: 0.09, auto: true, spread: 0.035, mag: 60, reload: 3.0, range: 70, pellets: 1, kick: 0.35 },
   shotgun:  { name: 'SHOTGUN', dmg: 13, cd: 0.8, auto: false, spread: 0.085, mag: 6, reload: 2.2, range: 25, pellets: 8, kick: 0.9 },
-  sniper:   { name: 'SNIPER', dmg: 95, cd: 1.3, auto: false, spread: 0.001, mag: 5, reload: 2.5, range: 150, pellets: 1, kick: 1 },
+  sniper:   { name: 'SNIPER', dmg: 95, cd: 1.3, auto: false, spread: 0.001, mag: 5, reload: 2.5, range: 150, pellets: 1, kick: 1, zoom: 18 },
+  // sold in the gun shop for golf balls (Andrew 2026-12-24). The seven above stay free.
+  machpistol: { name: 'MACHINE PISTOL', price: 200, info: 'super fast · 20 shots', dmg: 12, cd: 0.055, auto: true, spread: 0.045, mag: 20, reload: 1.1, range: 35, pellets: 1, kick: 0.2 },
+  dbarrel:  { name: 'DOUBLE BARREL', price: 300, info: '2 huge blasts', dmg: 14, cd: 0.28, auto: false, spread: 0.1, mag: 2, reload: 1.7, range: 22, pellets: 12, kick: 1.1 },
+  battle:   { name: 'BATTLE RIFLE', price: 450, info: 'strong + a zoom scope', dmg: 42, cd: 0.24, auto: false, spread: 0.005, mag: 20, reload: 2.0, range: 120, pellets: 1, kick: 0.55, zoom: 28 },
+  autoshot: { name: 'AUTO SHOTGUN', price: 600, info: 'hold to keep blasting', dmg: 9, cd: 0.3, auto: true, spread: 0.085, mag: 12, reload: 2.4, range: 25, pellets: 8, kick: 0.7 },
+  minigun:  { name: 'MINIGUN', price: 900, info: '150 shots · very fast', dmg: 13, cd: 0.05, auto: true, spread: 0.045, mag: 150, reload: 4.0, range: 60, pellets: 1, kick: 0.22 },
+  // the coin shop (Andrew 2026-12-24): 100 to 20,000 coins from the mines, and every step up is better than the one before:
+  // more damage a second, more shots, straighter and a faster reload
+  cpistol:  { name: 'SILVER PISTOL', price: 100, cur: 'coins', info: 'power 1 · 16 shots', dmg: 34, cd: 0.16, auto: false, spread: 0.011, mag: 16, reload: 1.7, range: 60, pellets: 1, kick: 0.3 },
+  csmg:     { name: 'STREET SMG', price: 300, cur: 'coins', info: 'power 2 · 30 shots', dmg: 18, cd: 0.075, auto: true, spread: 0.0105, mag: 30, reload: 1.6, range: 65, pellets: 1, kick: 0.2 },
+  ccarbine: { name: 'BLUE CARBINE', price: 800, cur: 'coins', info: 'power 3 · 34 shots', dmg: 27, cd: 0.1, auto: true, spread: 0.01, mag: 34, reload: 1.5, range: 80, pellets: 1, kick: 0.28 },
+  cbullpup: { name: 'BULLPUP', price: 2000, cur: 'coins', info: 'power 4 · 40 shots', dmg: 31, cd: 0.1, auto: true, spread: 0.008, mag: 40, reload: 1.4, range: 90, pellets: 1, kick: 0.28 },
+  cheavy:   { name: 'HEAVY RIFLE', price: 4000, cur: 'coins', info: 'power 5 · 50 shots', dmg: 42, cd: 0.12, auto: true, spread: 0.006, mag: 50, reload: 1.3, range: 110, pellets: 1, kick: 0.4, zoom: 32 },
+  claser:   { name: 'LASER RIFLE', price: 8000, cur: 'coins', info: 'power 6 · 60 shots', dmg: 46, cd: 0.11, auto: true, spread: 0.004, mag: 60, reload: 1.2, range: 130, pellets: 1, kick: 0.12, zoom: 30, beam: 0xff3040 },
+  cplasma:  { name: 'PLASMA CANNON', price: 13000, cur: 'coins', info: 'power 7 · 70 shots', dmg: 62, cd: 0.12, auto: true, spread: 0.003, mag: 70, reload: 1.1, range: 140, pellets: 1, kick: 0.3, zoom: 30, beam: 0x40ff90 },
+  crail:    { name: 'GOLD RAILGUN', price: 20000, cur: 'coins', info: 'the best · one hit wins', dmg: 100, cd: 0.16, auto: true, spread: 0.001, mag: 80, reload: 1.0, range: 150, pellets: 1, kick: 0.35, zoom: 22, beam: 0x50b0ff },
+  goldmag:  { name: 'GOLD REVOLVER', price: 1200, info: 'solid gold · hits very hard', dmg: 80, cd: 0.45, auto: false, spread: 0.004, mag: 6, reload: 1.7, range: 90, pellets: 1, kick: 0.85 },
 };
-const GUN_IDS = Object.keys(GUNS);
+const GUN_IDS = Object.keys(GUNS).filter(id => !GUNS[id].price), SHOP_GUNS = Object.keys(GUNS).filter(id => GUNS[id].price);   // free ones (bots use these too) and the shop's
 const clickBuf = noiseBuffer(0.05, (t, w) => w * Math.exp(-t * 200));
 const hitBuf = noiseBuffer(0.15, (t, w, brown) => brown * 10 * Math.exp(-t * 30));
 
@@ -8423,6 +8445,8 @@ const gHole = new THREE.MeshStandardMaterial({ color: 0x030303, roughness: 1 });
 const gBrass = new THREE.MeshStandardMaterial({ color: 0xc09445, metalness: 1, roughness: 0.3 });
 const gLens = new THREE.MeshStandardMaterial({ color: 0x1b3555, metalness: 1, roughness: 0.04 });
 const gClearLens = new THREE.MeshStandardMaterial({ color: 0x9ab8d0, metalness: 0.8, roughness: 0.05, transparent: true, opacity: 0.22, depthWrite: false });
+const gGold = new THREE.MeshStandardMaterial({ color: 0xe8b040, emissive: 0x7a4c0c, emissiveIntensity: 0.55, metalness: 1, roughness: 0.22, roughnessMap: gunWear });
+const gPearl = new THREE.MeshStandardMaterial({ color: 0xf0e8dc, metalness: 0.1, roughness: 0.22 });
 const gDot = new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false });
 // kept for older callers
 const gunMetal = gSteel, gunGrip = gPoly, gunWood = gWood, gunAccent = gOlive;
@@ -8437,14 +8461,23 @@ function gunProfile(pts, w, holes, bevel = 0.0025) {
   geo.computeBoundingBox(); const bb = geo.boundingBox; geo.translate(-(bb.min.x + bb.max.x) / 2, 0, 0);
   return geo;
 }
-const casingSpec = { pistol: [0.0048, 0.019], revolver: [0.0052, 0.03], smg: [0.0048, 0.019], rifle: [0.0048, 0.045], lmg: [0.0052, 0.05], shotgun: [0.0105, 0.065], sniper: [0.006, 0.07] };
+const casingSpec = { pistol: [0.0048, 0.019], revolver: [0.0052, 0.03], smg: [0.0048, 0.019], rifle: [0.0048, 0.045], lmg: [0.0052, 0.05], shotgun: [0.0105, 0.065], sniper: [0.006, 0.07],
+  machpistol: [0.0048, 0.019], dbarrel: [0.0105, 0.065], battle: [0.0058, 0.058], autoshot: [0.0105, 0.065], minigun: [0.0055, 0.05], goldmag: [0.0052, 0.03],
+  cpistol: [0.0048, 0.019], csmg: [0.0048, 0.019], ccarbine: [0.0048, 0.045], cbullpup: [0.0048, 0.045], cheavy: [0.0058, 0.058] };
+const gBlue = new THREE.MeshStandardMaterial({ color: 0x1d4f9c, metalness: 0.5, roughness: 0.38, roughnessMap: gunWear });
+const gWhite = new THREE.MeshStandardMaterial({ color: 0xd4d8dc, metalness: 0.15, roughness: 0.4, roughnessMap: gunWear });
+const gRed = new THREE.MeshStandardMaterial({ color: 0xa01c1c, metalness: 0.4, roughness: 0.4, roughnessMap: gunWear });
+const gSilver = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, emissive: 0x30343a, metalness: 0.9, roughness: 0.25, roughnessMap: gunWear });
+const gGlow = Object.fromEntries(['claser', 'cplasma', 'crail'].map(id => [id, new THREE.MeshBasicMaterial({ color: GUNS[id].beam, fog: false })]));      // glowing parts of the energy guns
+const GUN_SKINS = { cpistol: new Map([[gSteel, gSilver], [gPoly, gWood]]), ccarbine: new Map([[gAlu, gBlue]]), goldmag: new Map([[gSteel, gGold], [gBright, gGold], [gWood, gPearl]]) };       // same shape, other materials
 
 function makeGun(id) {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const list = [];                                // [geo, mat, group]
   const groups = {};
   const grp = (name, x = 0, y = 0, z = 0) => { const o = new THREE.Group(); o.position.set(x, y, z); body.add(o); groups[name] = o; return o; };
-  const put = (geo, mat, to = body) => { list.push([geo.index ? geo.toNonIndexed() : geo, mat, to]); return geo; };
+  const skin = GUN_SKINS[id];
+  const put = (geo, mat, to = body) => { mat = skin?.get(mat) || mat; list.push([geo.index ? geo.toNonIndexed() : geo, mat, to]); return geo; };
   const prof = (pts, w, mat, o = {}) => { const geo = gunProfile(pts, w, o.holes, o.bevel); if (o.x) geo.translate(o.x, 0, 0); return put(geo, mat, o.to); };
   const box = (w, h, d, x, y, z, mat, to) => put(new THREE.BoxGeometry(w, h, d).translate(x, y, z), mat, to);
   // cylinder along z from za (radius ra) to zb (radius rb)
@@ -8467,7 +8500,7 @@ function makeGun(id) {
   let muzzle = [0, 0.04, -0.2], eject = [0.015, 0.04, -0.03], ejectDir = [1, 0.6, 0.25], off = [0, 0, 0];
   const anim = { kind: 'none' };
 
-  if (id === 'pistol') {
+  if (id === 'pistol' || id === 'cpistol') {
     // polymer frame with a trigger guard and an angled grip
     prof([[-0.168, 0.017], [0.02, 0.017], [0.032, 0.012], [0.036, -0.004], [0.047, -0.098], [0.044, -0.106], [0.006, -0.108], [0.001, -0.1], [-0.004, -0.07], [-0.002, -0.055], [-0.01, -0.03], [-0.016, -0.027], [-0.05, -0.027], [-0.058, -0.016], [-0.062, 0.0], [-0.168, 0.0]], 0.026, gPoly,
       { holes: [[[-0.014, -0.004], [-0.016, -0.021], [-0.046, -0.021], [-0.052, -0.012], [-0.052, -0.004]]], bevel: 0.004 });
@@ -8488,7 +8521,7 @@ function makeGun(id) {
     muzzle = [0, 0.032, -0.177]; eject = [0.014, 0.04, -0.034];
     Object.assign(anim, { kind: 'slide', dist: 0.028, lockBack: true });
   }
-  if (id === 'revolver') {
+  if (id === 'revolver' || id === 'goldmag') {
     prof([[-0.062, 0.045], [0.012, 0.045], [0.024, 0.035], [0.028, 0.014], [0.02, -0.004], [0.006, -0.012], [-0.004, -0.036], [-0.03, -0.036], [-0.04, -0.02], [-0.05, -0.006], [-0.062, -0.006]], 0.022, gSteel,
       { holes: [[[-0.008, -0.012], [-0.012, -0.031], [-0.028, -0.031], [-0.034, -0.016], [-0.026, -0.01]], [[-0.054, 0.037], [-0.004, 0.037], [-0.004, 0.0], [-0.054, 0.0]]], bevel: 0.003 });
     cyl(0.0105, -0.06, 0.0105, -0.2, 0.026, gSteel);                   // barrel
@@ -8509,7 +8542,7 @@ function makeGun(id) {
     const ham = grp('hammer', 0, 0.034, 0.016);
     prof([[0, -0.006], [0.004, 0.012], [0.015, 0.02], [0.018, 0.016], [0.009, 0.008], [0.008, -0.008]], 0.007, gSteel, { to: ham, bevel: 0.0012 });
     muzzle = [0, 0.026, -0.202];
-    Object.assign(anim, { kind: 'revolver' });
+    Object.assign(anim, { kind: 'revolver', noEject: true });
   }
   if (id === 'smg') {
     const Y = 0.036;
@@ -8535,7 +8568,7 @@ function makeGun(id) {
     muzzle = [0, Y, -0.254]; eject = [0.023, Y + 0.002, -0.06];
     Object.assign(anim, { kind: 'bolt', dist: 0.012 });
   }
-  if (id === 'rifle') {
+  if (id === 'rifle' || id === 'ccarbine') {
     const Y = 0.046;
     prof([[-0.13, 0.064], [0.072, 0.064], [0.072, 0.03], [0.056, 0.024], [-0.13, 0.024]], 0.03, gAlu, { bevel: 0.003 });   // upper receiver
     cyl(0.006, 0.03, 0.006, 0.058, 0.048, gAlu, { x: 0.017 });         // forward assist
@@ -8654,6 +8687,176 @@ function makeGun(id) {
     Object.assign(anim, { kind: 'boltAction', dist: 0.065, delay: 0.32, ejectLate: true });
   }
 
+  if (id === 'csmg') {                          // short and square, with the long magazine in front
+    const Y = 0.042;
+    prof([[-0.16, 0.066], [0.07, 0.066], [0.082, 0.052], [0.082, 0.012], [-0.15, 0.012], [-0.165, 0.028]], 0.036, gPoly, { bevel: 0.006 });
+    box(0.0365, 0.012, 0.1, 0, 0.03, -0.04, gRed); box(0.003, 0.014, 0.04, 0.0178, 0.05, -0.03, gHole); rail(-0.15, 0.06, 0.066);
+    cyl(0.017, -0.155, 0.017, -0.29, Y, gSteel, { seg: 18 }); for (let i = 0; i < 5; i++) ring(0.0172, 0.0012, Y, -0.175 - i * 0.024, gHole); muzzleBore(0.006, Y, -0.2905);   // fat silencer
+    pistolGrip(0.012, 0.012, gPoly, 0.032); guard(-0.034, 0.014, 0.012, gPoly); trigger(-0.014, 0.01);
+    box(0.03, 0.03, 0.044, 0, 0.002, -0.072, gPoly); const mag = grp('mag', 0, -0.01, -0.072); prof([[-0.015, 0], [0.015, 0], [0.012, -0.15], [-0.018, -0.15]], 0.02, gSteel, { to: mag, bevel: 0.002 }); box(0.0205, 0.01, 0.032, 0, -0.146, -0.003, gRed, mag);
+    prof([[0.08, 0.06], [0.2, 0.06], [0.206, -0.03], [0.19, -0.034], [0.182, 0.04], [0.08, 0.044]], 0.024, gSteel, { bevel: 0.004 }); box(0.03, 0.094, 0.01, 0, 0.014, 0.208, gRubber);
+    box(0.02, 0.012, 0.03, 0, 0.08, -0.02, gAlu); ring(0.013, 0.003, 0.098, -0.02, gAlu); const l = new THREE.CircleGeometry(0.012, 18); l.translate(0, 0.098, -0.02); put(l, gClearLens); const d = new THREE.CircleGeometry(0.0009, 8); d.translate(0, 0.098, -0.0195); put(d, gDot);
+    muzzle = [0, Y, -0.292]; eject = [0.021, 0.05, -0.03]; Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+  if (id === 'cbullpup') {                      // the magazine sits behind the grip
+    const Y = 0.052; off = [0, 0, -0.03];
+    prof([[-0.24, 0.074], [0.2, 0.08], [0.262, 0.07], [0.268, -0.05], [0.24, -0.06], [0.17, -0.03], [0.06, 0.0], [-0.2, 0.006], [-0.25, 0.03]], 0.044, gWhite, { bevel: 0.008 });
+    prof([[-0.23, 0.036], [0.05, 0.03], [0.05, 0.012], [-0.2, 0.014]], 0.0455, gPoly, { bevel: 0.003 }); box(0.0455, 0.02, 0.12, 0, 0.05, 0.16, gPoly); box(0.046, 0.12, 0.014, 0, 0.01, 0.27, gRubber); box(0.003, 0.016, 0.05, 0.022, 0.055, 0.1, gHole);
+    prof([[-0.16, 0.076], [-0.14, 0.108], [0.05, 0.108], [0.075, 0.078]], 0.016, gPoly, { holes: [[[-0.13, 0.082], [-0.122, 0.097], [0.042, 0.097], [0.054, 0.082]]], bevel: 0.003 }); rail(-0.13, 0.04, 0.108, 0.018);
+    cyl(0.009, -0.24, 0.009, -0.34, Y, gSteel); cyl(0.013, -0.33, 0.013, -0.375, Y, gSteel, { seg: 12 }); muzzleBore(0.0052, Y, -0.3755); for (const s of [-1, 1]) for (let i = 0; i < 3; i++) box(0.003, 0.007, 0.006, s * 0.012, Y, -0.342 - i * 0.011, gHole);
+    pistolGrip(0.004, 0.006, gPoly, 0.034); guard(-0.05, 0.006, 0.006, gPoly); trigger(-0.02, 0.004); prof([[-0.17, 0.01], [-0.14, 0.01], [-0.136, -0.06], [-0.16, -0.062]], 0.026, gPoly, { bevel: 0.006 });
+    const mag = grp('mag', 0, -0.01, 0.13); prof([[-0.024, 0], [0.024, 0], [0.012, -0.12], [-0.034, -0.112]], 0.024, gPoly, { to: mag, bevel: 0.003 }); box(0.025, 0.006, 0.04, 0, -0.06, -0.006, gBrass, mag);
+    muzzle = [0, Y, -0.377]; eject = [0.026, 0.055, 0.1]; Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+  if (id === 'cheavy') {                        // long red and black rifle with a twin magazine and a scope
+    const Y = 0.05; off = [0, 0, -0.04];
+    prof([[-0.2, 0.074], [0.1, 0.074], [0.106, 0.03], [0.09, 0.004], [-0.2, 0.004]], 0.044, gRed, { bevel: 0.006 }); box(0.0455, 0.012, 0.28, 0, 0.022, -0.05, gPoly); box(0.003, 0.018, 0.06, 0.0222, 0.054, -0.05, gHole); rail(-0.5, 0.09, 0.074, 0.022);
+    prof([[-0.5, 0.074], [-0.202, 0.074], [-0.202, 0.008], [-0.47, 0.016], [-0.5, 0.034]], 0.046, gPoly, { bevel: 0.007 }); for (const s of [-1, 1]) for (let i = 0; i < 6; i++) box(0.003, 0.018, 0.026, s * 0.0226, 0.046, -0.235 - i * 0.042, gRed);
+    cyl(0.012, -0.5, 0.0105, -0.63, Y, gSteel); cyl(0.0185, -0.62, 0.0185, -0.7, Y, gSteel, { seg: 8 }); muzzleBore(0.0065, Y, -0.7005); for (const s of [-1, 1]) for (let i = 0; i < 3; i++) box(0.004, 0.014, 0.011, s * 0.0172, Y, -0.637 - i * 0.021, gHole);
+    guard(-0.034, 0.016, 0.004, gPoly); trigger(-0.01, 0.003); pistolGrip(0.016, 0.004, gPoly, 0.034);
+    const mag = grp('mag', 0, 0.0, -0.1); for (const x of [-0.016, 0.016]) prof([[-0.032, 0], [0.032, 0], [0.028, -0.115], [-0.038, -0.122]], 0.026, gSteel, { x, to: mag, bevel: 0.003 }); box(0.062, 0.014, 0.068, 0, -0.06, -0.003, gRed, mag);
+    prof([[0.1, 0.066], [0.31, 0.07], [0.322, 0.06], [0.322, -0.07], [0.3, -0.076], [0.21, -0.03], [0.1, 0.008]], 0.044, gPoly, { holes: [[[0.15, 0.036], [0.24, 0.036], [0.24, -0.014], [0.15, 0.016]]], bevel: 0.007 }); box(0.046, 0.14, 0.014, 0, -0.002, 0.328, gRubber);
+    const S = 0.122; for (const z of [-0.09, 0.0]) { ring(0.017, 0.004, S, z, gAlu); box(0.022, 0.034, 0.014, 0, S - 0.03, z, gAlu); } cyl(0.015, -0.12, 0.015, 0.04, S, gAlu, { seg: 20 }); cyl(0.015, -0.12, 0.025, -0.16, S, gAlu, { seg: 22 }); cyl(0.025, -0.16, 0.025, -0.2, S, gAlu, { seg: 22 }); cyl(0.015, 0.04, 0.02, 0.06, S, gAlu, { seg: 20 }); cyl(0.02, 0.06, 0.02, 0.1, S, gAlu, { seg: 20 }); ring(0.0252, 0.0015, S, -0.19, gRed); ycyl(0.009, 0.02, 0, S + 0.022, -0.04, gAlu);
+    const f = new THREE.CircleGeometry(0.022, 22); f.rotateY(Math.PI); f.translate(0, S, -0.2005); put(f, gLens); const r = new THREE.CircleGeometry(0.0175, 20); r.translate(0, S, 0.1005); put(r, gLens);
+    muzzle = [0, Y, -0.702]; eject = [0.027, 0.054, -0.05]; Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+  if (id === 'claser') {                        // white shell with a red glowing tube
+    const Y = 0.05, L = gGlow.claser; off = [0, 0, -0.03];
+    prof([[-0.2, 0.082], [0.06, 0.086], [0.25, 0.066], [0.26, -0.05], [0.236, -0.056], [0.16, -0.004], [0.08, 0.006], [-0.17, 0.008], [-0.22, 0.03]], 0.046, gWhite, { holes: [[[0.13, 0.044], [0.225, 0.038], [0.225, -0.01], [0.16, 0.018]]], bevel: 0.009 });
+    prof([[-0.18, 0.058], [0.04, 0.062], [0.07, 0.05], [0.04, 0.04], [-0.18, 0.036]], 0.0475, gPoly, { bevel: 0.002 }); for (let i = 0; i < 6; i++) box(0.0485, 0.012, 0.018, 0, 0.049, -0.16 + i * 0.034, L);
+    cyl(0.009, -0.2, 0.009, -0.45, Y, L); for (let i = 0; i < 5; i++) cyl(0.021, -0.235 - i * 0.045, 0.021, -0.253 - i * 0.045, Y, gAlu, { seg: 8 }); for (const y of [Y + 0.022, Y - 0.022]) box(0.01, 0.008, 0.25, 0, y, -0.325, gWhite);
+    cyl(0.024, -0.445, 0.017, -0.5, Y, gAlu, { seg: 8 }); const m = new THREE.CircleGeometry(0.011, 16); m.rotateY(Math.PI); m.translate(0, Y, -0.5005); put(m, L);
+    pistolGrip(0.012, 0.008, gPoly, 0.034); guard(-0.04, 0.014, 0.008, gPoly); trigger(-0.014, 0.006); box(0.048, 0.1, 0.012, 0, 0.004, 0.262, gRubber);
+    const mag = grp('mag', 0, 0.0, -0.09); box(0.032, 0.05, 0.06, 0, -0.018, 0, gAlu, mag); box(0.0335, 0.024, 0.04, 0, -0.02, 0, L, mag);
+    rail(-0.12, 0.02, 0.084, 0.018); box(0.03, 0.03, 0.006, 0, 0.112, -0.05, gAlu); const l = new THREE.PlaneGeometry(0.022, 0.022); l.translate(0, 0.113, -0.0465); put(l, L);
+    muzzle = [0, Y, -0.503]; Object.assign(anim, { kind: 'none', noEject: true });
+  }
+  if (id === 'cplasma') {                       // fat cannon with a glowing green tank and rings
+    const Y = 0.052, L = gGlow.cplasma; off = [0, 0, -0.03];
+    prof([[-0.16, 0.1], [0.1, 0.1], [0.14, 0.07], [0.14, 0.012], [0.1, 0.0], [-0.16, 0.0]], 0.07, gAlu, { bevel: 0.012 });
+    cyl(0.034, -0.16, 0.034, -0.36, Y, gPoly, { seg: 24 }); for (let i = 0; i < 4; i++) { ring(0.0355, 0.0055, Y, -0.19 - i * 0.046, L); ring(0.036, 0.004, Y, -0.21 - i * 0.046, gSteel); }
+    cyl(0.034, -0.36, 0.047, -0.43, Y, gSteel, { seg: 24 }); ring(0.045, 0.005, Y, -0.43, gBright); const m = new THREE.CircleGeometry(0.04, 24); m.rotateY(Math.PI); m.translate(0, Y, -0.4308); put(m, gHole); const c = new THREE.CircleGeometry(0.022, 20); c.rotateY(Math.PI); c.translate(0, Y, -0.4315); put(c, L);
+    for (let k = 0; k < 4; k++) put(new THREE.BoxGeometry(0.01, 0.014, 0.09).translate(0, 0.046, -0.4).rotateZ(k * Math.PI / 2 + 0.785).translate(0, Y, 0), gAlu);
+    for (const s of [-1, 1]) { box(0.004, 0.03, 0.12, s * 0.0355, 0.05, -0.03, gHole); for (let i = 0; i < 4; i++) box(0.005, 0.022, 0.012, s * 0.0365, 0.05, -0.075 + i * 0.03, L); }
+    const mag = grp('mag', 0, 0.128, -0.03); cyl(0.026, -0.07, 0.026, 0.07, 0, L, { to: mag, seg: 20 }); for (const z of [-0.075, 0, 0.075]) cyl(0.0305, z - 0.008, 0.0305, z + 0.008, 0, gSteel, { to: mag, seg: 20 });      // the plasma tank on top
+    pistolGrip(0.016, 0.0, gPoly, 0.036); guard(-0.036, 0.018, 0.0, gSteel); trigger(-0.01, -0.001); prof([[-0.14, 0.004], [-0.105, 0.004], [-0.1, -0.07], [-0.135, -0.072]], 0.032, gPoly, { bevel: 0.007 });
+    prof([[0.13, 0.066], [0.25, 0.062], [0.26, 0.052], [0.26, -0.05], [0.24, -0.056], [0.19, 0.0], [0.13, 0.024]], 0.044, gPoly, { bevel: 0.008 }); box(0.046, 0.112, 0.014, 0, 0.004, 0.266, gRubber);
+    muzzle = [0, Y, -0.435]; Object.assign(anim, { kind: 'none', noEject: true });
+  }
+  if (id === 'crail') {                         // two long gold rails with blue lightning between them
+    const Y = 0.052, L = gGlow.crail; off = [0, 0, -0.05];
+    prof([[-0.18, 0.092], [0.08, 0.092], [0.12, 0.07], [0.12, 0.01], [0.08, 0.0], [-0.18, 0.0]], 0.052, gGold, { bevel: 0.008 }); prof([[-0.16, 0.074], [0.06, 0.074], [0.085, 0.055], [0.06, 0.03], [-0.16, 0.03]], 0.0545, gAlu, { bevel: 0.003 });
+    for (let i = 0; i < 5; i++) box(0.056, 0.026, 0.01, 0, 0.052, -0.14 + i * 0.044, L);
+    for (const s of [-1, 1]) { prof([[-0.72, Y + s * 0.012], [-0.17, Y + s * 0.012], [-0.17, Y + s * 0.036], [-0.66, Y + s * 0.034], [-0.72, Y + s * 0.022]], 0.026, gGold, { bevel: 0.004 }); box(0.027, 0.005, 0.44, 0, Y + s * 0.024, -0.42, gAlu); }
+    cyl(0.0055, -0.18, 0.0055, -0.7, Y, L, { seg: 10 }); for (let i = 0; i < 5; i++) { box(0.038, 0.09, 0.02, 0, Y, -0.23 - i * 0.095, gAlu); box(0.0395, 0.014, 0.022, 0, Y, -0.23 - i * 0.095, L); }
+    pistolGrip(0.016, 0.0, gPearl, 0.034); guard(-0.036, 0.018, 0.0, gGold); trigger(-0.01, -0.001);
+    const mag = grp('mag', 0, 0.0, -0.1); box(0.036, 0.07, 0.07, 0, -0.03, 0, gAlu, mag); box(0.0375, 0.04, 0.014, 0, -0.03, -0.014, L, mag); box(0.0375, 0.04, 0.014, 0, -0.03, 0.014, L, mag); box(0.04, 0.01, 0.074, 0, -0.068, 0, gGold, mag);
+    prof([[0.11, 0.076], [0.3, 0.076], [0.312, 0.064], [0.312, -0.064], [0.292, -0.07], [0.22, -0.02], [0.11, 0.012]], 0.044, gGold, { holes: [[[0.16, 0.048], [0.25, 0.048], [0.25, -0.004], [0.16, 0.026]]], bevel: 0.008 }); box(0.046, 0.136, 0.014, 0, 0.002, 0.318, gRubber);
+    const S = 0.132; for (const z of [-0.08, 0.01]) { ring(0.0165, 0.004, S, z, gGold); box(0.02, 0.03, 0.014, 0, S - 0.028, z, gGold); } cyl(0.0148, -0.12, 0.0148, 0.05, S, gAlu, { seg: 20 }); cyl(0.0148, -0.12, 0.023, -0.15, S, gGold, { seg: 22 }); cyl(0.023, -0.15, 0.023, -0.18, S, gGold, { seg: 22 }); cyl(0.0148, 0.05, 0.0195, 0.1, S, gGold, { seg: 20 });
+    const f = new THREE.CircleGeometry(0.02, 22); f.rotateY(Math.PI); f.translate(0, S, -0.1805); put(f, L); const r = new THREE.CircleGeometry(0.0175, 20); r.translate(0, S, 0.1005); put(r, gLens);
+    muzzle = [0, Y, -0.725]; Object.assign(anim, { kind: 'none', noEject: true });
+  }
+  if (id === 'machpistol') {
+    const Y = 0.04;
+    prof([[-0.13, 0.06], [0.05, 0.06], [0.056, 0.05], [0.056, 0.018], [-0.13, 0.018], [-0.136, 0.03]], 0.03, gSteel, { bevel: 0.004 });   // boxy receiver
+    for (let i = 0; i < 6; i++) box(0.031, 0.014, 0.002, 0, Y + 0.004, 0.044 - i * 0.005, gHole);   // serrations
+    box(0.003, 0.012, 0.034, 0.0145, Y + 0.006, -0.045, gHole);        // ejection port
+    rail(-0.125, 0.04, 0.06, 0.018);
+    cyl(0.0125, -0.13, 0.0125, -0.215, Y, gSteel, { seg: 16 });        // barrel shroud with cooling holes
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) box(0.003, 0.007, 0.01, s * 0.0118, Y, -0.146 - i * 0.017, gHole);
+    cyl(0.0095, -0.215, 0.0095, -0.23, Y, gBright); muzzleBore(0.0046, Y, -0.2305);
+    prof([[-0.12, 0.018], [0.05, 0.018], [0.05, 0.002], [-0.12, 0.004]], 0.026, gPoly, { bevel: 0.004 });
+    prof([[-0.118, 0.006], [-0.092, 0.006], [-0.088, -0.06], [-0.094, -0.07], [-0.112, -0.07], [-0.116, -0.06]], 0.024, gPoly, { bevel: 0.006 });   // front grip
+    for (let i = 0; i < 5; i++) box(0.0245, 0.003, 0.02, 0, -0.01 - i * 0.01, -0.104, gRubber);
+    pistolGrip(0.0, 0.004, gPoly, 0.03); guard(-0.045, 0.004, 0.004, gPoly); trigger(-0.022, 0.002);
+    const mag = grp('mag', 0, -0.07, 0.036); mag.rotation.x = -0.2;    // long magazine sticking out of the grip
+    box(0.018, 0.16, 0.026, 0, -0.03, 0, gSteel, mag); box(0.024, 0.008, 0.034, 0, -0.112, 0, gPoly, mag); for (let i = 0; i < 4; i++) box(0.0185, 0.003, 0.004, 0, -0.05 - i * 0.014, 0.002, gBrass, mag);
+    for (const s of [-1, 1]) cyl(0.003, 0.05, 0.003, 0.17, 0.045, gSteel, { x: s * 0.012, seg: 8 });   // wire stock
+    box(0.03, 0.006, 0.006, 0, 0.045, 0.17, gSteel); box(0.03, 0.06, 0.006, 0, 0.02, 0.172, gRubber);
+    muzzle = [0, Y, -0.232]; eject = [0.017, Y + 0.006, -0.045];
+    Object.assign(anim, { kind: 'bolt', dist: 0.012 });
+  }
+  if (id === 'dbarrel') {
+    const Y = 0.046; off = [0, 0, -0.06];
+    prof([[-0.06, 0.062], [0.05, 0.064], [0.07, 0.05], [0.074, 0.01], [0.06, -0.004], [-0.06, -0.004]], 0.044, gBright, { bevel: 0.005 });   // engraved receiver
+    for (const s of [-1, 1]) { xcyl(0.011, 0.002, s * 0.0218, 0.03, 0.0, gBrass); xcyl(0.0035, 0.003, s * 0.0222, 0.03, 0.0, gSteel); }
+    box(0.008, 0.005, 0.03, 0, 0.066, 0.045, gSteel);                  // top lever
+    guard(0.0, 0.075, -0.004, gSteel); trigger(0.026, -0.006); trigger(0.044, -0.006);
+    prof([[0.07, 0.056], [0.13, 0.046], [0.34, 0.04], [0.348, 0.034], [0.348, -0.09], [0.332, -0.096], [0.14, -0.03], [0.1, -0.072], [0.08, -0.07], [0.072, -0.02]], 0.038, gWood, { bevel: 0.009 });   // stock
+    box(0.04, 0.136, 0.014, 0, -0.028, 0.354, gRubber);
+    const br = grp('barrels', 0, 0.012, -0.055);                       // these tip down when you reload
+    for (const s of [-1, 1]) {
+      cyl(0.0135, -0.005, 0.0115, -0.42, Y - 0.012, gSteel, { x: s * 0.0125, seg: 18, to: br });
+      const c = new THREE.CircleGeometry(0.0092, 14); c.rotateY(Math.PI); c.translate(s * 0.0125, Y - 0.012, -0.4205); put(c, gHole, br);
+      const c2 = new THREE.CircleGeometry(0.0105, 14); c2.translate(s * 0.0125, Y - 0.012, -0.0045); put(c2, gBrass, br);   // the shells, seen when it's open
+    }
+    box(0.007, 0.004, 0.41, 0, Y + 0.001, -0.21, gSteel, br); put(new THREE.SphereGeometry(0.003, 8, 6).translate(0, Y + 0.006, -0.41), gBrass, br);
+    prof([[-0.23, 0.028], [-0.02, 0.028], [-0.02, -0.004], [-0.2, 0.0], [-0.232, 0.014]], 0.044, gWood, { to: br, bevel: 0.008 });   // wooden fore-end
+    muzzle = [0, Y, -0.478]; eject = [0, 0.05, 0.0];
+    Object.assign(anim, { kind: 'none', noEject: true });
+  }
+  if (id === 'battle') {
+    const Y = 0.046; off = [0, 0, -0.03];
+    prof([[-0.16, 0.066], [0.08, 0.066], [0.084, 0.03], [0.07, 0.02], [-0.16, 0.02]], 0.036, gTan, { bevel: 0.004 });   // receiver
+    prof([[-0.13, 0.02], [0.074, 0.02], [0.078, 0.0], [0.05, -0.008], [-0.04, -0.008], [-0.046, -0.034], [-0.112, -0.034], [-0.118, 0.0]], 0.034, gTan, { bevel: 0.004 });
+    box(0.003, 0.016, 0.055, 0.0178, Y, -0.045, gHole); box(0.014, 0.008, 0.012, -0.022, 0.056, -0.12, gSteel);   // ejection port, charging handle
+    rail(-0.42, 0.075, 0.066);
+    prof([[-0.42, 0.066], [-0.162, 0.066], [-0.162, 0.018], [-0.41, 0.022], [-0.42, 0.03]], 0.04, gTan, { bevel: 0.006 });   // handguard
+    for (const s of [-1, 1]) for (let i = 0; i < 6; i++) box(0.003, 0.014, 0.024, s * 0.0195, 0.044, -0.19 - i * 0.038, gHole);
+    cyl(0.0095, -0.42, 0.0088, -0.55, Y, gSteel); cyl(0.0135, -0.54, 0.0135, -0.6, Y, gSteel, { seg: 12 }); muzzleBore(0.0055, Y, -0.6005);
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) box(0.004, 0.009, 0.008, s * 0.0118, Y, -0.553 - i * 0.015, gHole);
+    guard(-0.036, 0.01, -0.008, gSteel); trigger(-0.016, -0.008); pistolGrip(0.012, -0.008, gPoly, 0.032);
+    const mag = grp('mag', 0, 0.0, -0.079);
+    prof([[-0.028, 0], [0.028, 0], [0.026, -0.105], [-0.034, -0.112]], 0.025, gSteel, { to: mag, bevel: 0.003 }); for (let i = 0; i < 3; i++) box(0.0255, 0.004, 0.044, 0, -0.045 - i * 0.02, -0.001, gRubber, mag);
+    prof([[0.08, 0.062], [0.29, 0.062], [0.3, 0.054], [0.3, -0.064], [0.284, -0.07], [0.2, -0.03], [0.08, 0.004]], 0.042, gTan, { holes: [[[0.13, 0.03], [0.21, 0.03], [0.21, -0.012], [0.13, 0.014]]], bevel: 0.007 });   // stock
+    box(0.044, 0.13, 0.014, 0, -0.004, 0.306, gRubber); box(0.034, 0.014, 0.12, 0, 0.068, 0.2, gPoly);   // cheek rest
+    for (const s of [-1, 1]) cyl(0.0045, -0.4, 0.0045, -0.22, 0.012, gSteel, { x: s * 0.012, seg: 8 });   // folded bipod
+    const S = 0.11;                                                    // short scope
+    for (const z of [-0.075, 0.0]) { ring(0.0155, 0.0035, S, z, gAlu); box(0.022, 0.034, 0.014, 0, S - 0.025, z, gAlu); }
+    cyl(0.0138, -0.1, 0.0138, 0.03, S, gAlu, { seg: 20 }); cyl(0.0138, -0.1, 0.021, -0.13, S, gAlu, { seg: 22 }); cyl(0.021, -0.13, 0.021, -0.155, S, gAlu, { seg: 22 }); cyl(0.0138, 0.03, 0.0185, 0.05, S, gAlu, { seg: 20 }); cyl(0.0185, 0.05, 0.0185, 0.08, S, gAlu, { seg: 20 });
+    ycyl(0.008, 0.018, 0, S + 0.02, -0.035, gAlu); xcyl(0.008, 0.018, 0.02, S, -0.035, gAlu);
+    const f = new THREE.CircleGeometry(0.019, 22); f.rotateY(Math.PI); f.translate(0, S, -0.1555); put(f, gLens); const r = new THREE.CircleGeometry(0.0165, 20); r.translate(0, S, 0.0805); put(r, gLens);
+    muzzle = [0, Y, -0.602]; eject = [0.021, Y, -0.045];
+    Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+  if (id === 'autoshot') {
+    const Y = 0.05; off = [0, 0, -0.04];
+    prof([[-0.15, 0.07], [0.09, 0.07], [0.1, 0.06], [0.1, 0.012], [0.08, 0.0], [-0.15, 0.0]], 0.044, gAlu, { bevel: 0.005 });   // receiver
+    box(0.003, 0.02, 0.06, 0.0218, 0.048, -0.05, gHole); box(0.02, 0.009, 0.012, 0.028, 0.052, -0.085, gBright);   // port + charging handle
+    rail(-0.36, 0.085, 0.07, 0.022);
+    prof([[-0.36, 0.07], [-0.152, 0.07], [-0.152, 0.004], [-0.34, 0.01], [-0.36, 0.022]], 0.048, gPoly, { bevel: 0.008 });   // fat handguard
+    for (const s of [-1, 1]) for (let i = 0; i < 5; i++) box(0.003, 0.02, 0.012, s * 0.0238, 0.042, -0.185 - i * 0.034, gHole);
+    cyl(0.0135, -0.36, 0.0135, -0.47, Y, gSteel, { seg: 18 }); cyl(0.0185, -0.46, 0.0185, -0.52, Y, gSteel, { seg: 14 }); muzzleBore(0.0095, Y, -0.5205);   // barrel + door-breaker brake
+    for (let k = 0; k < 8; k++) put(new THREE.ConeGeometry(0.003, 0.01, 5).rotateX(-Math.PI / 2).translate(0, 0.0155, -0.524).rotateZ(k * Math.PI / 4).translate(0, Y, 0), gSteel);
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) box(0.004, 0.011, 0.007, s * 0.017, Y, -0.475 - i * 0.014, gHole);
+    guard(-0.03, 0.018, 0.0, gPoly); trigger(-0.008, 0.0); pistolGrip(0.018, 0.0, gPoly, 0.032);
+    box(0.036, 0.022, 0.05, 0, -0.008, -0.085, gAlu);
+    const mag = grp('mag', 0, -0.066, -0.085);                         // big drum magazine
+    xcyl(0.056, 0.044, 0, 0, 0, gPoly, mag); xcyl(0.046, 0.05, 0, 0, 0, gSteel, mag); xcyl(0.012, 0.055, 0, 0, 0, gBright, mag); for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; box(0.052, 0.006, 0.006, 0, Math.cos(a) * 0.032, Math.sin(a) * 0.032, gHole, mag); }
+    cyl(0.016, 0.1, 0.016, 0.2, 0.042, gAlu, { seg: 14 });
+    prof([[0.14, 0.066], [0.27, 0.07], [0.28, 0.062], [0.28, -0.056], [0.262, -0.06], [0.2, -0.01], [0.14, 0.018]], 0.042, gPoly, { bevel: 0.007 }); box(0.044, 0.124, 0.014, 0, 0.004, 0.286, gRubber);
+    box(0.004, 0.02, 0.006, 0, 0.088, -0.34, gSteel); ring(0.008, 0.002, 0.092, 0.06, gSteel); box(0.006, 0.01, 0.006, 0, 0.08, 0.06, gSteel);
+    muzzle = [0, Y, -0.532]; eject = [0.026, 0.05, -0.05];
+    Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+  if (id === 'minigun') {
+    const Y = 0.05; off = [0, 0, -0.05];
+    cyl(0.05, -0.17, 0.05, 0.02, Y, gAlu, { seg: 24 }); cyl(0.038, 0.02, 0.03, 0.07, Y, gAlu, { seg: 24 });   // motor housing
+    for (let i = 0; i < 4; i++) ring(0.0505, 0.0022, Y, -0.03 - i * 0.012, gSteel); cyl(0.053, -0.175, 0.053, -0.155, Y, gBright, { seg: 24 });
+    for (let k = 0; k < 8; k++) put(new THREE.BoxGeometry(0.008, 0.003, 0.05).translate(0, 0.0505, -0.115).rotateZ(k * Math.PI / 4).translate(0, Y, 0), gHole);   // vents
+    const sp = grp('spin', 0, Y, 0);                                   // six barrels that turn
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3, x = Math.cos(a) * 0.027, y = Math.sin(a) * 0.027; cyl(0.0088, -0.17, 0.0088, -0.56, y, gSteel, { x, seg: 12, to: sp }); const c = new THREE.CircleGeometry(0.0055, 10); c.rotateY(Math.PI); c.translate(x, y, -0.5605); put(c, gHole, sp); }
+    for (const z of [-0.27, -0.4, -0.53]) cyl(0.041, z, 0.041, z - 0.012, 0, gBright, { seg: 24, to: sp });
+    cyl(0.012, -0.17, 0.012, -0.54, 0, gAlu, { to: sp });
+    prof([[-0.12, 0.13], [0.03, 0.13], [0.04, 0.12], [0.03, 0.09], [0.018, 0.09], [0.022, 0.112], [-0.108, 0.112], [-0.104, 0.09], [-0.118, 0.09], [-0.13, 0.12]], 0.022, gPoly, { bevel: 0.004 });   // top carry handle
+    prof([[-0.05, 0.008], [0.07, 0.008], [0.07, -0.012], [-0.05, -0.012]], 0.036, gAlu, { bevel: 0.004 }); pistolGrip(0.018, -0.01, gPoly, 0.034); guard(-0.034, 0.02, -0.012, gSteel); trigger(-0.008, -0.012);
+    const mag = grp('mag', -0.085, 0.0, -0.09);                        // ammo box and belt
+    box(0.075, 0.12, 0.12, 0, -0.02, 0, gOlive, mag); box(0.079, 0.01, 0.124, 0, 0.042, 0, gOlive, mag); box(0.004, 0.03, 0.05, -0.0395, -0.01, 0, gBrass, mag);
+    for (let i = 0; i < 6; i++) { const x = 0.012 + i * 0.008, y = 0.052 + Math.sin(i * 0.5) * 0.008; cyl(0.0042, 0.022, 0.0042, -0.026, y, gBrass, { to: mag, x, seg: 8 }); cyl(0.0042, -0.026, 0.001, -0.04, y, gBrass, { to: mag, x, seg: 8 }); }
+    muzzle = [0, Y + 0.027, -0.563]; eject = [0.045, 0.0, -0.06]; ejectDir = [0.6, -0.8, 0.1];
+    Object.assign(anim, { kind: 'bolt', dist: 0 });
+  }
+
   // one mesh per material per moving part keeps draw calls low
   const byKey = new Map();
   for (const [geo, mat, to] of list) { const k = to.uuid + mat.uuid; if (!byKey.has(k)) byKey.set(k, [to, mat, []]); byKey.get(k)[2].push(geo); }
@@ -8684,9 +8887,9 @@ function makeGun(id) {
 
   // muzzle flash: two crossed star planes + a bright core, turned and sized randomly every shot
   const flash = new THREE.Group(); flash.visible = false; muzzleO.add(flash);
-  const fs = { shotgun: 1.6, lmg: 1.3, sniper: 1.5, rifle: 1.15, revolver: 1.2, smg: 0.9, pistol: 0.85 }[id] || 1;
-  for (let k = 0; k < 2; k++) { const p = new THREE.Mesh(flashGeo, flashMat); p.rotation.z = k * Math.PI / 2; p.scale.setScalar(fs); flash.add(p); }
-  const core = new THREE.Mesh(flashCoreGeo, flashCoreMat); core.scale.setScalar(fs); flash.add(core);
+  const fs = { shotgun: 1.6, lmg: 1.3, sniper: 1.5, rifle: 1.15, revolver: 1.2, smg: 0.9, pistol: 0.85, machpistol: 0.85, dbarrel: 2, battle: 1.3, autoshot: 1.6, minigun: 1.2, goldmag: 1.5, cpistol: 0.9, csmg: 0.6, cbullpup: 1.1, ccarbine: 1.1, cheavy: 1.5, cplasma: 1.7, crail: 1.6 }[id] || 1, beam = GUNS[id].beam, fMat = beam ? (flashMats[id] ||= Object.assign(flashMat.clone(), { map: smokeTex, color: new THREE.Color(beam) })) : flashMat;
+  for (let k = 0; k < 2; k++) { const p = new THREE.Mesh(flashGeo, fMat); p.rotation.z = k * Math.PI / 2; p.scale.setScalar(fs); flash.add(p); }
+  const core = new THREE.Mesh(flashCoreGeo, fMat); core.scale.setScalar(fs); flash.add(core);
   g.userData = { muzzle: muzzleO, flash, flashSize: fs, eject: ejectO, ejectDir: new THREE.Vector3(...ejectDir).normalize(), id, anim, parts: groups, act: 0, rec: { z: 0, vz: 0, rx: 0, vrx: 0, ry: 0, vry: 0 } };
   return g;
 }
@@ -8698,10 +8901,10 @@ const flashTex = canvasTex(128, 128, (g, w, h) => {
   for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? w * 0.12 : w * (0.32 + Math.random() * 0.17); g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
   g.closePath(); g.fill();
 });
+const flashMats = {};
 const flashMat = new THREE.MeshBasicMaterial({ map: flashTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
 const flashGeo = new THREE.PlaneGeometry(0.07, 0.2).rotateX(Math.PI / 2).translate(0, 0, -0.085);     // long flame along the barrel
 const flashCoreGeo = new THREE.PlaneGeometry(0.09, 0.09).translate(0, 0, -0.012);                       // star facing forward
-const flashCoreMat = flashMat;
 
 // ----- the arena -----
 // chain-link fence texture (diamond wire), used above the arena walls
@@ -8982,7 +9185,7 @@ function buildArena() {
   pallet(529, 0.75, 5); pallet(2 * ACX - 529, AZ1 - 0.75, 4); pallet(518.5, 47.25, 3); pallet(2 * ACX - 518.5, 0.75, 6);
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
   const tires = (x, z, n) => { for (let k = 0; k < n; k++) put(tireMat, new THREE.TorusGeometry(0.3, 0.12, 8, 18).rotateX(Math.PI / 2).translate(x + (k % 2) * 0.04, 0.12 + k * 0.24, z)); arenaCover.push([x - 0.42, x + 0.42, z - 0.42, z + 0.42, n * 0.24, 0]); };
-  tires(547.6, 0.6, 4); tires(2 * ACX - 547.6, AZ1 - 0.6, 3); tires(AX0 + 0.6, 10.5, 5); tires(AX1 - 0.6, AZ1 - 10.5, 2);
+  tires(547.6, 0.6, 4); tires(2 * ACX - 547.6, AZ1 - 0.6, 3); tires(AX0 + 4.6, 0.6, 5); tires(AX1 - 0.6, AZ1 - 10.5, 2);
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xff5a10, roughness: 0.6 }), coneBand = new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.4 });
   for (const [x, z] of [[530.6, 0.6], [2 * ACX - 530.6, AZ1 - 0.6], [AX0 + 8.3, 0.6], [AX1 - 8.3, AZ1 - 0.6], [AX0 + 8.3, AZ1 - 0.6], [AX1 - 8.3, 0.6]]) {
     cy(coneMat, 0.03, 0.17, 0.7, x, 0.37, z, 14); cy(coneBand, 0.085, 0.11, 0.1, x, 0.38, z, 14); bx(coneMat, 0.4, 0.03, 0.4, x, 0.015, z);
@@ -9007,9 +9210,9 @@ function buildArena() {
     }
     gunLamps.push(new THREE.Vector3(x, 8.6, z));
     const head = new THREE.Vector3(x, 8.85, z), aim = new THREE.Vector3(ACX + (x - ACX) * 0.25, 0, (AZ0 + AZ1) / 2 + (z - (AZ0 + AZ1) / 2) * 0.25);
-    arena.add(lightBeam(head, aim, 0.35, 5.5, 0xfff0d8, 0.1));
+    const beam = lightBeam(head, aim, 0.35, 5.5, 0xfff0d8, 0.1); arena.add(beam);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e0, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-    halo.scale.set(3, 3, 1); halo.position.set(x, 9, z); arena.add(halo);
+    halo.scale.set(3, 3, 1); halo.position.set(x, 9, z); arena.add(halo); gunNight.push(beam, halo);
   }
   { const im = new THREE.InstancedMesh(bagGeo, sbMat, sbAll.length); sbAll.forEach((M, i) => im.setMatrixAt(i, M)); im.castShadow = im.receiveShadow = true; arena.add(im); }
   // merge
@@ -9026,33 +9229,160 @@ function buildArena() {
   }
   // the loadout wall in the blue spawn (you're always blue)
   const panel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 13), new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.6, metalness: 0.4 }));
-  panel.position.set(AX0 + 0.05, 1.5, AMZ); arena.add(panel);
-  const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.11, 2.45, AMZ); title.rotation.y = Math.PI / 2; arena.add(title);
+  panel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.gun.add(panel);        // stands just in front of the wall's pillars, so they don't cover the buttons
+  const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.42, 2.45, AMZ); title.rotation.y = Math.PI / 2; wallSets.gun.add(title);
   GUN_IDS.forEach((id, i) => addGunPad({ id, kind: 'gun' }, AMZ - (i - 3) * 1.6, 1.75, GUNS[id].name, '#2a3a4a'));
   ['1v1', '2v2', '3v3', '4v4'].forEach((t, i) => addGunPad({ id: i + 1, kind: 'size' }, AMZ - (i - 2.5) * 1.6, 0.95, t, '#3a2a4a'));
   addGunPad({ id: 'start', kind: 'start' }, AMZ - 4.0, 0.95, 'START', '#1a6a2a');
-  // door back to the lobby, in the blue spawn's corner
+  // the paintball servers have their own wall in the same place (you picked the mode in the mode room)
+  const ppanel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 8.4), panel.material); ppanel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.paint.add(ppanel);
+  const ptitle = textPlane('PAINTBALL · pop both balloons, last one left wins', 7, 0.4, '#7affd0', 'rgba(0,0,0,0)', 64); ptitle.position.set(AX0 + 0.42, 2.45, AMZ); ptitle.rotation.y = Math.PI / 2; wallSets.paint.add(ptitle);
+  PB_SIZES.forEach((n, i) => addGunPad({ id: n, kind: 'pbsize' }, AMZ + (2 - i) * 1.6, 1.75, `${n} PLAYERS`, '#2a4a4a', 'paint'));
+  addGunPad({ id: 'pbstart', kind: 'pbstart' }, AMZ, 0.95, 'START', '#1a6a2a', 'paint');
+  arena.add(wallSets.gun, wallSets.paint); showWallSet();
+  buildGunShops();
+  // door back to the mode room, in the blue spawn's corner
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 1.4), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(AX0 + 0.05, 1.2, AZ1 - 1); arena.add(door);
-  const dsign = textPlane('LOBBY', 0.9, 0.28, '#40ff60', '#111', 90); dsign.position.set(AX0 + 0.1, 2.65, AZ1 - 1); dsign.rotation.y = Math.PI / 2; arena.add(dsign);
+  const dsign = textPlane('PICK A MODE', 1.5, 0.3, '#40ff60', '#111', 70); dsign.position.set(AX0 + 0.1, 2.65, AZ1 - 1); dsign.rotation.y = Math.PI / 2; arena.add(dsign);
   // scoreboard over the middle
   scoreBoard = makePanel(512, 128, 5); scoreBoard.mesh.material.depthTest = true; scoreBoard.mesh.renderOrder = 0;
   const sb2 = scoreBoard.mesh; sb2.position.set(ACX, 6.5, AZ0 + 0.2); arena.add(sb2);
   const sb3 = sb2.clone(); sb3.position.set(ACX, 6.5, AZ1 - 0.2); sb3.rotation.y = Math.PI; arena.add(sb3);
 }
-const gunLamps = [], barrierMeshes = [], gunPads = [], gunTowers = [];
+const gunNight = [], gunLamps = [], barrierMeshes = [], gunPads = [], gunTowers = [];
 let scoreBoard = null;
-function addGunPad(data, z, y, label, bg) {
-  const mesh = textPlane(label, 1.4, 0.6, '#fff', bg, 60); mesh.position.set(AX0 + 0.12, y, z); mesh.rotation.y = Math.PI / 2; arena.add(mesh);
-  gunPads.push({ ...data, z, y, mesh, bg, label });
+// what hangs on the spawn wall: Gun Game shows the guns and its shops, paintball shows its players buttons and paint shop
+const wallSets = { gun: new THREE.Group(), paint: new THREE.Group() };
+const wallSet = () => pb.on ? 'paint' : 'gun';
+function showWallSet() { for (const k in wallSets) wallSets[k].visible = k === wallSet(); }
+function addGunPad(data, z, y, label, bg, set = 'gun') {
+  const mesh = textPlane(label, 1.4, 0.6, '#fff', bg, 60); mesh.position.set(AX0 + 0.43, y, z); mesh.rotation.y = Math.PI / 2; wallSets[set].add(mesh);
+  gunPads.push({ ...data, set, z, y, mesh, bg, label });
 }
 function refreshPads() {
   for (const p of gunPads) {
-    const on = (p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'size' && p.id === gg.size) || (p.kind === 'start' && gg.phase !== 'setup');
+    if (p.kind === 'shop') { drawShopTag(p); continue; }
+    const on = (!pb.on && ((p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'size' && p.id === gg.size))) || (p.kind === 'start' && gg.phase !== 'setup')
+      || (pb.on && p.kind === 'pbsize' && p.id === pb.size);
+    if (p.kind === 'pbstart') { const go = pb.on && pb.phase !== 'setup', key = go ? 1 : 0; if (p.shown === key) continue; p.shown = key; const m = textPlane(go ? 'QUIT ROUND' : 'START', 1.4, 0.6, '#fff', go ? '#7a1a1a' : p.bg, 60); p.mesh.material.map.dispose(); p.mesh.material.map = m.material.map; p.mesh.material.needsUpdate = true; continue; }
     const label = p.kind === 'start' ? (gg.phase === 'setup' ? 'START' : 'QUIT MATCH') : p.label;
     const fresh = textPlane(label, 1.4, 0.6, on && p.kind !== 'start' ? '#111' : '#fff', on && p.kind !== 'start' ? '#ffd040' : (p.kind === 'start' && gg.phase !== 'setup' ? '#7a1a1a' : p.bg), 60);
     p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
   }
 }
+
+// ----- gun shops (Andrew 2026-12-24): buy guns with golf balls, or with coins from the mines (cur: 'coins') -----
+// GUN SHOP is right of the free guns on the Gun Game server, PAINT GUN SHOP is left of the buttons on the paintball servers. Touch a price tag twice to buy (on a
+// computer: walk up and click it). What you buy is saved in profile.guns, the paint gun you picked in profile.marker.
+const gunShop = { groups: [], signs: [], shown: -1 };
+const shopItem = (p) => p.shop === 'gun' ? GUNS[p.id] : PB_MARKERS[p.id];
+const curOf = (it) => it.cur === 'coins' ? 'coins' : 'golf', curName = { golf: 'golf balls', coins: 'coins' }, money = (n) => n.toLocaleString('en-US');
+const ownsGun = (id) => profile.guns.includes(id);
+function buildGunShops() { buildShopWall('gun'); buildShopWall('paint'); }
+function buildShopWall(set) {
+  const G = new THREE.Group(); wallSets[set].add(G); gunShop.groups.push(G);
+  const X = AX0 + 0.41, plates = [], boards = [], shown = [];
+  // rows: one list of guns, or two lists (top and bottom, with smaller pictures so both price tags are easy to reach)
+  const shop = (kind, rows, z0, step, title, col, money) => {
+    const two = rows.length > 1, w = rows[0].length * step + (two ? 0.2 : 0.35), zc = z0 - (rows[0].length - 1) * step / 2;
+    boards.push(new THREE.BoxGeometry(0.1, 2.75, w).translate(AX0 + 0.36, 1.575, zc));
+    const t = textPlane(title, Math.min(w * 0.55, 3), 0.36, col, 'rgba(0,0,0,0)', 64); t.position.set(X + 0.01, 2.72, zc + w * 0.21); t.rotation.y = Math.PI / 2; G.add(t);
+    const bal = makePanel(512, 96, Math.min(w * 0.4, 2.2)); bal.mesh.material.depthTest = true; bal.mesh.renderOrder = 0; bal.mesh.position.set(X + 0.01, 2.72, zc - w * 0.28); bal.mesh.rotation.y = Math.PI / 2; G.add(bal.mesh); bal.money = money; gunShop.signs.push(bal);
+    rows.forEach((ids, row) => ids.forEach((id, i) => {
+      const z = z0 - i * step, pw = step - 0.12, gy = !two ? 2.08 : row ? 1.31 : 2.28, gh = two ? 0.48 : 0.78, ty = !two ? 1.3 : row ? 0.84 : 1.81, th = two ? 0.42 : pw / 2;
+      plates.push(new THREE.PlaneGeometry(pw, gh).rotateY(Math.PI / 2).translate(X + 0.004, gy, z));
+      const g = kind === 'gun' ? makeGun(id) : pbMakeGun(new THREE.MeshStandardMaterial({ color: PB_MARKERS[id].col, roughness: 0.3 }), id);
+      g.traverse(o => { if (o === g.userData.flash) o.userData.skip = true; });
+      const bb = new THREE.Box3(); g.updateMatrixWorld(true); g.traverse(o => { if (o.isMesh && o.parent !== g.userData.flash) bb.expandByObject(o); });
+      const sz = bb.getSize(new THREE.Vector3()), k = Math.min((pw - 0.1) / (sz.z + sz.x * 0.6), (gh - 0.08) / sz.y, 2.4), c = bb.getCenter(new THREE.Vector3());
+      g.scale.setScalar(k); g.position.set(X + 0.03 - bb.min.x * k, gy - c.y * k, z - c.z * k); shown.push(g);       // hangs flat on the wall, pointing right
+      const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * th / pw); const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(pw, th), new THREE.MeshBasicMaterial({ map: tex, fog: false })); tag.position.set(X + 0.02, ty, z); tag.rotation.y = Math.PI / 2; G.add(tag);
+      gunPads.push({ id, kind: 'shop', shop: kind, set, z, y: ty, hw: pw / 2, hh: th / 2, mesh: tag, canvas: cv, tex, armT: 0, drawn: '' });
+    }));
+  };
+  const by$ = (list, all, coins) => list.filter(id => (all[id].cur === 'coins') === coins).sort((a, b) => all[a].price - all[b].price);
+  if (set === 'gun') {
+    const cg = by$(SHOP_GUNS, GUNS, true);
+    shop('gun', [by$(SHOP_GUNS, GUNS, false)], AMZ - 7.75, 1.45, 'GUN SHOP', '#ffd040', ['golf']);
+    shop('gun', [cg.slice(0, 4), cg.slice(4)], AMZ - 16.55, 1.5, 'COIN GUN SHOP', '#ff9a3a', ['coins']);
+  } else shop('paint', [by$(PB_SHOP, PB_MARKERS, false), by$(PB_SHOP, PB_MARKERS, true)], AMZ + 9.1, 1.3, 'PAINT GUN SHOP', '#7affd0', ['golf', 'coins']);
+  G.add(new THREE.Mesh(mergeGeometries(boards), new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.6, metalness: 0.4 })));
+  // softly lit boards behind the guns, so dark guns stand out at night
+  const glow = canvasTex(256, 144, (g, w, h) => { const r = g.createRadialGradient(w / 2, h * 0.45, 10, w / 2, h * 0.45, w * 0.62); r.addColorStop(0, '#e9dcc0'); r.addColorStop(0.6, '#b39c74'); r.addColorStop(1, '#5e4c34'); g.fillStyle = r; g.fillRect(0, 0, w, h); g.strokeStyle = '#2a2118'; g.lineWidth = 6; g.strokeRect(0, 0, w, h); });
+  G.add(new THREE.Mesh(mergeGeometries(plates), new THREE.MeshBasicMaterial({ map: glow, fog: false })));
+  // the guns on show never move, so all of them are joined into one mesh per material
+  const by = new Map();
+  for (const g of shown) { g.updateMatrixWorld(true); const fl = g.userData.flash;
+    g.traverse(o => { if (!o.isMesh || o.parent === fl) return; const q = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld), n = q.attributes.position.count;
+      for (const a of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', ...(o.material.vertexColors ? ['color'] : [])].includes(a)) q.deleteAttribute(a);
+      if (!q.attributes.uv) q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+      if (!by.has(o.material)) by.set(o.material, []); by.get(o.material).push(q); }); }
+  for (const [mat, geos] of by) { const m = new THREE.Mesh(mergeGeometries(geos), mat); G.add(m); }
+}
+function drawShopTag(p) {
+  const it = shopItem(p), own = ownsGun(p.id), using = own && (p.shop === 'gun' ? gg.playerGun : profile.marker) === p.id;
+  const [label, col] = using ? [p.shop === 'gun' ? 'USING THIS' : 'USING  (touch: put back)', '#2f8a3e'] : own ? ['YOURS  (touch: use)', '#3a5a9a'] : p.armT > 0 ? ['TOUCH AGAIN TO BUY', '#d07a10'] : [`${money(it.price)} ${curName[curOf(it)].toUpperCase()}`, profile[curOf(it)] >= it.price ? '#2f8a3e' : '#4a4a50'];
+  if (p.drawn === label + col) return; p.drawn = label + col;
+  const g = p.canvas.getContext('2d'), H = p.canvas.height, q = H / 256; g.textAlign = 'center'; g.fillStyle = '#16110c'; g.fillRect(0, 0, 512, H); g.strokeStyle = using ? '#7aff9a' : it.cur === 'coins' ? '#e08030' : '#c8a050'; g.lineWidth = 8; g.strokeRect(6, 6, 500, H - 12);
+  g.fillStyle = '#f4e6c0'; g.font = `bold ${q < 1 ? 42 : 48}px sans-serif`; g.fillText(it.name, 256, q < 1 ? 50 : 66, 470);
+  g.fillStyle = '#c0b090'; g.font = `${q < 1 ? 28 : 32}px sans-serif`; g.fillText(it.info, 256, q < 1 ? 82 : 112, 470);
+  const y = q < 1 ? 94 : 138, h = H - y - (q < 1 ? 16 : 26); g.fillStyle = col; g.beginPath(); g.roundRect(26, y, 460, h, 14); g.fill(); g.fillStyle = '#fff'; g.font = `bold ${q < 1 ? 40 : 42}px sans-serif`; g.fillText(label, 256, y + h / 2 + 15, 440);
+  p.tex.needsUpdate = true;
+}
+function updateGunShops(dt) {
+  if (!gunShop.groups.length) return;
+  for (const G of gunShop.groups) G.visible = headPos.x < AX0 + 22;                       // nobody can read it from further away
+  for (const p of gunPads) if (p.armT > 0) { p.armT -= dt; if (p.armT <= 0) drawShopTag(p); }
+  const have = `${profile.golf} ${profile.coins}`;
+  if (gunShop.shown !== have) {
+    gunShop.shown = have; for (const p of gunPads) if (p.kind === 'shop') drawShopTag(p);
+    for (const { g, c, tex, money: kinds } of gunShop.signs) {
+      g.clearRect(0, 0, c.width, c.height); g.textAlign = 'left'; const n = kinds.length;
+      kinds.forEach((k, i) => {
+        const cx = 30, cy = n > 1 ? 24 + i * 48 : 48, r = n > 1 ? 18 : 24, dot = (x, y, s) => { g.beginPath(); g.arc(cx + x * r, cy + y * r, s * r, 0, 7); g.fill(); };
+        if (k === 'golf') { g.fillStyle = '#fff'; dot(0, 0, 1); g.fillStyle = '#c4c4c4'; for (const [x, y] of [[-0.35, -0.35], [0.25, -0.4], [0, 0.2], [0.55, 0.15], [-0.45, 0.4]]) dot(x, y, 0.15); }
+        else { g.fillStyle = '#b87a10'; dot(0, 0, 1); g.fillStyle = '#ffd040'; dot(0, 0, 0.8); g.fillStyle = '#b87a10'; g.fillRect(cx - r * 0.12, cy - r * 0.45, r * 0.24, r * 0.9); }
+        g.fillStyle = '#ffd25a'; g.font = `bold ${n > 1 ? 36 : 46}px sans-serif`; g.fillText(`${money(profile[k])} ${curName[k]}`, 72, cy + (n > 1 ? 13 : 16), 430);
+      });
+      tex.needsUpdate = true;
+    }
+  }
+}
+const pbFighting = () => pb.on && pb.phase === 'fight' && pb.me && !pb.me.out;
+function useShopGun(p) {
+  const it = shopItem(p);
+  if (p.shop === 'gun') { givePlayerGun(p.id); return; }
+  pbSetMarker(profile.marker === p.id ? 'std' : p.id); play(rackBuf, 0.7, 1.2);
+  showMessage(pbM.name, 2, '#7affd0');
+}
+function pressShopTag(p) {
+  const it = shopItem(p);
+  if (p.shop === 'paint' && pbFighting()) { showMessage('Wait until the round is over', 1.5, '#ffd040'); return; }    // a new gun would come with a full hopper
+  if (ownsGun(p.id)) { useShopGun(p); return; }
+  const cur = curOf(it), cn = curName[cur];
+  if (profile[cur] < it.price) { showMessage(`${it.name} costs ${money(it.price)} ${cn}\nYou have ${money(profile[cur])}. ${cur === 'coins' ? 'Sell ore from the mines and win matches' : 'Do quests and level up'} to get more!`, 3, '#ff8060'); play(clickBuf, 0.8, 0.5); return; }
+  if (p.armT <= 0) { for (const o of gunPads) if (o.armT > 0) { o.armT = 0; drawShopTag(o); } p.armT = 4; drawShopTag(p); play(clickBuf, 0.8, 1); showMessage(`${it.name}: ${money(it.price)} ${cn}\n${renderer.xr.isPresenting ? 'Touch' : 'Click'} again to buy`, 2, '#ffb040'); return; }
+  p.armT = 0; profile[cur] -= it.price; profile.guns.push(p.id); saveProfile(); questProgress('shop');
+  useShopGun(p); play(chimeBuf, 1, 0.8); setTimeout(() => play(chimeBuf, 1, 1.1), 150);
+  showMessage(`You bought the ${it.name}!\nIt's yours forever.`, 3, '#7aff9a');
+}
+// key 8 (Gun Game) or 3 (paintball): the next gun you bought
+function nextShopGun(shop) {
+  const mine = (shop === 'gun' ? SHOP_GUNS : PB_SHOP).filter(ownsGun);
+  if (!mine.length) { showMessage(`You have no ${shop === 'gun' ? 'shop guns' : 'shop paint guns'} yet.\nWalk to the shop on the wall and click a price`, 2.5, '#ffd040'); return; }
+  if (shop === 'gun') { givePlayerGun(mine[(mine.indexOf(gg.playerGun) + 1) % mine.length]); return; }
+  if (pbFighting()) { showMessage('Wait until the round is over', 1.5, '#ffd040'); return; }
+  const all = ['std', ...mine]; pbSetMarker(all[(all.indexOf(profile.marker) + 1) % all.length]); play(rackBuf, 0.7, 1.2); showMessage(pbM.name, 1.5, '#7affd0');
+}
+// on a computer: click a button on the wall when you stand close to it (not while fighting)
+function clickGunPad() {
+  if (renderer.xr.isPresenting || pbFighting() || (!pb.on && gg.phase === 'fight')) return false;
+  camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV); if (tmpV.x > -0.05) return false;
+  const t = (AX0 + 0.43 - headPos.x) / tmpV.x; if (t < 0 || t > 5) return false;
+  const pad = padAt(headPos.y + tmpV.y * t, headPos.z + tmpV.z * t); if (pad) pressGunPad(pad); return !!pad;
+}
+const padAt = (y, z) => gunPads.find(q => q.set === wallSet() && Math.abs(z - q.z) < (q.hw || 0.7) && Math.abs(y - q.y) < (q.hh || 0.3));
 
 // ----- fighters -----
 const gg = { phase: 'setup', size: 2, playerGun: 'rifle', score: { blue: 0, red: 0 }, timer: 0, round: 0, bots: [], hp: 100, ammo: 0, reloadT: 0, fireCd: 0, dead: false, msg: '', lastKill: '' };
@@ -9114,7 +9444,7 @@ const hitSpheres = (who) => {                    // [center, radius, isHead]
 // tracers
 const tracerPool = Array.from({ length: 24 }, () => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.8, fog: false })); l.visible = false; l.frustumCulled = false; arena.add(l); return { l, t: 0 }; });
 let tracerNext = 0;
-function tracer(a, b) { const tr = tracerPool[tracerNext]; tracerNext = (tracerNext + 1) % tracerPool.length; tr.l.geometry.attributes.position.setXYZ(0, a.x, a.y, a.z); tr.l.geometry.attributes.position.setXYZ(1, b.x, b.y, b.z); tr.l.geometry.attributes.position.needsUpdate = true; tr.l.visible = true; tr.t = 0.06; }
+function tracer(a, b, col = 0xffe0a0) { const tr = tracerPool[tracerNext]; tr.l.material.color.set(col); tracerNext = (tracerNext + 1) % tracerPool.length; tr.l.geometry.attributes.position.setXYZ(0, a.x, a.y, a.z); tr.l.geometry.attributes.position.setXYZ(1, b.x, b.y, b.z); tr.l.geometry.attributes.position.needsUpdate = true; tr.l.visible = true; tr.t = 0.06; }
 // ----- gun effects: sounds, muzzle light, smoke, shell casings, bullet holes, moving parts, recoil -----
 function gunSynth(seconds, fn) {   // like noiseBuffer, but scaled so the loudest point is just under clipping
   const b = noiseBuffer(seconds, fn), d = b.getChannelData(0); let peak = 0;
@@ -9128,6 +9458,9 @@ const shotSound = (len, crack, kc, boom, kb, f0, f1, kt, echo) => gunSynth(len, 
   for (const [d, a] of [[0.11, echo], [0.23, echo * 0.55], [0.41, echo * 0.3]]) if (t > d) v += br * boom * a * Math.exp(-(t - d) * 7) + w * crack * a * 0.15 * Math.exp(-(t - d) * 40);
   return v * Math.min(1, t * 4000);
 });
+// laser, plasma and railgun: a falling tone with some crackle and thump
+const energyShot = (len, f0, f1, k, crack) => { let ph = 0, last = 0; return gunSynth(len, (t, w, br) => { const f = f1 + (f0 - f1) * Math.exp(-t * 22); ph += 2 * Math.PI * f * Math.max(0, t - last); last = t;
+  return (Math.sin(ph) + 0.35 * Math.sin(ph * 2.01)) * Math.exp(-t * k) * 0.8 + w * crack * Math.exp(-t * 60) + br * crack * 8 * Math.exp(-t * 9); }); };
 const SHOT_BUF = {
   pistol: shotSound(0.7, 1.0, 90, 7, 22, 170, 60, 30, 0.35),
   revolver: shotSound(1.0, 1.1, 70, 10, 13, 130, 45, 18, 0.45),
@@ -9136,6 +9469,18 @@ const SHOT_BUF = {
   lmg: shotSound(0.9, 1.4, 140, 10, 15, 95, 38, 20, 0.4),
   shotgun: shotSound(1.2, 1.0, 60, 13, 9, 75, 30, 12, 0.5),
   sniper: shotSound(1.7, 1.7, 120, 13, 8, 60, 25, 9, 0.6),
+  machpistol: shotSound(0.4, 1.0, 120, 5, 34, 220, 80, 42, 0.22),
+  dbarrel: shotSound(1.4, 1.1, 50, 15, 7, 65, 26, 10, 0.6),
+  battle: shotSound(1.1, 1.6, 130, 11, 12, 90, 34, 16, 0.5),
+  autoshot: shotSound(0.9, 1.0, 70, 12, 12, 85, 34, 15, 0.4),
+  minigun: shotSound(0.5, 1.3, 150, 8, 24, 120, 50, 30, 0.3),
+  cpistol: shotSound(0.7, 1.1, 85, 8, 20, 160, 58, 28, 0.35),
+  csmg: shotSound(0.35, 0.5, 90, 6, 36, 150, 60, 40, 0.15),
+  ccarbine: shotSound(0.9, 1.4, 145, 9, 17, 120, 46, 23, 0.4),
+  cbullpup: shotSound(0.9, 1.5, 140, 10, 15, 105, 40, 20, 0.42),
+  cheavy: shotSound(1.1, 1.6, 125, 12, 12, 85, 32, 15, 0.5),
+  claser: energyShot(0.35, 1900, 260, 16, 0.12), cplasma: energyShot(0.55, 620, 90, 10, 0.4), crail: energyShot(0.9, 2600, 60, 7, 0.9),
+  goldmag: shotSound(1.2, 1.3, 65, 12, 10, 105, 38, 14, 0.55),
 };
 const ring3 = (fs, k) => (t) => fs.reduce((a, f) => a + Math.sin(2 * Math.PI * f * t), 0) / fs.length * Math.exp(-t * k);
 const clackBuf = gunSynth(0.12, (t, w) => ring3([2100, 3400, 5200], 60)(t) + w * Math.exp(-t * 220) * 0.7);
@@ -9171,7 +9516,7 @@ const hullMat = new THREE.MeshStandardMaterial({ color: 0xa01c14, roughness: 0.5
 const casingSets = [gBrass, hullMat].map(mat => { const im = new THREE.InstancedMesh(casingGeo, mat, 40); im.frustumCulled = false; im.castShadow = false; arena.add(im); const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < 40; i++) im.setMatrixAt(i, zero); return { im, list: Array.from({ length: 40 }, () => ({ t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), r: 0, l: 0, rest: false, b: 0 })), next: 0 }; });
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
 function ejectCasing(gm, n = 1) {
-  const u = gm.userData, [r, l] = casingSpec[u.id], set = casingSets[u.id === 'shotgun' ? 1 : 0];
+  const u = gm.userData, [r, l] = casingSpec[u.id], set = casingSets[['shotgun', 'autoshot', 'dbarrel'].includes(u.id) ? 1 : 0];
   const gq = gm.getWorldQuaternion(new THREE.Quaternion()), at = u.eject.getWorldPosition(new THREE.Vector3());
   for (let k = 0; k < n; k++) {
     const c = set.list[set.next]; set.next = (set.next + 1) % set.list.length;
@@ -9234,11 +9579,11 @@ function gunFired(gm, isPlayer) {
   const u = gm.userData, G = GUNS[u.id];
   u.flash.visible = true; u.flash.rotation.z = Math.random() * 6.28; u.flash.scale.setScalar(0.75 + Math.random() * 0.5); u.flashT = 0.045;
   const mp = u.muzzle.getWorldPosition(new THREE.Vector3()), fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(gm.getWorldQuaternion(_q));
-  gunLight.position.copy(mp).addScaledVector(fwd, 0.15); gunLight.intensity = (isPlayer ? 9 : 6) * u.flashSize; gunLightT = 0.06;
+  gunLight.color.set(G.beam || 0xffb060); gunLight.position.copy(mp).addScaledVector(fwd, 0.15); gunLight.intensity = (isPlayer ? 9 : 6) * u.flashSize; gunLightT = 0.06;
   const puffs = u.id === 'shotgun' || u.id === 'sniper' ? 3 : isPlayer ? 2 : 1;
   for (let k = 0; k < puffs; k++) puff(mp.clone().addScaledVector(fwd, 0.04 + k * 0.05), fwd.clone().multiplyScalar(0.5 + Math.random() * 0.5).add(_v.set((Math.random() - 0.5) * 0.15, 0.12, (Math.random() - 0.5) * 0.15)), 0x707070, 0.05, 0.3 + G.kick * 0.25, isPlayer ? 0.16 : 0.12, 1.1 + Math.random() * 0.5);
   u.act = 0.0001; if (u.parts.cyl) u.parts.cyl.userData.idx = (u.parts.cyl.userData.idx || 0) + 1;                                                        // start the slide / bolt / pump cycle
-  if (!u.anim.ejectLate && u.id !== 'revolver') ejectCasing(gm);
+  if (!u.anim.ejectLate && !u.anim.noEject) ejectCasing(gm);
   const r = u.rec; r.vz += 0.35 + G.kick * 0.9; r.vrx += 2 + G.kick * 5; r.vry += (Math.random() - 0.5) * (1 + G.kick * 2);
 }
 const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
@@ -9267,6 +9612,8 @@ function updateGunParts(gm, dt, ammo, reload, isPlayer) {
   if (P.cyl) { const rest = P.cyl.userData.rest, idx = P.cyl.userData.idx || 0;
     P.cyl.rotation.z = (idx - 1 + (u.act > 0 ? ease(u.act / 0.12) : 1)) * Math.PI / 3;
     const out = reload > 0 ? ease(Math.min(reload / 0.1, (1 - reload) / 0.1, 1)) : 0; P.cyl.position.x = rest.p.x - out * 0.028; P.cyl.position.y = rest.p.y - out * 0.01; }
+  if (P.spin) { u.spinV = Math.max(u.act > 0 ? 34 : 0, (u.spinV || 0) - dt * 26); P.spin.rotation.z += u.spinV * dt; }       // minigun barrels spin up and slow down
+  if (P.barrels) P.barrels.rotation.x = reload > 0 ? -0.62 * ease(Math.min(reload / 0.14, (1 - reload) / 0.12, 1)) : 0;    // double barrel opens
   if (rm) rm.o.position.copy(rm.rest).addScaledVector(rm.back, (A.kind === 'boltAction' ? Math.max(0, back * 1.6 - 0.6) : back) * rm.dist);
   // reload: magazine drops out and a fresh one goes in, gun tips to the side
   let tip = 0;
@@ -9297,11 +9644,18 @@ const RELOAD_SEQ = {
   lmg: [[0.08, 'clack', 0.8, 0.7], [0.3, 'magOut'], [0.55, 'magIn'], [0.75, 'clack', 0.9, 0.7], [0.9, 'rack', 0.9, 0.8]],
   shotgun: [[0.12, 'shellIn'], [0.24, 'shellIn'], [0.36, 'shellIn'], [0.48, 'shellIn'], [0.6, 'shellIn'], [0.72, 'shellIn'], [0.9, 'pump']],
   sniper: [[0.08, 'rack', 0.7, 0.8], [0.25, 'magOut'], [0.6, 'magIn'], [0.88, 'rack', 0.8, 1.1]],
+  machpistol: [[0.1, 'magOut'], [0.58, 'magIn'], [0.86, 'rack', 0.7, 1.2]],
+  dbarrel: [[0.06, 'clack', 0.8, 0.7], [0.16, 'dump'], [0.42, 'shellIn'], [0.6, 'shellIn'], [0.9, 'clack', 0.9, 0.8]],
+  battle: [[0.12, 'magOut'], [0.6, 'magIn', 0.9, 0.9], [0.86, 'rack', 0.8, 0.9]],
+  autoshot: [[0.12, 'magOut', 0.9, 0.8], [0.6, 'magIn', 1, 0.8], [0.86, 'rack', 0.9, 0.8]],
+  minigun: [[0.06, 'clack', 0.8, 0.6], [0.25, 'magOut', 1, 0.7], [0.6, 'magIn', 1, 0.7], [0.8, 'clack', 0.9, 0.7], [0.9, 'rack', 0.9, 0.7]],
 };
+RELOAD_SEQ.goldmag = RELOAD_SEQ.revolver; RELOAD_SEQ.cpistol = RELOAD_SEQ.pistol; RELOAD_SEQ.csmg = RELOAD_SEQ.smg; RELOAD_SEQ.ccarbine = RELOAD_SEQ.cbullpup = RELOAD_SEQ.rifle; RELOAD_SEQ.cheavy = RELOAD_SEQ.battle;
+RELOAD_SEQ.claser = RELOAD_SEQ.cplasma = RELOAD_SEQ.crail = [[0.12, 'magOut', 0.8, 1.3], [0.6, 'magIn', 0.9, 1.3], [0.85, 'clack', 0.7, 1.4]];
 const RELOAD_BUF = { magOut: magOutBuf, magIn: magInBuf, rack: rackBuf, clack: clackBuf, shellIn: shellInBuf, pump: pumpBuf };
 function reloadSounds(gm, before, now) {
   for (const [f, name, vol = 0.8, rate = 1] of RELOAD_SEQ[gm.userData.id]) if (before < f && now >= f) {
-    if (name === 'dump') { ejectCasing(gm, 6); continue; }
+    if (name === 'dump') { ejectCasing(gm, GUNS[gm.userData.id].mag); continue; }
     play(RELOAD_BUF[name], vol, rate * (0.95 + Math.random() * 0.1));
   }
 }
@@ -9313,7 +9667,7 @@ function fire(shooter, origin, dir, gunId) {
     const wh = worldHitN(origin, d, G.range); let best = wh.t, victim = null, head = false;
     for (const e of enemies) for (const [c, r, isHead] of hitSpheres(e)) { const t = raySphere(origin, d, c, r); if (t < best) { best = t; victim = e; head = isHead; } }
     const end = origin.clone().addScaledVector(d, best);
-    if (k < 3) tracer(origin, end);
+    if (k < 3) tracer(origin, end, G.beam);
     if (victim) damage(victim, G.dmg * (head ? 2 : 1), d, end, shooter, head);
     else if (best < G.range && wh.n) {
       if (!wh.soft) bulletHole(end, wh.n, G.pellets > 1 ? 0.022 : gunId === 'sniper' ? 0.05 : 0.034);
@@ -9360,11 +9714,14 @@ function kill(victim, killer, head) {
   }
   const won = gg.score[kTeam] >= 5;
   gg.phase = won ? 'won' : 'roundover'; gg.timer = won ? 7 : 2.5;
-  gg.msg = `${kName} got ${vName}${head ? ' (headshot)' : ''}\n${TEAM.blue.name} ${gg.score.blue} - ${gg.score.red} ${TEAM.red.name}` + (won ? `\n${kTeam === 'blue' ? 'YOUR TEAM WINS!' : 'RED TEAM WINS'}` : '');
+  gg.msg = `${kName} got ${vName}${head ? ' (headshot)' : ''}\n${TEAM.blue.name} ${gg.score.blue} - ${gg.score.red} ${TEAM.red.name}` + (won ? `\n${kTeam === 'blue' ? 'YOUR TEAM WINS!' + payWin() : 'RED TEAM WINS'}` : '');
   showMessage(gg.msg, won ? 7 : 2.5, kTeam === 'blue' ? '#8fc0ff' : '#ff8a80');
   if (won) play(chimeBuf, 1.2, kTeam === 'blue' ? 1 : 0.5);
   drawScore();
 }
+// 20 coins for winning a match, in Gun Game (first to 5) and in paintball (last one left)
+const WIN_COINS = 20;
+function payWin() { profile.coins += WIN_COINS; saveProfile(); return `\n+${WIN_COINS} coins (you have ${money(profile.coins)})`; }
 const gunSplats = [];
 function addGunSplat(x, z) {
   if (!GORE) return;
@@ -9427,6 +9784,8 @@ function endMatch() {
   gg.dead = false; gg.hp = 100; redVeil.material.opacity = 0; drawScore(); refreshPads();
 }
 function pressGunPad(p) {
+  if (p.kind === 'shop') { pressShopTag(p); return; }
+  if (pbPad(p)) return;
   if (p.kind === 'gun') { givePlayerGun(p.id); return; }
   if (p.kind === 'size') { if (gg.phase === 'setup') { gg.size = p.id; refreshPads(); drawScore(); play(chimeBuf, 0.5, 1.5); } else showMessage('Quit the match to change team size', 2, '#ffd040'); return; }
   if (p.kind === 'start') { if (gg.phase === 'setup') startMatch(); else { endMatch(); showMessage('Match ended', 2, '#ffd040'); } }
@@ -9434,7 +9793,15 @@ function pressGunPad(p) {
 
 // ----- bots -----
 const NAVW = AX1 - AX0, NAVD = AZ1 - AZ0;
+// which floor squares are blocked, worked out once and kept (bots ask thousands of times a second)
+const navKeep = {};
 function navBlocked(cx, cz) {
+  if (cx < 0 || cz < 0 || cx >= NAVW || cz >= NAVD) return true;
+  const key = `${gg.barriers}|${arenaCover.length}`;
+  if (navKeep.key !== key) { navKeep.key = key; navKeep.grid = new Uint8Array(NAVW * NAVD); for (let z = 0; z < NAVD; z++) for (let x = 0; x < NAVW; x++) navKeep.grid[x + z * NAVW] = navSolid(x, z) ? 1 : 0; }
+  return !!navKeep.grid[cx + cz * NAVW];
+}
+function navSolid(cx, cz) {
   const x = AX0 + cx + 0.5, z = AZ0 + cz + 0.5;
   if (x < AX0 + 0.6 || x > AX1 - 0.6 || z < AZ0 + 0.6 || z > AZ1 - 0.6) return true;
   return solidBoxes().some(b => (b[5] || 0) < 1.9 && x > b[0] - 0.45 && x < b[1] + 0.45 && z > b[2] - 0.45 && z < b[3] + 0.45);
@@ -9537,6 +9904,7 @@ function updateBot(b, dt, t) {
 // ----- the player's gun -----
 let triggerHeld = false, deskZoom = false, deskFireHeld = false;
 function playerShoot() {
+  if (pb.on) { pbShoot(); return; }
   const G = GUNS[gg.playerGun];
   if (gg.dead || gg.reloadT > 0 || gg.fireCd > 0) return;
   if (gg.ammo <= 0) { play(clickBuf, 0.8, 1); gg.fireCd = 0.25; startReload(); return; }
@@ -9554,37 +9922,44 @@ function playerShoot() {
   if (gg.ammo <= 0) startReload();
 }
 function startReload() { const G = GUNS[gg.playerGun]; if (gg.reloadT > 0 || gg.ammo === G.mag) return; gg.reloadT = G.reload; }
-addEventListener('mousedown', (e) => { if (state !== 'gun' || !document.pointerLockElement) return; if (e.button === 2) deskZoom = true; else { deskFireHeld = true; playerShoot(); } });
+addEventListener('mousedown', (e) => { if (state !== 'gun' || !document.pointerLockElement) return; if (e.button === 2) deskZoom = true; else if (!clickGunPad()) { deskFireHeld = true; playerShoot(); } });
 addEventListener('mouseup', (e) => { if (e.button === 2) deskZoom = false; else deskFireHeld = false; });
 addEventListener('contextmenu', (e) => { if (state === 'gun') e.preventDefault(); });
 function gunKey(code) {
+  if (pb.on) { pbKey(code); return; }
+  if (code === 'Digit8') { nextShopGun('gun'); return; }
+  if (code === 'KeyP') { if (gg.phase !== 'setup') showMessage('Press Enter to quit the match first', 2, '#ffd040'); else enterPickRoom(); return; }
   const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(code); if (i >= 0) { givePlayerGun(GUN_IDS[i]); return; }
   const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(code); if (s >= 0) { pressGunPad({ kind: 'size', id: s + 1 }); return; }
   if (code === 'Enter') pressGunPad({ kind: 'start' });
   if (code === 'KeyR') startReload();
 }
 
+function gunNightLight() {                  // Gun Game is played at night under floodlights
+  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 100; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
+  scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
+  sky.set('night', ACX, AMZ, true, arena, 44); scene.fog.density = 0.01;
+  gunNight.forEach(o => o.visible = true);
+}
 function startGunGame() {
   if (!gunLamps.length) buildArena();
   state = 'gun'; resetBody();
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; arena.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { l.position.copy(gunLamps[i]); l.intensity = 100; l.distance = 0; l.decay = 1.6; l.color.set(0xffe8c8); });
-  scene.fog.density = 0.012; ambient.intensity = 0.3; flashlightOn = false; flashlight.intensity = 0; flashBody.visible = false;
-  sky.set('night', ACX, AMZ, true, arena, 44); scene.fog.density = 0.01;
+  gunNightLight();
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
-  showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.' : '1-7 pick gun · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload', 7, '#ffd040');
+  showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.\nThe GUN SHOP is on the right.' : '1-7 pick gun · 8 guns you bought · GUN SHOP on the right wall · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload · P pick another mode', 7, '#ffd040');
 }
 function leaveGunGame() {
-  endMatch(); arena.visible = false; flashBody.visible = true;
+  pbExit(); endMatch(); arena.visible = false; flashBody.visible = true;
   if (playerGunMesh) playerGunMesh.visible = false; if (deskGunMesh) deskGunMesh.visible = false;
   sky.set(null); scene.background.set(0x14120a); scene.fog.color.set(0x1a160a); camera.fov = 70; camera.updateProjectionMatrix();
 }
 let padCd = 0;
-function updateGunGame(dt) {
-  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
-  if (playerGunMesh) playerGunMesh.visible = inVR && !gg.dead; if (deskGunMesh) deskGunMesh.visible = !inVR && !gg.dead;
+const padHeld = { left: null, right: null };
+// moving around the arena (Gun Game and paintball)
+function gunWalk(dt, inVR) {
   if (!gg.dead) updatePlayer(dt);
   if (!inVR && !gg.dead) {                            // on a computer: gravity, stairs and jumping (Space), so the towers work
     camera.getWorldPosition(headPos);
@@ -9594,6 +9969,28 @@ function updateGunGame(dt) {
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
   camera.getWorldPosition(headPos);
+}
+function touchGunPads(dt) {
+  // the loadout wall: touch with a paw (VR) — always reachable from your spawn
+  padCd -= dt;
+  updateGunShops(dt);
+  for (const sd of ['left', 'right']) {
+    const p = paws[sd].position, pad = paws[sd].visible && p.x - AX0 < 0.59 ? padAt(p.y, p.z) : null;
+    if (!pad) { padHeld[sd] = null; continue; }
+    if (padCd > 0 || (pad.kind === 'shop' && padHeld[sd] === pad)) continue;      // price tags: take your paw off before the second touch
+    padHeld[sd] = pad;
+    { pressGunPad(pad); padCd = 0.6; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); break; }
+  }
+}
+function updateGunSmoke(dt) {
+  for (const p of smokePool) if (p.t > 0) { p.t -= dt; const f = 1 - p.t / p.life; p.v.multiplyScalar(Math.max(0, 1 - dt * 2.5)); p.v.y += dt * 0.12; p.s.position.addScaledVector(p.v, dt);
+    p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(f)); p.s.material.opacity = p.a * (1 - f) * Math.min(1, f * 12); if (p.t <= 0) p.s.visible = false; }
+}
+function updateGunGame(dt) {
+  if (pb.on) { updatePaintball(dt); return; }
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting;
+  if (playerGunMesh) playerGunMesh.visible = inVR && !gg.dead; if (deskGunMesh) deskGunMesh.visible = !inVR && !gg.dead;
+  gunWalk(dt, inVR);
   // phases
   gg.timer -= dt;
   if (gg.phase === 'countdown') {
@@ -9604,14 +10001,7 @@ function updateGunGame(dt) {
   } else if (gg.phase === 'roundover' && gg.timer <= 0) newRound();
   else if (gg.phase === 'won' && gg.timer <= 0) endMatch();
   rooms.gun.boxes = solidBoxes();
-  // the loadout wall: touch with a paw (VR) — always reachable from your spawn
-  padCd -= dt;
-  if (padCd <= 0) for (const sd of ['left', 'right']) {
-    if (!paws[sd].visible) continue; const p = paws[sd].position;
-    if (p.x - AX0 > 0.28) continue;
-    const pad = gunPads.find(q => Math.abs(p.z - q.z) < 0.7 && Math.abs(p.y - q.y) < 0.3);
-    if (pad) { pressGunPad(pad); padCd = 0.6; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); break; }
-  }
+  touchGunPads(dt);
   // shooting
   gg.fireCd -= dt;
   if (gg.reloadT > 0) { const RT = GUNS[gg.playerGun].reload, f0 = 1 - gg.reloadT / RT; gg.reloadT -= dt; const f1 = Math.min(1, 1 - gg.reloadT / RT);
@@ -9628,9 +10018,8 @@ function updateGunGame(dt) {
   for (const gm of [playerGunMesh, deskGunMesh]) if (gm) updateGunParts(gm, dt, gg.ammo, rf, true);
   updateCasings(dt);
   if (gunLightT > 0) { gunLightT -= dt; gunLight.intensity *= Math.max(0, 1 - dt * 30); if (gunLightT <= 0) gunLight.intensity = 0; }
-  for (const p of smokePool) if (p.t > 0) { p.t -= dt; const f = 1 - p.t / p.life; p.v.multiplyScalar(Math.max(0, 1 - dt * 2.5)); p.v.y += dt * 0.12; p.s.position.addScaledVector(p.v, dt);
-    p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(f)); p.s.material.opacity = p.a * (1 - f) * Math.min(1, f * 12); if (p.t <= 0) p.s.visible = false; }
-  if (!inVR) { const z = deskZoom && gg.playerGun === 'sniper' ? 18 : deskZoom ? 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
+  updateGunSmoke(dt);
+  if (!inVR) { const z = deskZoom ? GUNS[gg.playerGun].zoom || 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
   // red screen fades after a hit (stays while you're dead)
   if (!gg.dead) redVeil.material.opacity = Math.max(0, redVeil.material.opacity - dt * 1.2);
   // bots, tracers, sparks
@@ -9638,9 +10027,9 @@ function updateGunGame(dt) {
   for (const tr of tracerPool) if (tr.t > 0) { tr.t -= dt; if (tr.t <= 0) tr.l.visible = false; }
   for (const s of sparkPool) if (s.t > 0) { s.t -= dt; s.v.y -= 9.8 * dt; s.m.position.addScaledVector(s.v, dt); if (s.t <= 0) s.m.visible = false; }
   // leave through the lobby door (only between matches)
-  if (gg.phase === 'setup' && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  if (gg.phase === 'setup' && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
   const G = GUNS[gg.playerGun];
-  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun + team size, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · Z/X/C/V 1v1-4v4 · Enter start/quit · R reload`;
+  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun + team size, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · 8 bought guns · Z/X/C/V 1v1-4v4 · Enter start/quit · R reload · P paintball`;
   drawGunWrist();
 }
 function drawGunWrist() {
@@ -9654,6 +10043,824 @@ function drawGunWrist() {
 }
 
 
+// ---------- Paintball (a Gun Game mode, Andrew 2026-12-22) ----------
+// Two balloons float above everyone's head. Lose both and you're out; the last gopher (or pair) left wins the round.
+// FREE FOR ALL or TEAMS OF 2, 4 to 20 players. It uses the Gun Game arena with every wall open. Bots fill the empty places.
+// Online: each kind has its own rooms of 20. The room's host runs the rounds and the bots. Whoever shoots checks their own hits
+// and tells the host, and the host decides.
+const PB_COLS = [['RED', 0xff2a2a], ['BLUE', 0x2a6cff], ['YELLOW', 0xffe01a], ['GREEN', 0x22c83a], ['PINK', 0xff5ac8], ['ORANGE', 0xff8a14], ['PURPLE', 0x9a3cff], ['CYAN', 0x20e0f0], ['WHITE', 0xf4f4f4], ['LIME', 0xb4ff2a],
+  ['MAROON', 0x8a1424], ['NAVY', 0x1c2c9a], ['GOLD', 0xd8a020], ['TEAL', 0x0a9a8a], ['LILAC', 0xd0a0ff], ['BROWN', 0x8a5a2a], ['MINT', 0xa0ffd0], ['PEACH', 0xffb898], ['GREY', 0x8a8f96], ['OLIVE', 0x7a8a1a]];
+const PB_MAX = 20, PB_SIZES = [4, 8, 12, 16, 20], PB_READY = 6, PB_LIMIT = 240;
+const PB_SPEED = 42, PB_GRAV = 3, PB_MAG = 50, PB_CD = 0.14, PB_RELOAD = 1.5;
+// your paint gun. The standard one is free, the rest are sold in the paint gun shop for golf balls. Bots always use the standard one.
+const PB_MARKERS = {
+  std:     { name: 'STANDARD PAINT GUN', mag: PB_MAG, cd: PB_CD, reload: PB_RELOAD, speed: PB_SPEED, spread: 0.014, balls: 1, kick: 1 },
+  pistol:  { name: 'PAINT PISTOL', price: 200, info: 'shoots + reloads super quick', col: 0xff5ac8, mag: 16, cd: 0.09, reload: 0.55, speed: 42, spread: 0.02, balls: 1, kick: 1 },
+  scatter: { name: 'PAINT SHOTGUN', price: 400, info: '6 paintballs at once', col: 0xff8a14, mag: 8, cd: 0.7, reload: 1.8, speed: 38, spread: 0.13, balls: 6, kick: 3 },
+  sniper:  { name: 'PAINT SNIPER', price: 600, info: 'far + perfectly straight', col: 0x22c83a, mag: 8, cd: 0.9, reload: 1.8, speed: 59, spread: 0.001, balls: 1, kick: 2.5, zoom: 22 },
+  gatling: { name: 'PAINT GATLING', price: 900, info: '150 balls · very fast', col: 0x2a6cff, mag: 150, cd: 0.065, reload: 3, speed: 40, spread: 0.05, balls: 1, kick: 0.8 },
+  // for coins: again every step up is better
+  blaster: { name: 'PAINT BLASTER', price: 100, cur: 'coins', info: 'power 1 · 60 balls', col: 0xffe01a, mag: 60, cd: 0.12, reload: 1.4, speed: 44, spread: 0.013, balls: 1, kick: 1 },
+  double:  { name: 'DOUBLE PAINTER', price: 1500, cur: 'coins', info: 'power 2 · 2 at once', col: 0x20e0f0, mag: 70, cd: 0.115, reload: 1.3, speed: 48, spread: 0.0125, balls: 2, kick: 1.2 },
+  turbo:   { name: 'TURBO PAINTER', price: 7000, cur: 'coins', info: 'power 3 · 2 at once, faster', col: 0xff2a2a, mag: 110, cd: 0.085, reload: 1.1, speed: 54, spread: 0.012, balls: 2, kick: 1 },
+  goldpb:  { name: 'GOLD PAINT CANNON', price: 20000, cur: 'coins', info: 'the best · 3 at once', col: 0xffd040, mag: 160, cd: 0.08, reload: 0.9, speed: 59, spread: 0.0115, balls: 3, kick: 1.2, zoom: 35 },
+};   // speed stays under 60, the most other players accept online
+const PB_SHOP = Object.keys(PB_MARKERS).filter(id => PB_MARKERS[id].price);
+if (!PB_SHOP.includes(profile.marker) || !profile.guns.includes(profile.marker)) profile.marker = 'std';
+let pbM = PB_MARKERS[profile.marker];
+const PB_TOP = 0.8, PB_UP = 0.36, PB_SIDE = 0.17, PB_R = 0.15;            // gopher height, balloon height above the head, half the gap between the two, balloon radius
+const PB_NEAR = 4, PB_NEAR_D = 14;                                       // only the closest bots get the full gopher model, the rest are one cheap batch
+const pb = { on: false, kind: 'ffa', size: 12, phase: 'setup', timer: 0, round: 0, f: [], me: null, ammo: pbM.mag, reloadT: 0, fireCd: 0, wins: 0, ready: true, autoT: 0, sendT: 0, shots: [], shotT: 0, lodT: 0, sndT: 0, recoil: 0 };
+const pbNetOn = () => netActive() && pb.ready;
+const pbHost = () => !netActive() || (pb.ready && net.host === net.id);
+const pbMyId = () => netActive() ? net.id : 0;
+const pbCol = (f) => PB_COLS[f.team % PB_COLS.length][1];
+const pbUp = (f) => f.up[0] + f.up[1];
+const pbName = (f) => f.me ? 'You' : f.bot ? `${PB_COLS[f.team % PB_COLS.length][0]} gopher` : (net.peers.get(f.id)?.name || 'A player');
+
+// ----- models -----
+// join coloured pieces into one mesh: [[geometry, colour], ...]
+function pbMerge(parts) {
+  return mergeGeometries(parts.map(([geo, col]) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone(); for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const c = new THREE.Color(col), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+  }));
+}
+const pbZCyl = (r, z0, z1, y, x = 0, seg = 14) => new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), seg).rotateX(Math.PI / 2).translate(x, y, (z0 + z1) / 2);
+// the paintball marker, built from real parts: ported two-piece barrel, milled body, regulator foregrip with a gauge, double trigger,
+// wrapped grip, carbon air tank and an air hose. Each part is [geometry, material name].
+const pbCyl = (r0, r1, z0, z1, y, x = 0, seg = 18) => new THREE.CylinderGeometry(r1, r0, Math.abs(z1 - z0), seg).rotateX(-Math.PI / 2).translate(x, y, (z0 + z1) / 2);
+const pbYCyl = (r0, r1, y0, y1, z, seg = 16) => new THREE.CylinderGeometry(r1, r0, Math.abs(y1 - y0), seg).translate(0, (y0 + y1) / 2, z);
+const pbGunParts = (() => {
+  const P = [], add = (m, ...g) => g.forEach(x => P.push([x, m, sec])), Y = 0.045; let sec = 'barrel';       // sec: which part it is, so other paint guns can reuse it
+  add('alu', pbCyl(0.0125, 0.0122, -0.12, -0.245, Y), pbCyl(0.0118, 0.0112, -0.249, -0.39, Y), pbCyl(0.0148, 0.0148, -0.118, -0.13, Y));
+  add('accent', pbCyl(0.0132, 0.0132, -0.236, -0.252, Y)); add('bright', pbCyl(0.0126, 0.012, -0.39, -0.404, Y));
+  { const c = new THREE.CircleGeometry(0.0088, 16); c.rotateY(Math.PI); c.translate(0, Y, -0.4045); add('hole', c); }
+  for (let i = 0; i < 24; i++) { const a = i * 0.785 + Math.floor(i / 8) * 0.4, z = -0.29 - i * 0.0036; add('hole', new THREE.CircleGeometry(0.0019, 8).translate(0, 0, 0.01175).rotateX(-Math.PI / 2).rotateZ(a).translate(0, Y, z)); }    // spiral porting
+  sec = 'body'; add('alu', gunProfile([[-0.122, 0.064], [-0.09, 0.071], [0.052, 0.071], [0.078, 0.062], [0.086, 0.046], [0.08, 0.026], [0.05, 0.021], [-0.06, 0.021], [-0.1, 0.018], [-0.118, 0.03]], 0.03, null, 0.006));
+  add('accent', gunProfile([[-0.106, 0.058], [-0.07, 0.062], [0.03, 0.062], [0.062, 0.052], [0.05, 0.042], [-0.02, 0.044], [-0.05, 0.034], [-0.1, 0.034]], 0.0325, [[[-0.036, 0.057], [0.02, 0.057], [0.012, 0.05], [-0.03, 0.05]]], 0.0012));     // coloured side panels with a cut-out
+  add('bright', pbCyl(0.0125, 0.0125, 0.076, 0.094, 0.047), pbCyl(0.008, 0.0065, 0.094, 0.1, 0.047));                                     // back cap
+  for (const x of [-0.0166, 0.0166]) for (const [z, y] of [[-0.088, 0.047], [0.066, 0.05], [-0.02, 0.028], [0.03, 0.03]]) { const b = new THREE.CylinderGeometry(0.0026, 0.0026, 0.0016, 10).rotateZ(Math.PI / 2).translate(x, y, z), h = new THREE.CylinderGeometry(0.0012, 0.0012, 0.002, 6).rotateZ(Math.PI / 2).translate(x, y, z); add('bright', b); add('hole', h); }
+  sec = 'feed'; add('alu', pbYCyl(0.0165, 0.0165, 0.068, 0.092, -0.045), pbYCyl(0.0148, 0.0148, 0.09, 0.104, -0.045)); add('accent', new THREE.BoxGeometry(0.007, 0.007, 0.032).translate(0.019, 0.083, -0.045));   // clamping feed neck and its lever
+  sec = 'reg'; add('alu', pbYCyl(0.0135, 0.0145, -0.066, 0.02, -0.088)); for (let k = 0; k < 7; k++) add('rubber', new THREE.TorusGeometry(0.0143, 0.0016, 6, 18).rotateX(Math.PI / 2).translate(0, -0.055 + k * 0.009, -0.088));
+  add('bright', pbYCyl(0.0105, 0.012, -0.076, -0.066, -0.088)); add('hole', new THREE.CylinderGeometry(0.0095, 0.0095, 0.008, 18).rotateZ(Math.PI / 2).translate(0.0165, 0.006, -0.088)); add('white', new THREE.CylinderGeometry(0.0078, 0.0078, 0.0006, 18).rotateZ(Math.PI / 2).translate(0.0208, 0.006, -0.088)); add('red', new THREE.BoxGeometry(0.0006, 0.0065, 0.0009).translate(0.0213, 0.008, -0.088));   // gauge
+  sec = 'body'; add('alu', gunProfile([[-0.058, 0.024], [0.012, 0.024], [0.012, -0.026], [0.004, -0.031], [-0.046, -0.028], [-0.056, -0.018]], 0.0095, [[[-0.053, 0.019], [0.006, 0.019], [0.006, -0.022], [0.001, -0.026], [-0.043, -0.0235], [-0.051, -0.015]]], 0.0015));
+  for (const [z, y] of [[-0.024, 0], [-0.018, -0.012]]) add('bright', gunProfile([[z + 0.008, y + 0.017], [z + 0.012, y + 0.017], [z + 0.006, y + 0.004], [z + 0.001, y - 0.005], [z - 0.003, y - 0.004], [z + 0.002, y + 0.005]], 0.0062, null, 0.001));
+  add('poly', gunProfile([[0.006, 0.024], [0.04, 0.024], [0.046, 0.008], [0.064, -0.07], [0.058, -0.082], [0.03, -0.084], [0.02, -0.06], [0.014, -0.045], [0.016, -0.03], [0.007, -0.018]], 0.027, null, 0.007));
+  for (let k = 0; k < 6; k++) add('rubber', new THREE.BoxGeometry(0.0292, 0.0042, 0.02).rotateX(0.22).translate(0, -0.012 - k * 0.0105, 0.033 + k * 0.0027));                                                // grooves in the grip wrap
+  sec = 'tank'; add('alu', new THREE.BoxGeometry(0.018, 0.012, 0.06).translate(0, -0.09, 0.058), pbCyl(0.0145, 0.0145, 0.068, 0.1, -0.092));
+  add('bright', pbCyl(0.0125, 0.0125, 0.1, 0.12, -0.092), pbCyl(0.016, 0.0165, 0.12, 0.128, -0.092));
+  add('tank', new THREE.CapsuleGeometry(0.033, 0.085, 8, 26).rotateX(Math.PI / 2).translate(0, -0.092, 0.2)); add('accent', pbCyl(0.0334, 0.0334, 0.172, 0.182, -0.092, 0, 26)); add('white', pbCyl(0.03335, 0.03335, 0.2, 0.226, -0.092, 0, 26));
+  add('rubber', new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -0.09, 0.03], [-0.02, -0.1, -0.005], [-0.021, -0.093, -0.055], [-0.008, -0.076, -0.085], [0, -0.072, -0.088]].map(a => new THREE.Vector3(...a))), 20, 0.0032, 7));     // air hose
+  // hopper: black bottom half, collar and lid rim (the clear lid and the paintballs are added per gun)
+  const half = (top) => new THREE.SphereGeometry(1, 24, 9, 0, Math.PI * 2, top ? 0 : Math.PI / 2, Math.PI / 2).scale(0.034, top ? 0.03 : 0.028, 0.066).rotateX(0.1).translate(0, 0.136, -0.026);
+  sec = 'hopper'; add('poly', half(false), pbYCyl(0.0135, 0.016, 0.1, 0.12, -0.045)); add('accent', new THREE.TorusGeometry(1, 0.045, 8, 36).rotateX(Math.PI / 2).scale(0.0338, 0.04, 0.0655).rotateX(0.1).translate(0, 0.136, -0.026));
+  P.lid = half(true); return P;
+})();
+const PB_PART_COL = { alu: 0x25272b, bright: 0x9a9da2, poly: 0x141416, rubber: 0x0b0b0c, hole: 0x030303, white: 0xe8e8e8, red: 0xd02020, tank: 0x1c1e22, accent: 0x3a3e46, gold: 0xe0a830 };
+// what each paint gun is made of: { parts, tint (the piece in your paint colour), hop (hopper size, 0 = none), muzzle }
+const pbModelOf = (() => { const done = {}; return (id) => done[id] ||= build(id);
+  function build(id) {
+    const Y = 0.045, C = [0, 0.104, -0.045], use = (...secs) => pbGunParts.filter(p => secs.includes(p[2])).map(([g, m]) => [g, m]);
+    const big = (g, k) => g.clone().translate(-C[0], -C[1], -C[2]).scale(k, k, k).translate(...C);
+    let parts, tint = pbGunParts.lid, hop = 1, muzzle = -0.41; const add = (m, ...g) => g.forEach(x => parts.push([x, m]));
+    const bore = (r, x, y, z) => { const c = new THREE.CircleGeometry(r, 14); c.rotateY(Math.PI); c.translate(x, y, z); return c; };
+    if (id === 'pistol') {                    // small: short barrel, paint magazine in front of the trigger, no hopper and no tank
+      parts = use('body'); hop = 0; muzzle = -0.235;
+      add('alu', pbCyl(0.0165, 0.0155, -0.118, -0.2, Y)); add('bright', pbCyl(0.0128, 0.0128, -0.2, -0.23, Y)); add('hole', bore(0.009, 0, Y, -0.2305));
+      for (let i = 0; i < 4; i++) add('accent', pbCyl(0.0172, 0.0172, -0.128 - i * 0.017, -0.135 - i * 0.017, Y));
+      add('alu', new THREE.BoxGeometry(0.03, 0.02, 0.05).translate(0, 0.014, -0.088), new THREE.BoxGeometry(0.02, 0.01, 0.07).translate(0, 0.077, -0.01)); add('bright', new THREE.BoxGeometry(0.004, 0.01, 0.006).translate(0, 0.078, -0.105));
+      add('tank', pbCyl(0.009, 0.009, 0.0, 0.055, -0.092)); add('bright', pbCyl(0.0105, 0.0105, 0.055, 0.064, -0.092));      // little air cartridge under the grip
+      tint = gunProfile([[-0.106, 0.008], [-0.07, 0.008], [-0.074, -0.085], [-0.082, -0.092], [-0.112, -0.09], [-0.114, -0.08]], 0.024, null, 0.005);
+    } else if (id === 'scatter') {            // three fat barrels in a shroud with a wide mouth
+      parts = use('body', 'feed', 'reg', 'tank', 'hopper'); muzzle = -0.385;
+      for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * 2.094, x = Math.cos(a) * 0.015, y = Y + Math.sin(a) * 0.015; add('alu', pbCyl(0.0132, 0.0132, -0.115, -0.375, y, x)); add('hole', bore(0.0102, x, y, -0.3755)); }
+      add('bright', pbCyl(0.0325, 0.0325, -0.116, -0.14, Y, 0, 24)); for (const z of [-0.225, -0.31]) add('accent', pbCyl(0.0315, 0.0315, z, z - 0.018, Y, 0, 24));
+      add('poly', new THREE.CylinderGeometry(0.036, 0.03, 0.04, 24, 1, true).rotateX(-Math.PI / 2).translate(0, Y, -0.362), new THREE.CylinderGeometry(0.0335, 0.0275, 0.04, 24, 1, true).scale(-1, 1, 1).rotateX(-Math.PI / 2).translate(0, Y, -0.362), new THREE.TorusGeometry(0.0348, 0.0018, 6, 28).translate(0, Y, -0.382));
+    } else if (id === 'sniper') {             // very long barrel, scope on top, paint magazine below, the tank is the stock
+      parts = use('body', 'tank'); hop = 0; muzzle = -0.72;
+      add('alu', pbCyl(0.0135, 0.0115, -0.118, -0.56, Y), pbCyl(0.0185, 0.0185, -0.56, -0.71, Y, 0, 20)); add('hole', bore(0.0098, 0, Y, -0.7105)); for (const z of [-0.565, -0.7]) add('accent', pbCyl(0.0192, 0.0192, z, z - 0.008, Y, 0, 20));
+      for (let i = 0; i < 6; i++) for (const x of [-0.0178, 0.0178]) add('hole', new THREE.BoxGeometry(0.002, 0.006, 0.012).translate(x, Y, -0.588 - i * 0.02));
+      add('poly', gunProfile([[-0.33, 0.034], [-0.118, 0.034], [-0.118, 0.006], [-0.31, 0.012], [-0.332, 0.022]], 0.036, null, 0.007));
+      const S = 0.108; for (const z of [-0.06, 0.03]) add('alu', new THREE.BoxGeometry(0.018, 0.03, 0.014).translate(0, 0.084, z), new THREE.TorusGeometry(0.0155, 0.0035, 6, 20).translate(0, S, z));
+      add('alu', pbCyl(0.0138, 0.0138, 0.07, -0.11, S), pbCyl(0.0138, 0.022, -0.11, -0.14, S, 0, 22), pbCyl(0.022, 0.022, -0.14, -0.18, S, 0, 22), pbCyl(0.019, 0.0138, 0.09, 0.07, S), pbCyl(0.019, 0.019, 0.13, 0.09, S)); add('accent', pbCyl(0.0226, 0.0226, -0.17, -0.176, S, 0, 22), pbYCyl(0.008, 0.008, S + 0.012, S + 0.028, -0.015));
+      add('hole', bore(0.02, 0, S, -0.1805), new THREE.CircleGeometry(0.017, 18).translate(0, S, 0.1305));
+      tint = gunProfile([[-0.112, 0.01], [-0.066, 0.01], [-0.07, -0.062], [-0.116, -0.062]], 0.027, null, 0.005);
+    } else if (id === 'gatling') {            // six barrels, a giant hopper and two air tanks
+      parts = use('body', 'feed', 'reg'); hop = 1.45; muzzle = -0.47;
+      for (const x of [-0.034, 0.034]) for (const [g, m] of use('tank')) if (m !== 'rubber') parts.push([g.clone().translate(x, 0, 0), m]);
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3, x = Math.cos(a) * 0.025, y = Y + Math.sin(a) * 0.025; add(k % 2 ? 'alu' : 'bright', pbCyl(0.0108, 0.0108, -0.13, -0.46, y, x, 14)); add('hole', bore(0.0082, x, y, -0.4605)); }
+      add('alu', pbCyl(0.042, 0.042, -0.112, -0.165, Y, 0, 26)); for (const z of [-0.25, -0.35, -0.435]) add('accent', pbCyl(0.0385, 0.0385, z, z - 0.012, Y, 0, 26)); add('bright', pbCyl(0.0435, 0.0435, -0.132, -0.14, Y, 0, 26));
+      for (const [g, m] of use('hopper')) parts.push([big(g, hop), m]); tint = big(pbGunParts.lid, hop);
+    } else if (id === 'blaster') {            // standard body with a fat ringed barrel
+      parts = use('body', 'feed', 'reg', 'tank', 'hopper'); muzzle = -0.36;
+      add('poly', pbCyl(0.02, 0.018, -0.118, -0.34, Y, 0, 20)); for (let i = 0; i < 5; i++) add('accent', pbCyl(0.0212, 0.0212, -0.14 - i * 0.042, -0.15 - i * 0.042, Y, 0, 20)); add('bright', pbCyl(0.0195, 0.0195, -0.34, -0.352, Y, 0, 20)); add('hole', bore(0.012, 0, Y, -0.3525));
+    } else if (id === 'double' || id === 'turbo') {      // two barrels side by side; the turbo has longer ones with cooling fins and a bigger hopper
+      const T = id === 'turbo', e = T ? -0.46 : -0.37; muzzle = e - 0.01; hop = T ? 1.25 : 1; parts = use('body', 'feed', 'reg', 'tank'); for (const [g, m] of use('hopper')) parts.push([big(g, hop), m]); tint = big(pbGunParts.lid, hop);
+      for (const x of [-0.0155, 0.0155]) { add('alu', pbCyl(0.0135, 0.0125, -0.115, e, Y, x)); add('bright', pbCyl(0.0145, 0.0145, e + 0.012, e, Y, x)); add('hole', bore(0.0098, x, Y, e - 0.0005)); }
+      add('accent', new THREE.BoxGeometry(0.06, 0.034, 0.03).translate(0, Y, -0.13), new THREE.BoxGeometry(0.058, 0.012, 0.014).translate(0, Y, e + 0.06));
+      if (T) { for (let i = 0; i < 9; i++) add(i % 3 ? 'bright' : 'accent', new THREE.BoxGeometry(0.066, 0.038, 0.004).translate(0, Y, -0.17 - i * 0.018)); add('poly', new THREE.BoxGeometry(0.02, 0.016, 0.16).translate(0, Y + 0.024, -0.24)); }
+    } else if (id === 'goldpb') {             // three gold barrels, gold body panels, a giant hopper and a scope
+      muzzle = -0.5; hop = 1.5; const gold = { alu: 'gold', bright: 'gold', accent: 'white' }; parts = use('body', 'feed', 'reg', 'tank').map(([g, m]) => [g, gold[m] || m]);
+      for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * 2.094, x = Math.cos(a) * 0.018, y = Y + Math.sin(a) * 0.018; add('gold', pbCyl(0.0142, 0.0132, -0.115, -0.49, y, x)); add('hole', bore(0.0102, x, y, -0.4905)); }
+      for (const z of [-0.118, -0.24, -0.36, -0.465]) add(z < -0.4 ? 'bright' : 'poly', pbCyl(0.0375, 0.0375, z, z - 0.02, Y, 0, 26)); for (const z of [-0.142, -0.264, -0.384]) add('gold', pbCyl(0.039, 0.039, z, z - 0.006, Y, 0, 26));
+      for (const [g, m] of use('hopper')) parts.push([big(g, hop), m === 'accent' ? 'gold' : m]); tint = big(pbGunParts.lid, hop);
+      add('gold', new THREE.BoxGeometry(0.004, 0.02, 0.008).translate(0, Y + 0.046, -0.47));
+    } else parts = use('barrel', 'body', 'feed', 'reg', 'tank', 'hopper');
+    return { parts, tint, hop, muzzle, geo: null, C };
+  } })();
+const pbGunMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.35 });
+const pbCarbon = canvasTex(64, 64, (g) => { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = (x + y) % 4 < 2 ? 34 : 14; g.fillStyle = `rgb(${v},${v + 1},${v + 3})`; g.fillRect(x * 8, y * 8, 8, 8); g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x * 8, y * 8 + ((x + y) % 4) * 2, 8, 1); } }, [10, 8]);
+const pbHopperMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, roughness: 0.18 });      // your paint: the balls in the hopper
+const pbAccentMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, metalness: 0.85, roughness: 0.3 });     // coloured anodised metal on your marker
+const pbLidMat = new THREE.MeshStandardMaterial({ color: 0xb8c4cc, transparent: true, opacity: 0.32, roughness: 0.03, metalness: 0.4, depthWrite: false });
+// the paintballs you can see in the hopper, stacked from the bottom up: fewer are drawn as you shoot
+const pbLoadGeo = (() => { const pts = [];
+  for (let tries = 0; tries < 6000 && pts.length < 70; tries++) { const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 1.3 - 0.75, Math.random() * 2 - 1); if (v.length() > 0.98) continue; v.multiply(new THREE.Vector3(0.026, 0.024, 0.056)); if (pts.every(q => q.distanceTo(v) > 0.0125)) pts.push(v); }
+  pts.sort((a, b) => a.y - b.y); return mergeGeometries(pts.map(v => new THREE.IcosahedronGeometry(0.0082, 2).translate(v.x, v.y, v.z))).rotateX(0.1).translate(0, 0.139, -0.026); })();
+function pbMakeGun(hopperMat, id = 'std') {             // the simple one, for bots and other players
+  const g = new THREE.Group(), M = pbModelOf(id); M.geo ||= pbMerge(M.parts.map(([x, m]) => [x, PB_PART_COL[m]])); g.add(new THREE.Mesh(M.geo, pbGunMat), new THREE.Mesh(M.tint, hopperMat));
+  const m = new THREE.Object3D(); m.position.set(0, 0.045, M.muzzle); g.add(m); g.userData.muzzle = m; return g;
+}
+function pbMakeMyGun() {                    // yours: real materials and a clear lid
+  const g = new THREE.Group(), M = pbModelOf(profile.marker), by = {}, mats = { alu: gAlu, bright: gBright, poly: gPoly, rubber: gRubber, hole: gHole, gold: gGold, accent: pbAccentMat, tank: new THREE.MeshStandardMaterial({ map: pbCarbon, roughness: 0.22, metalness: 0.2 }), white: new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.5 }), red: new THREE.MeshStandardMaterial({ color: 0xd02020 }) };
+  for (const [geo, m] of M.parts) (by[m] ||= []).push(geo);
+  for (const m in by) g.add(new THREE.Mesh(mergeGeometries(by[m].map(x => { const n = x.index ? x.toNonIndexed() : x.clone(); for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k); return n; })), mats[m]));
+  if (M.hop) { const load = new THREE.Mesh(pbLoadGeo, pbHopperMat), lid = new THREE.Mesh(M.tint, pbLidMat); load.scale.setScalar(M.hop); load.position.set(...M.C).multiplyScalar(1 - M.hop); lid.renderOrder = 3; g.add(load, lid); }
+  else g.add(new THREE.Mesh(M.tint, pbHopperMat));                         // no hopper: a magazine in your paint colour
+  const o = new THREE.Object3D(); o.position.set(0, 0.045, M.muzzle); g.add(o); g.userData.muzzle = o; g.userData.id = profile.marker; return g;
+}
+let pbGunVR = null, pbGunDesk = null;
+function pbSetMarker(id) {                  // take another paint gun, always full
+  profile.marker = id; pbM = PB_MARKERS[id]; saveProfile(); pb.ammo = pbM.mag; pb.reloadT = 0; pb.fireCd = 0.2;
+  if (pbGunVR) pbHoldMarker(); refreshPads();
+}
+function pbHoldMarker() {
+  for (const o of [pbGunVR, pbGunDesk]) if (o) { o.removeFromParent(); o.traverse(m => { if (m.isMesh && m.geometry !== pbLoadGeo && !Object.values(pbModelOf(o.userData.id)).includes(m.geometry)) m.geometry.dispose(); }); }
+  pbGunVR = pbMakeMyGun(); pbGunVR.position.set(0, -0.01, 0.02); pbGunDesk = pbMakeMyGun(); pbGunDesk.position.set(0.17, -0.25, -0.42);
+  pbGunVR.visible = pbGunDesk.visible = false; paws.right.add(pbGunVR); camera.add(pbGunDesk);
+}
+// what everyone wears: a padded jersey in their own colour and paintball goggles
+const pbJerseyTex = canvasTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#26282c'; for (const x of [0, 128]) { g.beginPath(); g.moveTo(x - 20, 0); g.lineTo(x + 20, 0); g.lineTo(x + 12, h); g.lineTo(x - 12, h); g.fill(); } g.beginPath(); g.moveTo(236, 0); g.lineTo(256, 0); g.lineTo(256, h); g.lineTo(244, h); g.fill();
+  g.fillRect(0, 0, w, 7); g.fillRect(0, h - 10, w, 10);
+  for (const x of [64, 192]) { g.fillStyle = 'rgba(0,0,0,0.82)'; g.beginPath(); g.moveTo(x - 26, 26); g.lineTo(x + 26, 26); g.lineTo(x, 60); g.fill(); g.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 0; k < 4; k++) g.fillRect(x - 34, 74 + k * 10, 68, 4); }
+  for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.09})`; g.fillRect(Math.random() * w, Math.random() * h, 1, 2); }
+});
+const pbJerseyGeo = new THREE.LatheGeometry([[0.214, 0.17], [0.226, 0.2], [0.227, 0.3], [0.221, 0.4], [0.204, 0.5], [0.172, 0.6], [0.15, 0.645]].map(([a, y]) => new THREE.Vector2(a, y)), 32).rotateY(Math.PI / 2).scale(1, 1, 0.87);
+const pbVisor = (r, h, a) => new THREE.CylinderGeometry(r * 0.985, r, h, 28, 1, true, -a, a * 2).scale(1, 1, 1.06);
+const pbGogFrame = (() => { const pts = [], R = 0.226, A = 1.02;                                      // a rounded frame that follows the curved lens
+  for (let i = 0; i < 48; i++) { const t = i / 48 * Math.PI * 2, c = Math.cos(t), q = Math.sin(t), a = Math.sign(c) * Math.abs(c) ** 0.45 * A, y = Math.sign(q) * Math.abs(q) ** 0.6 * 0.052 - (Math.abs(a) < 0.2 && q < 0 ? -0.012 : 0); pts.push(new THREE.Vector3(Math.sin(a) * R, y, Math.cos(a) * R * 1.06)); }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 72, 0.0105, 7, true); })();
+const pbFrameMat = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.6 });
+const pbLensMat = new THREE.MeshStandardMaterial({ color: 0xffa030, transparent: true, opacity: 0.3, roughness: 0.03, metalness: 0.5, side: THREE.DoubleSide, depthWrite: false });
+function pbDress(gph, colMat) {             // returns the pieces so they can be taken off again
+  const j = new THREE.Mesh(pbJerseyGeo, colMat), k = new THREE.Group(); k.position.y = 0.045;
+  const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.219, 0.219, 0.034, 30, 1, true, 0.98, Math.PI * 2 - 1.96), colMat), lens = new THREE.Mesh(pbVisor(0.224, 0.096, 0.98), pbLensMat); lens.renderOrder = 3;
+  k.add(new THREE.Mesh(pbGogFrame, pbFrameMat), lens, strap); gph.head.add(k); gph.group.add(j); return [j, k];
+}
+const pbJerseyMat = () => new THREE.MeshStandardMaterial({ map: pbJerseyTex, roughness: 0.82, side: THREE.DoubleSide });
+// a cheap gopher for far away: same shape, about 700 triangles, all in one batch (the fur colour comes from the instance)
+const pbFarGeo = (() => {
+  const S = (r, sx, sy, sz, x, y, z) => new THREE.SphereGeometry(r, 12, 9).scale(sx, sy, sz).translate(x, y, z), W = 0xffffff, D = 0x222222;
+  const prof = [[0.001, 0], [0.15, 0.05], [0.2, 0.22], [0.2, 0.4], [0.165, 0.58], [0.09, 0.7], [0.001, 0.75]].map(([r, y]) => new THREE.Vector2(r, y));
+  const arm = (x) => { const a = new THREE.Vector3(x * 0.15, 0.6, 0.05), b = new THREE.Vector3(-0.04 + x * 0.05, 0.66, 0.5), d = b.clone().sub(a);
+    return new THREE.CylinderGeometry(0.05, 0.055, d.length(), 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); };
+  const geo = pbMerge([[new THREE.LatheGeometry(prof, 14).scale(1, 1, 0.85), W], [S(0.2, 0.95, 0.85, 1, 0, 0.83, 0.06), W], [S(0.11, 1, 0.8, 1, 0, 0.78, 0.22), W],
+    [new THREE.CylinderGeometry(0.205, 0.21, 0.1, 12, 1, true, -1, 2).translate(0, 0.875, 0.06), 0x2a1c0c], [S(0.022, 1.3, 0.8, 0.8, 0, 0.8, 0.325), D],
+    [new THREE.BoxGeometry(0.032, 0.035, 0.012).translate(0, 0.725, 0.31), 0xffd9a0], [arm(1), W], [arm(-1), W],
+    [new THREE.BoxGeometry(0.05, 0.07, 0.5).translate(-0.04, 0.72, 0.66), D], [S(0.06, 0.8, 0.8, 1.3, -0.04, 0.82, 0.56), 0x666666]]);
+  return geo.scale(GOPHER_SCALE, GOPHER_SCALE, GOPHER_SCALE);
+})();
+const PB_FURS = [0x6a4526, 0x45433f];
+
+// instanced batches: balloons, strings, paintballs, paint drops, splats, far gophers
+const pbGlow = (m, k) => { m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * ${k.toFixed(2)};`); }; return m; };   // a little glow in the paint's own colour, so it shows at night
+const pbGroup = new THREE.Group(); pbGroup.visible = false; pbGroup.userData.creature = true; arena.add(pbGroup);
+function pbBatch(geo, mat, n) { const im = new THREE.InstancedMesh(geo, mat, n); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.count = 0; im.frustumCulled = false; im.castShadow = false; pbGroup.add(im); return im; }
+const pbBalloonGeo = (() => {                // teardrop rubber balloon with a neck, a knot and a rolled lip
+  const R = PB_R * 0.92, prof = []; for (let i = 0; i <= 26; i++) { const a = i / 26 * Math.PI * 0.93, y = Math.cos(a), k = y < 0 ? 1 - 0.2 * y * y : 1; prof.push([Math.max(0.0005, Math.sin(a) * R * k), y * R * (y < 0 ? 1.24 : 1.04)]); }
+  prof.push([0.012, -R * 1.255], [0.007, -R * 1.29], [0.0095, -R * 1.32], [0.006, -R * 1.35], [0.016, -R * 1.43], [0.018, -R * 1.45], [0.001, -R * 1.42]);
+  return new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 26); })();
+// thin rubber: sunlight glows through the far side, the edges look deeper in colour, and the sky mirrors on top
+const pbRubber = new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 0 });
+pbRubber.onBeforeCompile = (sh) => { sh.uniforms.pbSun = pbSunView;
+  sh.fragmentShader = 'uniform vec3 pbSun;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    float pbF = 1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
+    vec3 pbC = diffuseColor.rgb;
+    totalEmissiveRadiance += pbC * (0.16 + 0.34 * pow(max(dot(-normalize(vNormal), pbSun) * 0.5 + 0.5, 0.0), 2.0)) * (1.0 - 0.55 * pbF * pbF);
+    diffuseColor.rgb = mix(pbC, pbC * pbC, 0.75 * pbF);`); };
+const pbSunView = { value: new THREE.Vector3(0, 1, 0) };
+const pbBalloons = pbBatch(pbBalloonGeo, pbRubber, PB_MAX * 2);
+const pbStringGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => new THREE.Vector3(Math.sin(i * 1.5) * 0.011 * Math.sin(i / 8 * Math.PI), i / 8, Math.cos(i * 1.9) * 0.009 * Math.sin(i / 8 * Math.PI)))), 20, 0.0021, 4);
+const pbStrings = pbBatch(pbStringGeo, new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.7 }), PB_MAX * 2);
+const pbBallMesh = pbBatch(new THREE.SphereGeometry(0.019, 12, 8), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.15 }), 0.3), 200);
+const pbDropMesh = pbBatch(new THREE.SphereGeometry(0.009, 7, 5), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.1 }), 0.15), 260);
+const pbFar = pbBatch(pbFarGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), PB_MAX);
+// paint splats: 4 shapes in one picture (2 round ones, 2 with runs dripping down). Drawn once as colour and once as height,
+// so the paint is thick, wet and rounded at the edges.
+function pbPaintSplat(g, S, seed, drip, height) {
+  const R = seeded(seed), c = S / 2, cy = drip ? S * 0.36 : c, base = S * (drip ? 0.15 : 0.18);
+  const dot = (x, y, a, b = a, rot = 0) => { if (x < a + 3 || y < b + 3 || x > S - a - 3 || y > S - b - 3) return; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, 7); g.fill(); };
+  const n = 11 + (R() * 5 | 0), arms = Array.from({ length: n }, (_, i) => [(i + R() * 0.9) / n * 6.283, 0.15 + R() * R() * 1.2]);
+  g.beginPath(); for (let i = 0; i <= 140; i++) { const a = i / 140 * 6.283; let r = base * (0.86 + 0.09 * Math.sin(a * 3 + seed) + 0.05 * Math.sin(a * 5 + seed * 2) + 0.03 * Math.sin(a * 11 + seed)); for (const [b, l] of arms) { const d = Math.atan2(Math.sin(a - b), Math.cos(a - b)); r += base * l * 0.6 * Math.exp(-d * d * 190); } g.lineTo(c + Math.cos(a) * r, cy + Math.sin(a) * r); } g.fill();
+  for (const [a, l] of arms) { const e = base * (1.25 + l * 0.75); dot(c + Math.cos(a) * e, cy + Math.sin(a) * e, base * (0.05 + R() * 0.08), base * 0.06, a); if (R() < 0.7) dot(c + Math.cos(a) * e * 1.22, cy + Math.sin(a) * e * 1.22, base * 0.1, base * 0.035, a); }
+  for (let i = 0; i < 46; i++) { const a = R() * 6.283, d = base * (1.15 + R() * R() * 1.9); dot(c + Math.cos(a) * d, cy + Math.sin(a) * d, S * (0.002 + R() * 0.007), S * (0.002 + R() * 0.005), a); }
+  if (drip) for (let i = 0; i < 5; i++) { const x = c + (i - 2) * base * 0.42 + (R() - 0.5) * base * 0.3, len = S * (0.1 + R() * 0.34), w = S * (0.007 + R() * 0.008); g.fillRect(x - w / 2, cy + base * 0.4, w, len); dot(x, cy + base * 0.4 + len, w * 0.85, w * 1.25); }
+}
+const pbAtlas = (g, w, height) => { for (let i = 0; i < 4; i++) { const S = w / 2; g.save(); g.translate((i % 2) * S, (i >> 1) * S); g.beginPath(); g.rect(0, 0, S, S); g.clip(); g.fillStyle = '#fff'; pbPaintSplat(g, S, 31 + i * 17, i > 1, height); g.restore(); } };
+const pbSplatTex = canvasTex(1024, 1024, (g, w) => pbAtlas(g, w, false));
+const pbSplatNor = normalFrom(512, (g, w, h) => { const c = document.createElement('canvas'); c.width = c.height = w; pbAtlas(c.getContext('2d'), w, true); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); for (const [b, a] of [[1, 0.35], [3, 0.35], [7, 0.4]]) { g.filter = `blur(${b}px)`; g.globalAlpha = a; g.drawImage(c, 0, 0); } g.filter = 'none'; g.globalAlpha = 1; }, null, 5);
+function pbSplatBatch(geo, n, glow, extra) {     // each splat picks one of the 4 shapes
+  const mat = pbGlow(new THREE.MeshStandardMaterial({ map: pbSplatTex, normalMap: pbSplatNor, normalScale: new THREE.Vector2(1, 1), transparent: true, alphaTest: 0.05, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, ...extra }), glow), base = mat.onBeforeCompile;
+  mat.onBeforeCompile = (s) => { base(s); s.vertexShader = 'attribute float aShape;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vec2 pbO = vec2(mod(aShape, 2.0), 1.0 - floor(aShape / 2.0)) * 0.5; vMapUv = vMapUv * 0.5 + pbO; vNormalMapUv = vNormalMapUv * 0.5 + pbO;'); };
+  mat.customProgramCacheKey = () => 'pbSplat' + glow; geo.setAttribute('aShape', new THREE.InstancedBufferAttribute(new Float32Array(n), 1)); return pbBatch(geo, mat, n);
+}
+const PB_SPLATS = 260, PB_OLD = 420, PB_MARKS = 100;
+const pbSplats = pbSplatBatch(new THREE.PlaneGeometry(1, 1), PB_SPLATS, 0.06, { roughness: 0.1 });
+const pbOldSplats = pbSplatBatch(new THREE.PlaneGeometry(1, 1), PB_OLD, 0, { roughness: 0.85, opacity: 0.8 });      // dried paint from other days
+const pbMarkGeo = (() => { const g = new THREE.PlaneGeometry(0.25, 0.25, 8, 8), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, -(p.getX(i) ** 2 + p.getY(i) ** 2 * 0.3) / 0.3); g.computeVertexNormals(); return g; })();
+const pbMarks = pbSplatBatch(pbMarkGeo, PB_MARKS, 0.06, { roughness: 0.15 });                                        // paint on gophers, bent round their bodies
+// torn bits of rubber when a balloon pops
+const pbShredMesh = pbBatch((() => { const g = new THREE.PlaneGeometry(0.06, 0.035, 4, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setXYZ(i, x, y * (1 - Math.abs(x) * 12) + Math.sin(x * 200) * 0.004, x * x * 12); } g.computeVertexNormals(); return g; })(), pbGlow(new THREE.MeshStandardMaterial({ roughness: 0.2, side: THREE.DoubleSide }), 0.15), 80);
+const pbShreds = Array.from({ length: 80 }, () => ({ t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, col: 0 })); let pbShredNext = 0;
+const pbShade = pbBatch(blobGeo, blobShadowMat, PB_MAX), pbFarWear = pbBatch(mergeGeometries([pbJerseyGeo.clone().toNonIndexed(), new THREE.CylinderGeometry(0.2, 0.2, 0.04, 14, 1, true).translate(0, 0.875, 0.05).toNonIndexed()]).scale(GOPHER_SCALE, GOPHER_SCALE, GOPHER_SCALE), pbJerseyMat(), PB_MAX);
+let pbSplatNext = 0;
+const pbMate = textPlane('YOUR TEAMMATE', 0.8, 0.15, '#fff', 'rgba(0,0,0,0.45)', 56); pbMate.material.depthTest = false; pbMate.material.fog = false; pbMate.renderOrder = 8; pbMate.visible = false; pbGroup.add(pbMate);
+
+// ----- sounds -----
+const pbShotBuf = gunSynth(0.16, (t, w, br) => w * Math.exp(-t * 70) * 0.7 + Math.sin(6.283 * (190 - t * 500) * t) * Math.exp(-t * 38) + br * 5 * Math.exp(-t * 30));
+const pbPopBuf = gunSynth(0.22, (t, w, br) => (t < 0.004 ? w * 1.6 : w * Math.exp(-t * 55)) + br * 9 * Math.exp(-t * 26));
+const pbSplatBuf = gunSynth(0.14, (t, w, br) => br * 8 * Math.exp(-t * 32) + w * 0.25 * Math.exp(-t * 60));
+function pbSound(buf, at, vol, rate = 1) { if (at.distanceToSquared(headPos) < 26 * 26) playAt(buf, at, vol, rate * (0.93 + Math.random() * 0.14)); }
+
+// ----- paint -----
+const _pbM = new THREE.Matrix4(), _pbP = new THREE.Vector3(), _pbQ = new THREE.Quaternion(), _pbS = new THREE.Vector3(), _pbC = new THREE.Color(), _pbUpV = new THREE.Vector3(0, 1, 0), _pbZ = new THREE.Vector3(0, 0, 1);
+function pbPut(im, i, p, q, s, col) { im.setMatrixAt(i, _pbM.compose(p, q, s)); if (col !== undefined) im.setColorAt(i, _pbC.set(col)); }
+function pbFlush(im, n) { im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+const PB_NOROT = new THREE.Quaternion();
+const pbBalls = Array.from({ length: 200 }, () => ({ on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), t: 0, by: null, det: false, col: 0 })); let pbBallNext = 0;
+const pbDrops = Array.from({ length: 260 }, () => ({ t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1, col: 0 })); let pbDropNext = 0;
+function pbBurst(at, col, n, speed) {
+  for (let i = 0; i < n; i++) { const d = pbDrops[pbDropNext]; pbDropNext = (pbDropNext + 1) % pbDrops.length;
+    d.p.copy(at); d.v.set(Math.random() - 0.5, Math.random() * 0.8 - 0.2, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8)); d.t = 0.45 + Math.random() * 0.35; d.s = 0.35 + Math.random() ** 3 * 1.6; d.col = col; }
+}
+function pbTear(at, col) {                  // the balloon rips: rubber bits fly off
+  for (let i = 0; i < 9; i++) { const d = pbShreds[pbShredNext]; pbShredNext = (pbShredNext + 1) % pbShreds.length; d.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize(); d.p.copy(at).addScaledVector(d.v, PB_R * 0.7); d.v.multiplyScalar(1.5 + Math.random() * 2.5);
+    d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); d.w.set(Math.random() * 20 - 10, Math.random() * 20 - 10, Math.random() * 20 - 10); d.s = 0.5 + Math.random(); d.t = 1.6 + Math.random(); d.col = col; }
+}
+function pbStick(im, i, at, n, col, size, up) {    // lay a splat flat on a surface; on walls the runs hang straight down
+  const wall = Math.abs(n.y) < 0.7, shape = wall && Math.random() < 0.65 ? 2 + (Math.random() * 2 | 0) : Math.random() * 2 | 0;
+  if (wall) { const x = new THREE.Vector3().crossVectors(_pbUpV, n).normalize(); _pbQ.setFromRotationMatrix(_pbM.makeBasis(x, new THREE.Vector3().crossVectors(n, x), n)); if (shape < 2) _pbQ.multiply(new THREE.Quaternion().setFromAxisAngle(_pbZ, Math.random() * 6.283)); }
+  else _pbQ.setFromUnitVectors(_pbZ, n).multiply(new THREE.Quaternion().setFromAxisAngle(_pbZ, Math.random() * 6.283));
+  pbPut(im, i, _pbP.copy(at).addScaledVector(n, up), _pbQ, _pbS.setScalar(size), col); im.geometry.attributes.aShape.setX(i, shape); im.geometry.attributes.aShape.needsUpdate = true;
+}
+function pbSplat(at, n, col, size) {
+  const i = pbSplatNext; pbSplatNext = (pbSplatNext + 1) % PB_SPLATS;
+  pbStick(pbSplats, i, at, n, col, size * 2.1, 0.006 + (i % 20) * 0.0002); pbFlush(pbSplats, Math.max(pbSplats.count, i + 1));
+}
+function pbUseField() {                     // the field has been played on: dried, faded paint all over the cover
+  if (pbOldSplats.count) return; const o = new THREE.Vector3(), d = new THREE.Vector3(), grey = new THREE.Color(0x8a8478); let n = 0;
+  for (let k = 0; k < 2500 && n < PB_OLD; k++) {
+    const x = Math.floor(Math.random() * NAVW), z = Math.floor(Math.random() * NAVD); if (navBlocked(x, z)) continue;
+    o.set(AX0 + x + 0.5, 0.4 + Math.random() * 1.1, AZ0 + z + 0.5); d.set(Math.random() - 0.5, (Math.random() - 0.55) * 0.3, Math.random() - 0.5).normalize(); if (!pbWorld(o, d, 14) || pbHit.t < 0.5 || (pbHit.n.y > 0.5 && Math.random() < 0.6)) continue;
+    pbStick(pbOldSplats, n++, o.addScaledVector(d, pbHit.t), pbHit.n, _pbC.set(PB_COLS[Math.random() * 10 | 0][1]).lerp(grey, 0.3 + Math.random() * 0.35).getHex(), 0.28 + Math.random() * 0.25, 0.004);
+  }
+  pbFlush(pbOldSplats, n);
+}
+function pbMark(f, at, col) {               // paint on a gopher's jersey or head, remembered in the gopher's own space
+  if (f.me) return; const x = at.x - f.pos.x, z = at.z - f.pos.z, a = Math.atan2(x, z) - f.yaw, y = at.y - f.pos.y, head = y > 0.54;
+  const r = head ? 0.17 : y > 0.4 ? 0.145 : 0.172, n = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+  f.marks.push({ p: new THREE.Vector3(n.x * r, Math.max(0.17, Math.min(0.72, y)), n.z * r * (head ? 1 : 0.88) + (head ? 0.03 : 0)), q: new THREE.Quaternion().setFromUnitVectors(_pbZ, n), col, shape: Math.random() * 4 | 0 }); if (f.marks.length > 5) f.marks.shift();
+}
+// nearest solid thing along a straight line; fills pbHit (no garbage: 20 players shoot a lot)
+const pbHit = { t: 0, n: new THREE.Vector3() };
+function pbWorld(o, d, len) {
+  let best = len, ax = -1, sg = 0;
+  const ix = 1 / (Math.abs(d.x) < 1e-9 ? 1e-9 : d.x), iy = 1 / (Math.abs(d.y) < 1e-9 ? 1e-9 : d.y), iz = 1 / (Math.abs(d.z) < 1e-9 ? 1e-9 : d.z);
+  for (const b of arenaCover) {
+    let x0 = (b[0] - o.x) * ix, x1 = (b[1] - o.x) * ix; if (x0 > x1) { const s = x0; x0 = x1; x1 = s; } if (x0 >= best || x1 < 0) continue;
+    let z0 = (b[2] - o.z) * iz, z1 = (b[3] - o.z) * iz; if (z0 > z1) { const s = z0; z0 = z1; z1 = s; } if (z0 >= best || z1 < 0) continue;
+    let y0 = ((b[5] || 0) - o.y) * iy, y1 = (b[4] - o.y) * iy; if (y0 > y1) { const s = y0; y0 = y1; y1 = s; }
+    const a = Math.max(x0, y0, z0), z = Math.min(x1, y1, z1); if (a > z || z < 0 || a >= best) continue;
+    best = Math.max(0, a); ax = a === x0 ? 0 : a === y0 ? 1 : 2;
+  }
+  if (d.y < 0 && -o.y * iy < best) { best = Math.max(0, -o.y * iy); ax = 1; }
+  let t = ((d.x > 0 ? AX1 : AX0) - o.x) * ix; if (t < best) { best = Math.max(0, t); ax = 0; }
+  t = ((d.z > 0 ? AZ1 : AZ0) - o.z) * iz; if (t < best) { best = Math.max(0, t); ax = 2; }
+  pbHit.t = best; sg = ax === 0 ? -Math.sign(d.x) : ax === 1 ? -Math.sign(d.y) : -Math.sign(d.z);
+  pbHit.n.set(ax === 0 ? sg : 0, ax === 1 ? sg : 0, ax === 2 ? sg : 0); return best < len;
+}
+// where balloon b of fighter f floats right now
+function pbBalloonAt(f, b, out) {
+  const t = timer.getElapsed(), s = b ? 1 : -1, w = t * 1.7 + f.sway + b * 2;
+  return out.set(f.pos.x + f.lagX + Math.cos(f.yaw) * s * PB_SIDE + Math.sin(w) * 0.03, f.top + PB_UP + b * 0.05 + Math.sin(w * 1.3) * 0.025, f.pos.z + f.lagZ - Math.sin(f.yaw) * s * PB_SIDE + Math.cos(w * 0.8) * 0.03);
+}
+function pbLaunch(by, o, v, det) {
+  const b = pbBalls[pbBallNext]; pbBallNext = (pbBallNext + 1) % pbBalls.length;
+  b.on = true; b.p.copy(o); b.v.copy(v); b.t = 2.4; b.by = by; b.det = det; b.col = by ? pbCol(by) : 0xffffff;
+  if (det && pbNetOn() && pb.shots.length < 60) pb.shots.push([by.id, ...[o.x, o.y, o.z].map(n => Math.round(n * 100) / 100), ...[v.x, v.y, v.z].map(n => Math.round(n * 10) / 10)]);
+}
+const _pbD = new THREE.Vector3(), _pbB = new THREE.Vector3();
+function pbUpdateBalls(dt) {
+  let n = 0;
+  for (const b of pbBalls) {
+    if (!b.on) continue;
+    b.t -= dt; b.v.y -= PB_GRAV * dt; const len = b.v.length() * dt; _pbD.copy(b.v).normalize();
+    const wall = pbWorld(b.p, _pbD, len); let best = pbHit.t, who = null, which = -1;
+    if (b.by) for (const f of pb.f) {
+      if (f.out || f.team === b.by.team || Math.abs(f.pos.x - b.p.x) > 2.5 + len || Math.abs(f.pos.z - b.p.z) > 2.5 + len) continue;
+      for (let k = 0; k < 2; k++) if (f.up[k]) { const t = raySphere(b.p, _pbD, pbBalloonAt(f, k, _pbB), PB_R + 0.02); if (t < best) { best = t; who = f; which = k; } }
+      _pbB.set(f.pos.x, f.top - 0.42, f.pos.z); let t = raySphere(b.p, _pbD, _pbB, 0.22); if (t < best) { best = t; who = f; which = -1; }
+      _pbB.y = f.top - 0.13; t = raySphere(b.p, _pbD, _pbB, 0.15); if (t < best) { best = t; who = f; which = -1; }
+    }
+    b.p.addScaledVector(_pbD, best);
+    if (who) {
+      b.on = false; pbBurst(b.p, b.col, 9, 2.2); if (which < 0) pbMark(who, b.p, b.col); if (b.p.distanceToSquared(headPos) < 100) puff(b.p, _pbB.set(0, 0.2, 0), b.col, 0.04, 0.3, 0.4, 0.35); pbSound(pbSplatBuf, b.p, 0.6);
+      if (which >= 0 && b.det && pb.phase === 'fight') pbTryPop(who, which, b.by);
+      else if (which < 0 && who.me && b.det) for (const c of Object.values(controllers)) c?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.25, 30);   // just paint on your fur
+      continue;
+    }
+    if (wall) { b.on = false; pbSplat(b.p, pbHit.n, b.col, 0.22 + Math.random() * 0.14); pbBurst(b.p, b.col, 7, 1.7); if (b.p.distanceToSquared(headPos) < 100) puff(b.p, _pbB.copy(pbHit.n).multiplyScalar(0.4), b.col, 0.04, 0.28, 0.35, 0.3); pbSound(pbSplatBuf, b.p, 0.35); continue; }
+    if (b.t <= 0) { b.on = false; continue; }
+    pbPut(pbBallMesh, n++, b.p, _pbQ.setFromUnitVectors(_pbZ, _pbD), _pbS.set(0.95, 0.95, 2.4), b.col);      // stretched a little, like a photo of something fast
+  }
+  pbFlush(pbBallMesh, n); n = 0;
+  for (const d of pbDrops) if (d.t > 0) { d.t -= dt; d.v.y -= 9 * dt; d.p.addScaledVector(d.v, dt); if (d.p.y < 0.01) d.t = 0; else { const k = d.s * Math.min(1, d.t * 5); pbPut(pbDropMesh, n++, d.p, _pbQ.setFromUnitVectors(_pbZ, _pbD.copy(d.v).normalize()), _pbS.set(k, k, k * (1 + d.v.length() * 0.35)), d.col); } }
+  pbFlush(pbDropMesh, n); n = 0;
+  for (const d of pbShreds) if (d.t > 0) { d.t -= dt; if (d.p.y > 0.02) { d.v.multiplyScalar(Math.max(0, 1 - dt * 2.2)); d.v.y -= 5 * dt; d.p.addScaledVector(d.v, dt); d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt; } else { d.p.y = 0.015; d.r.x = -Math.PI / 2; d.r.y = 0; } pbPut(pbShredMesh, n++, d.p, _pbQ.setFromEuler(d.r), _pbS.setScalar(d.s * Math.min(1, d.t * 3)), d.col); }
+  pbFlush(pbShredMesh, n);
+}
+
+// ----- popping -----
+function pbTryPop(f, b, by) {
+  if (!f.up[b] || f.out) return;
+  if (pbHost()) { pbPop(f, b, by); if (pbNetOn()) netSend({ t: 'ev', k: 'pb', a: 'popped', v: f.id, b, by: by ? by.id : -1, rd: pb.round }); pbCheckEnd(); }
+  else { f.hold = performance.now() + 1200; pbPop(f, b, by); netSend({ t: 'ev', k: 'pb', a: 'pop', v: f.id, b, rd: pb.round }); }
+}
+function pbPop(f, b, by) {
+  if (!f.up[b]) return;
+  const at = pbBalloonAt(f, b, new THREE.Vector3()), col = pbCol(f);
+  f.up[b] = 0; pbTear(at, col); pbBurst(at, by ? pbCol(by) : col, 24, 3.2); if (by) { by.pops++; }
+  if (f.me || by?.me) play(pbPopBuf, 1.2, f.me ? 0.85 : 1.1); else pbSound(pbPopBuf, at, 1.6);
+  for (const sd of f.me ? ['left', 'right'] : by?.me ? ['right'] : []) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(f.me ? 1 : 0.5, f.me ? 160 : 60);
+  if (pbUp(f)) {
+    if (f.me) showMessage(`POP! ${by ? pbName(by) + ' got one' : ''}\n1 balloon left!`, 1.8, '#ffd040');
+    else if (by?.me) showMessage('POP! One more!', 0.9, '#8aff9a');
+    return;
+  }
+  f.out = true; f.goneT = 0.6;
+  pbBurst(at.setY(f.top - 0.3), col, 22, 2.6); if (!f.me) pbSplat(_pbB.set(f.pos.x, f.pos.y, f.pos.z), _pbUpV, col, 1.1);
+  if (f.me) showMessage(`YOU'RE OUT!\n${by ? `${pbName(by)} popped you` : ''}\nWalk around and watch`, 3.5, '#ff8a6a');
+  else if (by?.me) showMessage(`You got ${pbName(f)} OUT!`, 1.5, '#8aff9a');
+  else if (pb.me && f.team === pb.me.team && !pb.me.out) showMessage('Your teammate is out!\nIt\'s all on you', 2, '#ffd040');
+}
+const pbTeamsLeft = () => new Set(pb.f.filter(f => !f.out).map(f => f.team));
+function pbCheckEnd() {
+  if (pb.phase !== 'fight' || !pbHost()) return;
+  const left = pbTeamsLeft(); if (left.size <= 1) pbWin(left.size ? [...left][0] : -1);
+}
+function pbWin(team) {
+  pb.phase = 'won'; pb.timer = 8; pb.winner = team;
+  const mine = pb.me && pb.me.team === team, T = PB_COLS[Math.max(0, team) % PB_COLS.length][0], solo = pb.f.find(f => f.team === team);
+  if (mine) pb.wins++;
+  showMessage(team < 0 ? 'TIME!\nIt\'s a tie' : mine ? `YOU${pb.kind === 'duo' ? 'R TEAM' : ''} WIN${pb.kind === 'duo' ? 'S' : ''}!\n${pb.me.pops} balloon${pb.me.pops === 1 ? '' : 's'} popped${payWin()}` : pb.kind === 'duo' ? `${T} TEAM WINS` : `${solo ? pbName(solo) : T} wins!`, 5, mine ? '#8aff9a' : '#ffd040');
+  play(chimeBuf, 1.2, mine ? 1 : 0.6); pbDrawBoard();
+}
+function pbTimeUp() {                       // time ran out: most balloons left wins
+  const sum = new Map(); for (const f of pb.f) sum.set(f.team, (sum.get(f.team) || 0) + (f.out ? 0 : pbUp(f)));
+  const top = Math.max(...sum.values()), best = [...sum].filter(([, n]) => n === top); pbWin(best.length === 1 ? best[0][0] : -1);
+}
+
+// ----- rounds -----
+function pbFighter(id, team, bot) {
+  return { id, team, bot, me: false, up: [1, 1], out: false, pops: 0, pos: new THREE.Vector3(), yaw: 0, top: PB_TOP, sway: Math.random() * 6, fur: Math.random() < 0.5 ? 0 : 1, goneT: 0, hold: 0, net: null, model: null,
+    path: [], pathT: Math.random(), lookT: Math.random() * 0.2, target: null, sees: false, seeT: 0, strafe: 1, strafeT: 0, fireCd: Math.random(), ammo: PB_MAG, reloadT: 0, burst: 0, skill: 0.75 + Math.random() * 0.6, gait: Math.random() * 6, moving: 0, marks: [], lagX: 0, lagZ: 0, px: NaN, pz: 0 };
+}
+// spread-out open starting spots, one per team, with room for a teammate beside it
+function pbSpots(teams, per) {
+  const open = []; const seen = new Uint8Array(NAVW * NAVD), q = [];
+  for (let z = 1; z < NAVD - 1 && !q.length; z++) if (!navBlocked(4, z)) q.push(4 + z * NAVW);
+  seen[q[0]] = 1;
+  for (let h = 0; h < q.length; h++) { const c = q[h], x = c % NAVW, z = (c / NAVW) | 0; open.push([x, z]);            // everywhere you can walk to
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, nz = z + dz, n = nx + nz * NAVW; if (nx < 0 || nz < 0 || nx >= NAVW || nz >= NAVD || seen[n] || navBlocked(nx, nz)) continue; seen[n] = 1; q.push(n); } }
+  const isOpen = (x, z) => x >= 0 && z >= 0 && x < NAVW && z < NAVD && !!seen[x + z * NAVW], roomy = open.filter(([x, z]) => isOpen(x + 1, z) && isOpen(x - 1, z) && isOpen(x, z + 1));
+  const picks = [roomy[Math.floor(Math.random() * roomy.length)]];
+  while (picks.length < teams) { let best = null, bd = -1; for (const c of roomy) { let d = Infinity; for (const p of picks) d = Math.min(d, (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2); d *= 0.8 + Math.random() * 0.4; if (d > bd) { bd = d; best = c; } } picks.push(best); }
+  return picks.map(([x, z]) => Array.from({ length: per }, (_, i) => new THREE.Vector3(AX0 + x + 0.5 + i, 0, AZ0 + z + 0.5)));
+}
+function pbNewRound() {                     // host only
+  pb.round++; pb.phase = 'countdown'; pb.timer = PB_READY; pb.winner = -1;
+  const humans = [pbMyId(), ...(pbNetOn() ? [...net.peers.keys()] : [])].slice(0, PB_MAX), per = pb.kind === 'duo' ? 2 : 1;
+  const total = Math.min(PB_MAX, Math.max(pb.size, humans.length + humans.length % per)), spots = pbSpots(total / per, per).sort(() => Math.random() - 0.5);
+  pbClearFighters();
+  for (let i = 0; i < total; i++) {
+    const human = i < humans.length, f = pbFighter(human ? humans[i] : 1e6 + i, Math.floor(i / per), !human);
+    f.me = human && f.id === pbMyId(); f.pos.copy(spots[f.team][i % per]); f.yaw = Math.atan2(ACX - f.pos.x, AMZ - f.pos.z); pb.f.push(f); if (f.me) pb.me = f;
+  }
+  pbRoundStarted(); if (pbNetOn()) netSend(pbState());
+}
+function pbRoundStarted() {                 // everyone: clean paint, go to your spot
+  for (const b of pbBalls) b.on = false; pbSplats.count = 0; pbSplatNext = 0; pb.shots.length = 0;
+  pb.ammo = pbM.mag; pb.reloadT = 0; pb.lodT = 0;
+  const me = pb.me;
+  if (me) {
+    pbHopperMat.color.set(pbCol(me)); pbAccentMat.color.set(pbCol(me)); resetBody(); camera.getWorldPosition(headPos); rig.position.x += me.pos.x - headPos.x; rig.position.z += me.pos.z - headPos.z;
+    if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(ACX, 0, AMZ)); else { yaw = Math.atan2(me.pos.x - ACX, me.pos.z - AMZ); pitch = 0; }
+    showMessage(`Round ${pb.round}: you are ${PB_COLS[me.team % 20][0]}\n${pb.kind === 'duo' ? 'Stick with your teammate.' : 'Everyone is against you.'}\nPop both balloons to get a gopher out`, 4, '#' + new THREE.Color(pbCol(me)).lerp(new THREE.Color(0xffffff), 0.35).getHexString());
+  } else showMessage('A round is going.\nYou join the next one!', 4, '#ffd040');
+  play(rackBuf, 0.7, 1); refreshPads(); pbDrawBoard();
+}
+function pbClearFighters() { for (const f of pb.f) pbFreeModel(f); pb.f = []; pb.me = null; }
+function pbStop() { pbClearFighters(); pb.phase = 'setup'; pb.timer = 0; pb.autoT = 0; for (const b of pbBalls) b.on = false; pbMate.visible = false; refreshPads(); pbDrawBoard(); }
+function pbDayLight() {                     // paintball is played on a sunny day
+  poolLights.forEach(l => { l.intensity = 0; }); gunNight.forEach(o => o.visible = false); ambient.intensity = 1.5; sky.set('day', ACX, AMZ, true, arena, 44); sky.sun.intensity = 4; scene.fog.density = 0.004;
+}
+const pbHelp = () => showMessage(renderer.xr.isPresenting ? `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nPick how many players on the wall,\nthen touch START.\nThe PAINT GUN SHOP is on the left` : `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nZ/X/C/V/B players · Enter start\n3 paint guns you bought · P pick another mode`, 6, '#ffd040');
+function pbEnter(kind) {                    // the arena becomes a paintball server ('ffa' or 'duo')
+  endMatch(); pb.wins = 0; pb.round = 0;
+  pb.on = true; pb.kind = kind; pb.ready = !ONLINE || !net.connected; showWallSet();
+  gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); rooms.gun.boxes = arenaCover; pbGroup.visible = true; pbDayLight(); pbUseField();
+  if (!pbGunVR) pbHoldMarker();
+  pb.ammo = pbM.mag; pb.reloadT = 0; pbSplats.count = 0; pbSplatNext = 0;
+  refreshPads(); pbDrawBoard(); play(chimeBuf, 0.6, 1.4); pbHelp();
+}
+function pbExit() {                         // leaving the arena
+  if (!pb.on) return;
+  pbStop(); pb.on = false; pbGroup.visible = false; if (pbGunVR) pbGunVR.visible = pbGunDesk.visible = false;
+  for (const m of pbModels) m.g.visible = false;
+  gg.barriers = true; barrierMeshes.forEach(m => m.visible = true); showWallSet(); refreshPads(); drawScore();
+  gunNight.forEach(o => o.visible = true);
+}
+const pbOnlyHost = () => { if (pbHost()) return true; showMessage('Only the first player in this room\ncan do that', 2, '#ffd040'); return false; };
+function pbPad(p) {                         // returns true when paintball handled this button
+  if (!pb.on) return false;
+  if (p.kind === 'pbsize') {
+    if (!pbOnlyHost()) return true;
+    if (pb.phase !== 'setup') { showMessage('Quit the round to change players', 2, '#ffd040'); return true; }
+    pb.size = p.id; play(chimeBuf, 0.5, 1.5); refreshPads(); pbDrawBoard(); return true;
+  }
+  if (p.kind === 'pbstart') {
+    if (!pb.ready) { showMessage('Joining a room...', 1.5, '#9cf'); return true; }
+    if (!pbOnlyHost()) return true;
+    if (pb.phase === 'setup') pbNewRound(); else { pbStop(); if (pbNetOn()) netSend(pbState()); placePlayerAtSpawn(); showMessage('Paintball stopped', 2, '#ffd040'); }
+    return true;
+  }
+  return false;
+}
+function pbKey(code) {
+  const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB'].indexOf(code);
+  if (code === 'Digit3') nextShopGun('paint');
+  else if (s >= 0) pbPad({ kind: 'pbsize', id: PB_SIZES[s] }); else if (code === 'Enter') pbPad({ kind: 'pbstart' });
+  else if (code === 'KeyR') pbReload(); else if (code === 'KeyP') { if (pb.phase !== 'setup') showMessage('Press Enter to quit the round first', 2, '#ffd040'); else enterPickRoom(); }
+}
+
+// ----- your marker -----
+function pbReload() { if (pb.reloadT <= 0 && pb.ammo < pbM.mag) { pb.reloadT = pbM.reload; play(RELOAD_BUF.shellIn, 0.8, 0.8); } }
+function pbShoot() {
+  if (!pb.me || pb.me.out || pb.phase !== 'fight' || pb.reloadT > 0 || pb.fireCd > 0) return;
+  if (pb.ammo <= 0) { play(clickBuf, 0.8, 1); pb.fireCd = 0.25; pbReload(); return; }
+  const inVR = renderer.xr.isPresenting, gm = inVR ? pbGunVR : pbGunDesk, o = gm.userData.muzzle.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3();
+  if (inVR) d.set(0, 0, -1).applyQuaternion(gm.getWorldQuaternion(_pbQ));
+  else {                                   // on a computer the ball flies from the barrel to what the crosshair is on
+    camera.getWorldPosition(headPos); camera.getWorldDirection(d); pbWorld(headPos, d, 30); const aim = headPos.clone().addScaledVector(d, Math.max(2, pbHit.t));
+    pbWorld(headPos, _pbD.copy(o).sub(headPos).normalize(), o.distanceTo(headPos)); if (pbHit.t < o.distanceTo(headPos) - 0.01) o.copy(headPos);     // barrel is poking through a wall
+    d.copy(aim).sub(o).normalize();
+  }
+  const rnd = () => (Math.random() - 0.5) * pbM.spread;
+  for (let k = 0; k < pbM.balls; k++) { const v = d.clone(); v.x += rnd(); v.y += rnd(); v.z += rnd(); pbLaunch(pb.me, o, v.normalize().multiplyScalar(pbM.speed), true); }
+  play(pbShotBuf, pbM.balls > 1 ? 1 : 0.7, (pbM.balls > 1 ? 0.6 : pbM.zoom ? 0.75 : 0.95) + Math.random() * 0.1); puff(o, d.clone().multiplyScalar(0.8), 0xffffff, 0.02, 0.12, 0.12, 0.3); pb.recoil = pbM.kick;
+  controllers.right?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.35, 35);
+  pb.ammo--; pb.fireCd = pbM.cd; if (pb.ammo <= 0) pbReload();
+}
+
+// ----- bots -----
+const _pbE = new THREE.Vector3(), _pbT = new THREE.Vector3();
+function pbCanHit(f, o) {                   // can f see one of o's balloons from its gun? leaves the spot in _pbT
+  _pbE.set(f.pos.x, f.pos.y + 0.55, f.pos.z);
+  for (let k = 0; k < 2; k++) if (o.up[k]) { pbBalloonAt(o, k, _pbT); _pbD.copy(_pbT).sub(_pbE); const len = _pbD.length(); _pbD.divideScalar(len); if (!pbWorld(_pbE, _pbD, len)) return true; }
+  return false;
+}
+let pbPathBudget = 0;
+function pbBot(f, dt) {
+  if (f.out || pb.phase !== 'fight') { f.moving = 0; return; }
+  f.lookT -= dt;
+  if (f.lookT <= 0 || (f.target && f.target.out)) {
+    f.lookT = 0.2 + Math.random() * 0.12;
+    const foes = pb.f.filter(o => !o.out && o.team !== f.team).map(o => [o.pos.distanceToSquared(f.pos), o]).sort((a, b) => a[0] - b[0]);
+    f.target = foes[0]?.[1] || null; let sees = false;
+    for (const [d2, o] of foes.slice(0, 4)) if (d2 < 32 * 32 && pbCanHit(f, o)) { f.target = o; sees = true; break; }
+    if (!sees) f.seeT = 0; f.sees = sees;
+  }
+  const T = f.target; if (!T) { f.moving = 0; return; }
+  const mv = _pbB.set(0, 0, 0), dx = T.pos.x - f.pos.x, dz = T.pos.z - f.pos.z, dist = Math.hypot(dx, dz) || 1e-3; let aim = f.yaw;
+  f.fireCd -= dt; if (f.reloadT > 0) { f.reloadT -= dt; if (f.reloadT <= 0) f.ammo = PB_MAG; }
+  if (f.sees && dist < 30) {
+    f.seeT += dt; f.strafeT -= dt; if (f.strafeT <= 0) { f.strafe = Math.random() < 0.5 ? -1 : 1; f.strafeT = 0.5 + Math.random() * 1.1; }
+    const ux = dx / dist, uz = dz / dist, go = dist > 12 ? 0.6 : dist < 4 ? -0.6 : 0; mv.set(-uz * f.strafe * 0.7 + ux * go, 0, ux * f.strafe * 0.7 + uz * go); aim = Math.atan2(dx, dz);
+    if (f.seeT > 0.55 && f.fireCd <= 0 && f.reloadT <= 0 && pb.timer < PB_LIMIT - 3) {      // bots wait 3 seconds, so nobody is out right at the start
+      if (pbCanHit(f, T)) {
+        const o = _pbE.clone(), d = _pbT.clone().sub(o), len = d.length(), fly = len / PB_SPEED, e = (0.068 + (f.moving ? 0.015 : 0)) * f.skill * (T.bot ? 1 : 1.35);     // and aim a bit worse at real players
+        d.y += 0.5 * PB_GRAV * fly * fly; d.normalize(); o.addScaledVector(d, 0.4);
+        d.x += (Math.random() - 0.5) * 2 * e; d.y += (Math.random() - 0.5) * 2 * e; d.z += (Math.random() - 0.5) * 2 * e;
+        pbLaunch(f, o, d.normalize().multiplyScalar(PB_SPEED), true); if (pb.sndT <= 0) { pbSound(pbShotBuf, o, 0.8); pb.sndT = 0.04; }
+        if (--f.ammo <= 0) f.reloadT = PB_RELOAD * 1.3;
+      }
+      f.burst = (f.burst + 1) % 5; f.fireCd = f.burst ? 0.2 + Math.random() * 0.08 : 0.8 + Math.random() * 0.7;
+    }
+  } else {
+    f.pathT -= dt;
+    if ((f.pathT <= 0 || !f.path.length) && pbPathBudget > 0) { pbPathBudget--; f.path = botPath(f.pos, T.pos); if (!f.path.length) f.path = botPath(f.pos, new THREE.Vector3(AX0 + 2 + Math.random() * (NAVW - 4), 0, AZ0 + 2 + Math.random() * (NAVD - 4))); f.pathT = 1.4 + Math.random() * 0.8; }
+    while (f.path.length && Math.hypot(f.path[0].x - f.pos.x, f.path[0].z - f.pos.z) < 0.5) f.path.shift();
+    if (f.path.length) { mv.copy(f.path[0]).sub(f.pos).setY(0).normalize(); aim = Math.atan2(mv.x, mv.z); }
+  }
+  for (const o of pb.f) if (o !== f && !o.out) { const ox = f.pos.x - o.pos.x, oz = f.pos.z - o.pos.z, d2 = ox * ox + oz * oz; if (d2 < 0.64 && d2 > 1e-6) { const d = Math.sqrt(d2); mv.x += ox / d * (0.8 - d) * 2; mv.z += oz / d * (0.8 - d) * 2; } }   // don't stand inside each other
+  f.moving = mv.lengthSq() > 0.01 ? 1 : 0;
+  f.pos.x += mv.x * 2.8 * dt; f.pos.z += mv.z * 2.8 * dt; botCollide(f.pos);
+  let dy = aim - f.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.yaw += dy * Math.min(1, dt * 9);
+}
+
+// ----- drawing everyone -----
+const pbModels = [];
+function pbHoldGun(gph, gun) {              // both arms reach forward to the gun
+  gun.scale.setScalar(1.25); gun.rotation.y = Math.PI; gun.position.set(-0.04, 0.6, 0.56); gph.group.add(gun);
+  for (const [arm, tx, tz] of [[gph.armL, -0.05, 0.6], [gph.armR, -0.02, 0.72]]) { const d = new THREE.Vector3(tx, 0.58, tz).sub(arm.position), len = d.length(); arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.normalize()); arm.scale.set(1, len / ARM_REACH, 1); }
+}
+function pbNewModel() {
+  const gph = makeGopher(), g = gph.group, gun = pbMakeGun(new THREE.MeshStandardMaterial({ roughness: 0.3 })); g.visible = false; arena.add(g);
+  pbHoldGun(gph, gun);
+  const jersey = pbJerseyMat(); pbDress(gph, jersey);
+  pbModels.push({ gph, g, hopper: gun.children[1].material, jersey, fur: 0, f: null });
+}
+function pbFreeModel(f) { if (f.model) { f.model.f = null; f.model.g.visible = false; f.model = null; } }
+const pbPeerShown = (f) => { const p = net.peers.get(f.id); return p && p.pose && p.seen < 5 ? p : null; };
+function pbDraw(dt, t) {
+  camera.getWorldPosition(headPos);
+  if (pbModels.length < PB_NEAR) pbNewModel();                             // one per frame, so starting doesn't freeze the picture
+  pb.lodT -= dt;
+  if (pb.lodT <= 0) {
+    pb.lodT = 0.25; const D = PB_NEAR_D * PB_NEAR_D;
+    const close = pb.f.filter(f => !f.me && (!f.out || f.goneT > 0)).map(f => [f.pos.distanceToSquared(headPos) * (f.model ? 0.8 : 1), f]).filter(([d]) => d < D).sort((a, b) => a[0] - b[0]).slice(0, PB_NEAR).map(([, f]) => f);
+    for (const f of pb.f) { f.close = close.includes(f); if (f.model && !f.close) pbFreeModel(f); }
+    for (const f of close) if (f.bot && !f.model) { const m = pbModels.find(m => !m.f); if (!m) break; m.f = f; f.model = m; m.hopper.color.set(pbCol(f)); m.jersey.color.set(pbCol(f)); if (m.fur !== f.fur) { refur(m.g, f.fur); m.fur = f.fur; } }
+  }
+  pbSunView.value.copy(sky.mat.uniforms.sunDir.value).transformDirection(camera.matrixWorldInverse);
+  let nb = 0, nf = 0, nm = 0;
+  for (const f of pb.f) {
+    if (f.out) f.goneT -= dt;
+    if (!f.me && (!f.out || f.goneT > 0) && (f.bot || pbPeerShown(f))) {
+      f.gait += dt * 11 * f.moving; const s = f.out ? Math.max(0.01, f.goneT / 0.6) : 1, y = f.pos.y + Math.abs(Math.sin(f.gait)) * 0.045 * f.moving + (f.out ? (1 - s) * 0.5 : 0);
+      if (f.model) { const g = f.model.g; g.visible = true; g.position.set(f.pos.x, y, f.pos.z); g.rotation.set(0, f.yaw + (f.out ? (1 - s) * 7 : 0), Math.sin(f.gait) * 0.05 * f.moving); g.scale.setScalar(GOPHER_SCALE * s); }
+      else if (f.bot || !f.close) { _pbP.set(f.pos.x, y, f.pos.z); _pbQ.setFromAxisAngle(_pbUpV, f.yaw); _pbS.setScalar(s); pbPut(pbFarWear, nf, _pbP, _pbQ, _pbS, pbCol(f)); pbPut(pbFar, nf, _pbP, _pbQ, _pbS, PB_FURS[f.bot ? f.fur : (net.peers.get(f.id)?.fur || 0) % 2]); pbPut(pbShade, nf++, _pbP.setY(f.pos.y + 0.012), PB_NOROT, _pbS.setScalar(0.62), 0xffffff); }
+      if (!f.out) for (const m of f.marks) if (nm < PB_MARKS) { _pbQ.setFromAxisAngle(_pbUpV, f.yaw); _pbP.copy(m.p).applyQuaternion(_pbQ); _pbP.x += f.pos.x; _pbP.y += y; _pbP.z += f.pos.z; pbPut(pbMarks, nm, _pbP, _pbQ.multiply(m.q), _pbS.setScalar(1), m.col); pbMarks.geometry.attributes.aShape.setX(nm++, m.shape); }
+    } else if (f.model) pbFreeModel(f);
+    if (f.out || (!f.me && !f.bot && !pbPeerShown(f))) continue;
+    for (let b = 0; b < 2; b++) if (f.up[b]) {                              // the balloons and their strings
+      const at = pbBalloonAt(f, b, _pbB); _pbE.set(f.pos.x, f.top - 0.02, f.pos.z); _pbD.copy(at).sub(_pbE); const far = _pbD.length(), len = Math.max(0.02, far - PB_R * 1.26); _pbQ.setFromUnitVectors(_pbUpV, _pbD.divideScalar(far));   // the string ends right at the knot
+      pbPut(pbStrings, nb, _pbE, _pbQ, _pbS.set(1, len, 1), 0xffffff); pbPut(pbBalloons, nb++, at, _pbQ, _pbS.set(1, 1, 1), pbCol(f));
+    }
+  }
+  pbFlush(pbBalloons, nb); pbFlush(pbStrings, nb); pbFlush(pbFar, nf); pbFlush(pbFarWear, nf); pbFlush(pbShade, nf); pbFlush(pbMarks, nm); pbMarks.geometry.attributes.aShape.needsUpdate = true;
+  const mate = pb.kind === 'duo' && pb.me && pb.f.find(f => f !== pb.me && f.team === pb.me.team && !f.out); pbMate.visible = !!mate;
+  if (mate) { pbMate.position.set(mate.pos.x, mate.top + 0.78, mate.pos.z); pbMate.quaternion.copy(camera.getWorldQuaternion(_pbQ)); pbMate.scale.setScalar(Math.max(1, pbMate.position.distanceTo(headPos) / 7)); }
+}
+// online players in the arena: hidden once they're out, and drawn by the cheap batch when they're far away
+function pbPeerLook(p) {
+  const f = pb.f.find(f => f.id === p.id); if (!f) return;
+  const mk = PB_SHOP.includes(p.pose?.mk) ? p.pose.mk : 'std';
+  if (p.pbGunId !== mk) { p.pbGunId = mk; p.pbGun?.removeFromParent(); p.pbGun = pbMakeGun(new THREE.MeshStandardMaterial({ roughness: 0.3 }), mk); p.pbGun.position.set(0, -0.01, 0.02); p.pawR.add(p.pbGun); }
+  if (!p.pbMat) { p.pbMat = pbJerseyMat(); pbDress(p.gph, p.pbMat); }   // their marker, in their right paw
+  p.pbGun.children[1].material.color.set(pbCol(f)); p.pbMat.color.set(pbCol(f));
+  if (f.out || !f.close) p.g.visible = p.pawL.visible = p.pawR.visible = false;
+}
+
+// ----- signs -----
+function pbDrawBoard() {
+  if (!scoreBoard || !pb.on) return;
+  const { g, c, tex } = scoreBoard, left = pb.f.filter(f => !f.out).length;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(0, 0, c.width, c.height); g.textAlign = 'center';
+  g.font = 'bold 26px sans-serif'; g.fillStyle = '#ddd'; g.fillText(`PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}`, 256, 32);
+  g.font = 'bold 56px sans-serif'; g.fillStyle = '#ffd040';
+  g.fillText(pb.phase === 'setup' ? `${pb.size} PLAYERS` : pb.phase === 'countdown' ? `READY ${Math.max(0, Math.ceil(pb.timer))}` : pb.phase === 'won' ? 'ROUND OVER' : pb.kind === 'duo' ? `${pbTeamsLeft().size} TEAMS LEFT` : `${left} LEFT`, 256, 92); g.textAlign = 'left';
+  if (pb.phase === 'fight') { g.font = '20px sans-serif'; g.fillStyle = '#ddd'; const s = Math.max(0, Math.ceil(pb.timer)); g.fillText(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 12, 118); }
+  tex.needsUpdate = true;
+}
+function pbDrawWrist() {
+  const { g, c, tex } = wrist, me = pb.me;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
+  for (let b = 0; b < 2; b++) { g.beginPath(); g.ellipse(26 + b * 40, 26, 14, 17, 0, 0, 7); g.lineWidth = 2; g.strokeStyle = '#888'; g.stroke(); if (me && me.up[b]) { g.fillStyle = '#' + _pbC.set(pbCol(me)).getHexString(); g.fill(); } }
+  g.font = 'bold 26px sans-serif'; g.fillStyle = '#ffd25a'; g.fillText(pb.reloadT > 0 ? 'RELOAD' : `${pb.ammo}/${pbM.mag}`, 128, 34);
+  g.font = 'bold 22px sans-serif'; g.fillStyle = '#ddd'; g.fillText(pb.phase === 'setup' ? 'touch START' : me?.out ? "YOU'RE OUT" : pb.kind === 'duo' ? `${pbTeamsLeft().size} teams left` : `${pb.f.filter(f => !f.out).length} left`, 10, 74);
+  g.fillStyle = '#8aff9a'; g.fillText(`pops ${me ? me.pops : 0}`, 10, 108); g.fillStyle = '#9cf'; g.fillText(`wins ${pb.wins}`, 140, 108); tex.needsUpdate = true;
+}
+
+// ----- every frame -----
+function updatePaintball(dt) {
+  const t = timer.getElapsed(), inVR = renderer.xr.isPresenting, armed = pb.phase === 'setup' || (pb.me && !pb.me.out);
+  if (playerGunMesh) playerGunMesh.visible = false; if (deskGunMesh) deskGunMesh.visible = false;
+  pbGunVR.visible = inVR && armed; pbGunDesk.visible = !inVR && armed;
+  gunWalk(dt, inVR); touchGunPads(dt); if (!pb.on || state !== 'gun') return;
+  if (netActive() && pb.f.length && pb.ready) for (const f of pb.f) if (f.me && pbHost()) f.id = net.id;
+  // where everybody is
+  for (const f of pb.f) {
+    if (f.me) { f.pos.set(headPos.x, rig.position.y, headPos.z); f.top = headPos.y + 0.12; camera.getWorldDirection(_pbD); f.yaw = Math.atan2(_pbD.x, _pbD.z); }
+    else if (f.bot) f.top = f.pos.y + PB_TOP;
+    else { const p = net.peers.get(f.id); if (p?.pose) { f.moving = p.cur.h.distanceToSquared(f.pos) > 1e-4 ? 1 : 0; f.pos.set(p.cur.h.x, p.cur.feet, p.cur.h.z); f.yaw = p.cur.yaw; f.top = f.pos.y + PB_TOP; } }
+  }
+  for (const f of pb.f) {                  // balloons trail behind when you move and swing back when you stop
+    if (Number.isNaN(f.px) || Math.hypot(f.pos.x - f.px, f.pos.z - f.pz) > 1) { f.px = f.pos.x; f.pz = f.pos.z; }
+    const k = Math.min(1, dt * 5), c = (v) => Math.max(-0.16, Math.min(0.16, -v / Math.max(dt, 1e-3) * 0.045)); f.lagX += (c(f.pos.x - f.px) - f.lagX) * k; f.lagZ += (c(f.pos.z - f.pz) - f.lagZ) * k; f.px = f.pos.x; f.pz = f.pos.z;
+  }
+  // the round
+  const before = Math.ceil(pb.timer); if (pb.phase !== 'setup') pb.timer -= dt; const now = Math.ceil(pb.timer);
+  if (now !== before && pb.phase !== 'setup') { pbDrawBoard(); if (pb.phase === 'countdown' && now <= 3 && now > 0) { play(clickBuf, 1, 0.6); showMessage(String(now), 0.9, '#ffd040'); } if (pb.phase === 'fight' && now === 30) showMessage('30 seconds left!', 1.5, '#ffd040'); }
+  if (pbHost()) {
+    if (pb.phase === 'countdown' && pb.timer <= 0) pbFight();
+    else if (pb.phase === 'fight') { for (const f of pb.f) if (!f.bot && !f.me && !f.out && !net.peers.has(f.id)) { f.up = [0, 0]; f.out = true; } pbCheckEnd(); if (pb.phase === 'fight' && pb.timer <= 0) pbTimeUp(); }   // someone left the game
+    else if (pb.phase === 'won' && pb.timer <= 0) pbNewRound();
+    else if (pb.phase === 'setup' && pbNetOn() && net.peers.size) { const b4 = pb.autoT; pb.autoT += dt; if (b4 === 0) showMessage('Another player is here!\nStarting in 15 seconds', 3, '#9cf'); if (pb.autoT > 15) pbNewRound(); }
+    pbPathBudget = 1; const k = pb.round % 2; if (k) for (const f of pb.f) { if (f.bot) pbBot(f, dt); } else for (let i = pb.f.length - 1; i >= 0; i--) if (pb.f[i].bot) pbBot(pb.f[i], dt);
+    if (pbNetOn()) { pb.sendT -= dt; if (pb.sendT <= 0) { pb.sendT = 0.1; netSend(pbState()); } }
+  } else for (const f of pb.f) if (f.bot && f.net) {        // follow the host's bots smoothly
+    const k = Math.min(1, dt * 10), ox = f.pos.x, oz = f.pos.z; f.pos.x += (f.net[0] - ox) * k; f.pos.z += (f.net[1] - oz) * k; f.moving = Math.hypot(f.pos.x - ox, f.pos.z - oz) > dt * 0.4 ? 1 : 0;
+    let dy = f.net[2] - f.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.yaw += dy * k;
+  }
+  // your marker
+  pb.fireCd -= dt; pb.sndT -= dt; if (pb.reloadT > 0) { pb.reloadT -= dt; if (pb.reloadT <= 0) { pb.ammo = pbM.mag; play(RELOAD_BUF.magIn, 0.7, 1.2); } }
+  const R = controllers.right?.userData.source?.gamepad, L = controllers.left?.userData.source?.gamepad;
+  if (inVR && R) { if (R.buttons[0]?.pressed) pbShoot(); if (R.buttons[5]?.pressed || L?.buttons[5]?.pressed) pbReload(); } else if (deskFireHeld) pbShoot();
+  pb.recoil = Math.max(0, pb.recoil - dt * 9); const tip = pb.reloadT > 0 ? Math.sin(Math.PI * (1 - pb.reloadT / pbM.reload)) * 0.7 : 0;
+  pbGunVR.position.z = 0.02 + pb.recoil * 0.012; pbGunVR.rotation.z = tip; pbLoadGeo.setDrawRange(0, Math.ceil(pbLoadGeo.attributes.position.count / 960 * (pb.reloadT > 0 ? 1 - pb.reloadT / pbM.reload : pb.ammo / pbM.mag)) * 960); pbGunDesk.position.z = -0.42 + pb.recoil * 0.02; pbGunDesk.rotation.set(pb.recoil * 0.02, 0, tip);
+  if (!inVR) { const z = deskZoom ? pbM.zoom || 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
+  pbUpdateBalls(dt); updateGunSmoke(dt); updateCasings(dt); pbDraw(dt, t);
+  if (pbNetOn()) { pb.shotT -= dt; if (pb.shotT <= 0 && pb.shots.length) { pb.shotT = 0.08; netSend({ t: 'ev', k: 'pb', a: 'sh', s: pb.shots }); pb.shots = []; } }
+  if ((pb.phase === 'setup' || !pb.me || pb.me.out) && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
+  const left = pb.f.filter(f => !f.out).length;
+  desktopHud.textContent = `Paintball · ${pb.kind === 'duo' ? 'teams of 2' : 'free for all'} · ${pb.phase === 'setup' ? `${pb.size} players` : `${left}/${pb.f.length} left · your balloons: ${pb.me && !pb.me.out ? pbUp(pb.me) : 'OUT'} · pops ${pb.me ? pb.me.pops : 0}`} · ${pb.reloadT > 0 ? 'reloading...' : `${pb.ammo}/${pbM.mag}`} · 3 paint gun · Z/X/C/V/B 4-20 players · Enter start/quit · R reload · P pick another mode`;
+  pbDrawWrist();
+}
+function pbFight() { pb.phase = 'fight'; pb.timer = PB_LIMIT; play(alarmBuf, 1, 1.2); showMessage('GO!', 1.2, '#8aff9a'); pbDrawBoard(); }
+
+// ----- online -----
+function pbState() {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { t: 'state', k: 'pb', kd: pb.kind, sz: pb.size, ph: pb.phase, tm: r2(pb.timer), rd: pb.round, w: pb.winner ?? -1, f: pb.f.map(f => [f.id, f.team, f.bot ? 1 : 0, f.up[0] | f.up[1] << 1, f.pops, r2(f.pos.x), r2(f.pos.z), r2(f.yaw), f.fur]) };
+}
+function pbApply(m) {
+  if (pbHost() || !Array.isArray(m.f) || m.kd !== pb.kind) return;
+  const num = (v) => Number.isFinite(+v) ? +v : 0, rows = m.f.slice(0, PB_MAX).filter(Array.isArray), was = pb.phase, ph = ['setup', 'countdown', 'fight', 'won'].includes(m.ph) ? m.ph : 'setup';
+  if (PB_SIZES.includes(m.sz) && m.sz !== pb.size) { pb.size = m.sz; refreshPads(); pbDrawBoard(); }
+  if (ph === 'setup') { if (was !== 'setup') { pbStop(); placePlayerAtSpawn(); } return; }
+  const fresh = num(m.rd) !== pb.round || was === 'setup' || pb.f.length !== rows.length;
+  if (fresh) {
+    pbClearFighters(); pb.round = num(m.rd);
+    for (const r of rows) { const f = pbFighter(num(r[0]), Math.abs(num(r[1]) | 0), !!r[2]); f.me = !f.bot && f.id === net.id; f.fur = r[8] ? 1 : 0; f.pos.set(num(r[5]), 0, num(r[6])); f.yaw = num(r[7]); f.up = [r[3] & 1, r[3] >> 1 & 1]; f.out = !pbUp(f); pb.f.push(f); if (f.me) pb.me = f; }
+  }
+  pb.timer = num(m.tm); pb.winner = num(m.w);
+  if (fresh) { pb.phase = ph; pbRoundStarted(); }
+  const ms = performance.now();
+  rows.forEach((r, i) => { const f = pb.f[i]; if (f.id !== num(r[0])) return; f.net = [num(r[5]), num(r[6]), num(r[7])]; f.pops = num(r[4]);
+    for (let b = 0; b < 2; b++) { const up = r[3] >> b & 1; if (!up && f.up[b]) pbPop(f, b, null); else if (up && !f.up[b] && ms > f.hold) { f.up[b] = 1; f.out = false; } } });
+  if (!fresh && was !== ph) { if (ph === 'fight') { pbFight(); pb.timer = num(m.tm); } else if (ph === 'won') { pbWin(pb.winner); pb.timer = num(m.tm); } else pb.phase = ph; }
+}
+function pbNet(m) {
+  if (!pb.on || state !== 'gun') return;
+  if (m.t === 'welcome') {
+    pb.ready = m.mode === netModeOf('gun'); if (!pb.ready) return;
+    if (m.host === m.id) { if (pb.me) pb.me.id = net.id; } else { pbStop(); showMessage(`Joined a paintball room\nwith ${m.peers.length} other player${m.peers.length > 1 ? 's' : ''}`, 2.5, '#9cf'); }
+    return;
+  }
+  if (m.t === 'host') { if (pbHost()) for (const f of pb.f) f.path = []; return; }
+  if (m.k !== 'pb') return;
+  if (m.t === 'state') { if (m.from === net.host) pbApply(m); return; }
+  if (m.a === 'sh' && Array.isArray(m.s)) {
+    for (const s of m.s.slice(0, 60)) { if (!Array.isArray(s) || !s.slice(0, 7).every(Number.isFinite)) continue;
+      const f = pb.f.find(f => f.id === s[0]); if (!f || !(f.id === m.from || (f.bot && m.from === net.host))) continue;
+      const o = new THREE.Vector3(s[1], s[2], s[3]); pbLaunch(f, o, new THREE.Vector3(s[4], s[5], s[6]).clampLength(1, 60), false); if (pb.sndT <= 0) { pbSound(pbShotBuf, o, 0.8); pb.sndT = 0.04; } }
+    return;
+  }
+  if (m.rd !== pb.round || pb.phase !== 'fight' || (m.b !== 0 && m.b !== 1)) return;
+  const v = pb.f.find(f => f.id === m.v);
+  if (m.a === 'pop' && pbHost()) { const by = pb.f.find(f => f.id === m.from); if (v && by && !by.out && by.team !== v.team) pbTryPop(v, m.b, by); }
+  if (m.a === 'popped' && m.from === net.host && v) pbPop(v, m.b, pb.f.find(f => f.id === m.by) || null);
+}
+
+// ---------- The mode room ----------
+// Andrew 2026-12-24: no mode buttons on the arena wall any more. The GUN GAME door leads here, a separate place with one
+// gateway per mode. Walking through a gateway teleports you to that mode's own server (its own set of online rooms).
+const PRX0 = 850, PRX1 = 870, PRZ0 = 0, PRZ1 = 12, PRH = 5.6, PRCX = (PRX0 + PRX1) / 2, PRSZ = 8.2;      // PRSZ: where you arrive
+const gunServers = [
+  { id: 'gun', net: 'gun', name: 'GUN GAME', sub: 'Teams · first to 5 kills', color: 0x3a8cff, x: PRCX - 6 },
+  { id: 'ffa', net: 'paintffa', name: 'PAINTBALL', sub: 'Free for all · last one left wins', color: 0xff4a9a, x: PRCX },
+  { id: 'duo', net: 'paintduo', name: 'PAINTBALL TEAMS', sub: 'Teams of 2 · last pair left wins', color: 0x30d890, x: PRCX + 6 },
+];
+rooms.pick = { x0: PRX0, x1: PRX1, z0: PRZ0, z1: PRZ1, h: PRH, boxes: [] };
+const pickRoom = new THREE.Group(); pickRoom.visible = false; scene.add(pickRoom);
+const pick = { built: false, countT: 0 };
+const TP_TIME = 0.7, tpVeil = overlaySphere(0xffffff); let tpT = 0;      // the flash when you teleport
+
+function buildPickRoom() {
+  pick.built = true;
+  const W = PRX1 - PRX0, D = PRZ1 - PRZ0, CZ = (PRZ0 + PRZ1) / 2;
+  const std = (color, rough = 0.9, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const add = (m, x, y, z) => { m.position.set(x, y, z); pickRoom.add(m); return m; };
+  const box = (w, h, d, mat, x, y, z) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y, z);
+  // concrete shell with a steel band around the bottom
+  const floorM = std(0x55585c); photo(floorM, 'concrete_floor_worn_001', [W / 3, D / 3], [0.8, 0.82, 0.86]); surface(floorM, 'floor', { box: [PRX0, PRZ0, PRX1, PRZ1], grime: 0.35 });
+  const wallM = (len) => { const m = std(0x7a7d82); photo(m, 'concrete_wall_006', [len / 3, PRH / 3], [0.85, 0.87, 0.92]); surface(m, 'wall', { h: PRH, grime: 0.35 }); return m; };
+  const wallW = wallM(W), wallD = wallM(D), ceilM = std(0x3a3c40), steel = std(0x2a2d32, 0.45, 0.7), trim = std(0x1b1d21, 0.5, 0.6);
+  const fl = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM), PRCX, 0, CZ); fl.rotation.x = -Math.PI / 2; fl.receiveShadow = true;
+  const ce = add(new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilM), PRCX, PRH, CZ); ce.rotation.x = Math.PI / 2;
+  for (const [x, z, w, ry, m] of [[PRCX, PRZ0, W, 0, wallW], [PRCX, PRZ1, W, Math.PI, wallW], [PRX0, CZ, D, Math.PI / 2, wallD], [PRX1, CZ, D, -Math.PI / 2, wallD]]) {
+    const wm = add(new THREE.Mesh(new THREE.PlaneGeometry(w, PRH), m), x, PRH / 2, z); wm.rotation.y = ry;
+  }
+  for (const x of [PRX0 + 0.04, PRX1 - 0.04]) box(0.08, 0.9, D, steel, x, 0.45, CZ);
+  box(W, 0.9, 0.08, steel, PRCX, 0.45, PRZ0 + 0.04); box(W, 0.9, 0.08, steel, PRCX, 0.45, PRZ1 - 0.04);
+  for (let z = PRZ0 + 2; z < PRZ1; z += 4) box(W, 0.3, 0.25, steel, PRCX, PRH - 0.15, z);                     // roof beams
+  for (const x of [PRCX - 6, PRCX, PRCX + 6]) { box(0.5, 0.08, 3.4, trim, x, PRH - 0.36, CZ + 1); box(0.34, 0.03, 3.2, new THREE.MeshBasicMaterial({ color: 0xf4f8ff, fog: false }), x, PRH - 0.41, CZ + 1); }   // light strips
+  const head = textPlane('PICK A MODE', 5, 0.55, '#ffffff', '#0c0e12', 52); box(5.1, 0.6, 0.6, trim, PRCX, 5.08, PRZ0 + 0.3); add(head, PRCX, 5.08, PRZ0 + 0.61);
+
+  const jersey = (hex) => { const m = pbJerseyMat(); m.color.set(hex); return m; };
+  for (const S of gunServers) {
+    const glow = new THREE.MeshBasicMaterial({ color: S.color, fog: false }), z = PRZ0;
+    // the gateway: a steel frame with a light line round the inside
+    for (const sx of [-1, 1]) { box(0.4, 3.5, 0.6, steel, S.x + sx * 1.45, 1.75, z + 0.3); box(0.05, 3.3, 0.06, glow, S.x + sx * 1.24, 1.65, z + 0.62); }
+    box(3.3, 0.35, 0.65, steel, S.x, 3.42, z + 0.32); box(2.53, 0.05, 0.06, glow, S.x, 3.24, z + 0.66);
+    add(new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.25), portalMat(S.color)), S.x, 1.63, z + 0.1);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: S.color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(5, 5, 1); add(halo, S.x, 1.7, z + 0.7);
+    // light path on the floor
+    for (let k = 0; k < 4; k++) { const a = add(new THREE.Mesh(pickArrowGeo, new THREE.MeshBasicMaterial({ color: S.color, transparent: true, opacity: 0.85 - k * 0.17, depthWrite: false })), S.x, 0.015, z + 1.5 + k * 0.6); a.rotation.x = -Math.PI / 2; }
+    // the sign: name, rules and how many are playing on that server
+    S.sign = makePanel(1024, 256, 4.4); S.sign.mesh.material.depthTest = true; S.sign.mesh.renderOrder = 0; box(4.3, 1.02, 0.62, trim, S.x, 4.15, z + 0.31); add(S.sign.mesh, S.x, 4.15, z + 0.63); S.shown = null; drawServerSign(S, null);
+    // two gophers beside each gateway show what the mode is
+    for (const sx of [-1, 1]) {
+      const x = S.x + sx * 2.22, gz = z + 1.15, gph = makeGopher(sx > 0 ? 1 : 0), g = gph.group;
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.3, 32), trim), x, 0.15, gz); const ring = add(new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.014, 8, 40), glow), x, 0.3, gz); ring.rotation.x = Math.PI / 2;
+      rooms.pick.boxes.push([x - 0.45, x + 0.45, gz - 0.45, gz + 0.45, 1.6]);
+      g.position.set(x, 0.3, gz); g.rotation.y = Math.atan2(PRCX - x, PRSZ - gz); pickRoom.add(g);       // looking at you
+      if (S.id === 'gun') {
+        const team = sx < 0 ? 'blue' : 'red', band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 6, 20), teamBand(TEAM[team].color)); band.rotation.x = Math.PI / 2; band.position.y = 0.08; band.scale.set(1, 1.2, 1); gph.head.add(band);
+        pbHoldGun(gph, makeGun(sx < 0 ? 'rifle' : 'smg'));
+      } else {
+        const col = S.id === 'duo' ? 0x2a6cff : sx < 0 ? 0xff2a2a : 0xffe01a, paint = new THREE.MeshStandardMaterial({ color: col, roughness: 0.3 });
+        pbDress(gph, jersey(col)); pbHoldGun(gph, pbMakeGun(paint));
+        const rubber = pbRubber.clone(); rubber.onBeforeCompile = pbRubber.onBeforeCompile; rubber.color.set(col);
+        for (const b of [-1, 1]) {
+          const top = new THREE.Vector3(x, 0.3 + PB_TOP - 0.02, gz), at = new THREE.Vector3(x + b * PB_SIDE, 0.3 + PB_TOP + PB_UP, gz), d = at.clone().sub(top), len = d.length(); d.divideScalar(len);
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d), bal = add(new THREE.Mesh(pbBalloonGeo, rubber), at.x, at.y, at.z), st = add(new THREE.Mesh(pbStringGeo, pbStrings.material), top.x, top.y, top.z);
+          bal.quaternion.copy(q); st.quaternion.copy(q); st.scale.y = Math.max(0.02, len - PB_R * 1.26);
+        }
+      }
+    }
+  }
+  // the way back, behind you
+  box(1.9, 2.7, 0.1, trim, PRCX, 1.35, PRZ1 - 0.06); add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.5), portalMat(0xffd8a0)), PRCX, 1.27, PRZ1 - 0.12).rotation.y = Math.PI;
+  const ls = textPlane('LOBBY', 1.3, 0.32, '#ffe6b0', '#2a2010', 90); add(ls, PRCX, 2.95, PRZ1 - 0.05).rotation.y = Math.PI;
+  mergeStatic(pickRoom);
+}
+const pickArrowGeo = new THREE.ShapeGeometry(new THREE.Shape([[-0.45, 0], [0, 0.3], [0.45, 0], [0.45, 0.14], [0, 0.44], [-0.45, 0.14]].map(([x, y]) => new THREE.Vector2(x, y))));
+function drawServerSign(S, n) {             // n = players on that server right now (null = online play is off or not answering)
+  const { g, c, tex } = S.sign, col = '#' + new THREE.Color(S.color).lerp(new THREE.Color(0xffffff), 0.25).getHexString();
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = '#0c0e12'; g.beginPath(); g.roundRect(4, 4, c.width - 8, c.height - 8, 26); g.fill(); g.strokeStyle = col; g.lineWidth = 8; g.stroke();
+  g.textAlign = 'center'; g.fillStyle = col; g.font = 'bold 100px sans-serif'; g.fillText(S.name, 512, n === null ? 124 : 104, 960);
+  g.fillStyle = '#e8ecf2'; g.font = '46px sans-serif'; g.fillText(S.sub, 512, n === null ? 200 : 164, 960);
+  if (n !== null) { g.fillStyle = '#ffd25a'; g.font = 'bold 42px sans-serif'; g.fillText(`${n} playing now`, 512, 222, 960); }
+  tex.needsUpdate = true;
+}
+async function countServers() {             // the server's status page lists how many players each mode has
+  if (!ONLINE) return;
+  try {
+    const { modes } = await (await fetch(NET_URL.replace(/^ws/, 'http'))).json();
+    for (const S of gunServers) { const n = Number(modes?.[S.net]) || 0; if (n !== S.shown) { S.shown = n; drawServerSign(S, n); } }
+  } catch {}
+}
+function enterPickRoom() {
+  if (state === 'gun') leaveGunGame();
+  if (!pick.built) buildPickRoom();
+  state = 'pick'; resetBody(); sky.set(null);
+  level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; pickRoom.visible = true;
+  monster.group.position.set(9999, 0, 9999);
+  poolLights.forEach((l, i) => { const S = gunServers[i]; l.position.set(S ? S.x : PRCX, S ? 3.6 : PRH - 0.8, S ? PRZ0 + 3.4 : PRZ1 - 3); l.intensity = S ? 26 : 40; l.distance = 0; l.decay = 1.6; l.color.set(0xf0f4ff); });
+  scene.fog.density = 0.008; ambient.intensity = 0.7; flashlightOn = false; flashlight.intensity = 0;
+  camera.getWorldPosition(headPos); rig.position.x += PRCX - headPos.x; rig.position.z += PRSZ - headPos.z;
+  if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(PRCX, 0, PRZ0)); else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
+  pick.countT = 0;
+  showMessage(renderer.xr.isPresenting ? 'PICK A MODE\nWalk through a gateway to teleport there' : 'PICK A MODE\nWalk through a gateway, or press 1, 2 or 3', 4, '#e8d77a');
+}
+function startGunServer(id) {               // 'gun', 'ffa' or 'duo': teleport to that mode's own server
+  pickRoom.visible = false; startGunGame(); if (id !== 'gun') pbEnter(id);
+  tpVeil.material.color.set(gunServers.find(S => S.id === id).color).lerp(new THREE.Color(0xffffff), 0.6); tpT = TP_TIME; play(chimeBuf, 0.9, 0.5);
+}
+function pickKey(code) { const S = gunServers[['Digit1', 'Digit2', 'Digit3'].indexOf(code)]; if (S) startGunServer(S.id); }
+function updatePickRoom(dt) {
+  updatePlayer(dt); camera.getWorldPosition(headPos);
+  if (headPos.z < PRZ0 + 1.0) { const S = gunServers.find(S => Math.abs(headPos.x - S.x) < 1.2); if (S) { startGunServer(S.id); return; } }
+  if (headPos.z > PRZ1 - 0.75 && Math.abs(headPos.x - PRCX) < 0.8) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
+  pick.countT -= dt; if (pick.countT <= 0) { pick.countT = 10; countServers(); }
+  desktopHud.textContent = 'Pick a mode: 1 Gun Game · 2 Paintball free for all · 3 Paintball teams of 2 · or walk through a gateway  ·  The door behind you goes back to the lobby';
+}
+
 // ---------- Online play ----------
 // Off until the game is released. Before then it only turns on with ?online=1 in the link (for testing).
 // Each mode is its own set of rooms on the server (up to 10 players per room). You see the other players
@@ -9664,7 +10871,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', pick: 'gunpick', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: pb.on ? (pb.kind === 'duo' ? 'paintduo' : 'paintffa') : 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
@@ -9681,6 +10888,7 @@ function netConnect() {
 function netMessage(m) {
   if (state === 'chess' && m.t !== 'pose') queueMicrotask(() => chessNet(m));     // after the normal handling below
   if (state === 'golf' && m.t !== 'pose') queueMicrotask(() => golfNet(m));
+  if (state === 'gun' && m.t !== 'pose') queueMicrotask(() => pbNet(m));
   if (m.t === 'welcome') { net.id = m.id; net.host = m.host; net.room = m.room; net.roomCode = m.code || ''; clearPeers(); for (const p of m.peers) addPeer(p.id, p.name); if (m.peers.length) showMessage(`${m.peers.length} other player${m.peers.length > 1 ? 's' : ''} here`, 2, '#9cf'); return; }
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
@@ -9736,6 +10944,7 @@ function updatePeers(dt, t) {
     const green = state === 'tag' && !!p.it;
     if (green !== !!p.greenShown) { setGreen(p.g, green); setGreen(p.pawL, green); setGreen(p.pawR, green); p.greenShown = green; }
     p.g.visible = p.seen < 5;
+    if (state === 'gun' && pb.on) pbPeerLook(p);
   }
 }
 function netUpdate(dt, t) {
@@ -9743,7 +10952,7 @@ function netUpdate(dt, t) {
   if (!net.ws) { net.retryT -= dt; if (net.retryT <= 0) netConnect(); return; }
   if (!net.connected) return;
   const mode = netModeOf(state);
-  if (mode && mode !== net.mode) { net.mode = mode; clearPeers(); netSend({ t: 'mode', mode, code: net.code }); }
+  if (mode && mode !== net.mode) { net.mode = mode; if (pb.on) pb.ready = false; clearPeers(); netSend({ t: 'mode', mode, code: net.code }); }
   // send where you are ~12 times a second
   net.sendT -= dt;
   if (net.sendT <= 0) {
@@ -9751,7 +10960,7 @@ function netUpdate(dt, t) {
     camera.getWorldPosition(headPos); camera.getWorldDirection(tmpV);
     const r2 = (v) => Math.round(v * 100) / 100;
     const yawNow = Math.atan2(tmpV.x, tmpV.z), pitchNow = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
-    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(',') };
+    const m = { t: 'pose', h: [r2(headPos.x), r2(headPos.y), r2(headPos.z), r2(yawNow), r2(pitchNow)], f: r2(rig.position.y), lv: profile.level, c: profile.color, fu: profile.fur, cs: wornIds().join(','), ...(pb.on && profile.marker !== 'std' ? { mk: profile.marker } : {}) };
     // position + how bent the fingers are (trigger finger, grip fingers)
     const fc = (pw) => { const P = pw?.userData.paw; if (!P) return [0, 0]; const c = (k) => P.fingers.find(f => f.k === k).curl, m = c(0), o = c(-P.thumbK); return [c(P.thumbK), Math.min(m, o), m, o].map(r2); };
     if (paws.left.visible) m.l = [...paws.left.position.toArray().map(r2), ...fc(paws.left.children[0])];
@@ -12817,6 +14026,8 @@ const LOOKS = {
   sandbox:    [0xe8e4dc, 0x3a3630, 0.5, 1.1],
   mine:       [0xffd8a8, 0x1a1410, 0.8, 1.45],
   gun:        [0x7a8cc0, 0x222428, 0.5, 1.2],
+  pick:       [0xdfe6f0, 0x3a3630, 0.5, 1.1],
+  paintball:  [0xd4e2f6, 0x8a8070, 0.75, 1.1],
   tag:        [0xbcd6ff, 0x4a5a2a, 0.25, 1.0],
   chess:      [0xffd8b0, 0x3a2414, 0.55, 1.15],
   golf:       [0xc4dcff, 0x46602a, 0.25, 0.95],
@@ -12828,7 +14039,7 @@ const roomLook = (() => {
   const baseEnv = scene.environment;
   let key = '', shots = [], envRT = null;
   const keyNow = () => (state === 'hunt' || state === 'huntover' || state === 'vote') ? hunt.map || 'backrooms'
-    : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state;
+    : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state === 'gun' && pb.on ? 'paintball' : state;
   function capture() {
     camera.getWorldPosition(cubeCam.position);
     const skyOn = sky.m.visible; if (skyOn) sky.m.position.copy(cubeCam.position);
@@ -12924,6 +14135,8 @@ function tick() {
   if (state === 'mine') updateMine(dt);
   flashlight.shadow.autoUpdate = flashlight.intensity > 0.01;   // no shadow pass for a flashlight that is off
   if (state === 'gun') updateGunGame(dt);
+  if (state === 'pick') updatePickRoom(dt);
+  if (tpT > 0) { tpT -= dt; tpVeil.material.opacity = Math.max(0, tpT / TP_TIME); }
   if (state === 'tag') updateTag(dt);
   if (state === 'chess') updateChess(dt);
   if (state === 'golf') updateGolf(dt);
@@ -12948,7 +14161,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pressGunPad, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { rooms, enterPickRoom, startGunServer, gunServers, pressShopTag, clickGunPad, touchGunPads, nextShopGun, pbSetMarker, PB_MARKERS, SHOP_GUNS, PB_SHOP, get pbM() { return pbM; }, get pbGuns() { return [pbGunVR, pbGunDesk]; }, gunShop, get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
