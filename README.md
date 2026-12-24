@@ -18,16 +18,18 @@ Walk through the MINING door. You start in a huge cave system lit by lanterns, w
 Computer: E or click swings, Space jumps, F toggles the headlamp.
 
 ## Gun Game
-Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
+Walk through the green GUN GAME door. You arrive in the mode room, with one gateway each for GUN GAME, PAINTBALL (free for all) and PAINTBALL TEAMS (teams of 2). Walk through a gateway to teleport to that mode's own server. The PICK A MODE door in the arena brings you back, and the door behind you in the mode room goes to the lobby (computer: 1, 2, 3 pick a mode, P goes back). Test link: `?look=pick`.
+
+In Gun Game, touch a gun (pistol, revolver, SMG, rifle, LMG, shotgun, sniper) and a team size (1v1 to 4v4) on the wall, then START. Every kill ends the round and everyone gets 10 seconds at their spawn to get ready (you can switch guns then). First team to 5 kills wins. Right trigger shoots, B/Y reloads. For now your teammates and enemies are bots.
 Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
 
 ### Gun shops
-Shops on the arena's spawn wall: GUN SHOP (golf balls) and COIN GUN SHOP (coins from the mines, 100 to 20,000) right of the free guns, and PAINT GUN SHOP (both) left of the paintball wall. In the coin rows every more expensive gun is better. Winning a match pays 20 coins. Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
+Shops on the arena's spawn wall: in Gun Game, GUN SHOP (golf balls) and COIN GUN SHOP (coins from the mines, 100 to 20,000) right of the free guns; in paintball, PAINT GUN SHOP (both) left of the buttons. In the coin rows every more expensive gun is better. Winning a match pays 20 coins. Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
 Computer: stand close and click a price tag twice. 8 switches between bought guns, 3 does the same in paintball. Add `&testgolf` to a link for 20,000 golf balls and 50,000 coins while testing.
 
 ### Paintball
-On the wall to the left of the guns, pick FREE FOR ALL or TEAMS OF 2 and 4 to 20 players, then START. Everyone has two balloons floating above their head. Lose both and you're out until the next round; the last gopher (or pair) left wins. Your teammate can't pop your balloons. Bots fill the empty places. Rounds last at most 4 minutes, then whoever has the most balloons left wins.
-Computer: P opens paintball (and goes back), 1 free for all, 2 teams of 2, Z/X/C/V/B player count, Enter start/quit, click shoots, R reloads. Testing links: `?look=paintball` and `?look=paintball2`.
+Pick free for all or teams of 2 in the mode room, touch 4 to 20 players on the wall, then START. Everyone has two balloons floating above their head. Lose both and you're out until the next round; the last gopher (or pair) left wins. Your teammate can't pop your balloons. Bots fill the empty places. Rounds last at most 4 minutes, then whoever has the most balloons left wins.
+Computer: P goes back to the mode room, Z/X/C/V/B player count, Enter start/quit, click shoots, R reloads. Testing links: `?look=paintball` and `?look=paintball2`.
 
 ## Tag (infection)
 Walk through the light green TAG door. One random player starts as the tagger. Anyone who gets tagged turns green and can tag others too. When everyone is green (or after 2:30) a new round starts with a new random tagger. Climb the tower and platforms with your arms to escape. Touch the board on the fence to pick 4, 6, 8 or 10 players. For now the other players are bots.
