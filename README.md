@@ -22,8 +22,8 @@ Walk through the green GUN GAME door. Touch a gun (pistol, revolver, SMG, rifle,
 Computer: 1-7 guns, Z/X/C/V team size, Enter start/quit, click shoots, right-click zooms, R reloads.
 
 ### Gun shops
-Two shops on the arena's spawn wall sell guns for golf balls: GUN SHOP (right of the free guns) and PAINT GUN SHOP (left of the paintball wall). Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
-Computer: stand close and click a price tag twice. 8 switches between bought guns, 3 does the same in paintball. Add `&testgolf` to a link for 20,000 golf balls while testing.
+Shops on the arena's spawn wall: GUN SHOP (golf balls) and COIN GUN SHOP (coins from the mines, 100 to 20,000) right of the free guns, and PAINT GUN SHOP (both) left of the paintball wall. In the coin rows every more expensive gun is better. Winning a match pays 20 coins. Touch a price tag twice to buy; touch a gun you own to use it. Bought guns are saved on the device. The first seven guns and the standard paint gun stay free.
+Computer: stand close and click a price tag twice. 8 switches between bought guns, 3 does the same in paintball. Add `&testgolf` to a link for 20,000 golf balls and 50,000 coins while testing.
 
 ### Paintball
 On the wall to the left of the guns, pick FREE FOR ALL or TEAMS OF 2 and 4 to 20 players, then START. Everyone has two balloons floating above their head. Lose both and you're out until the next round; the last gopher (or pair) left wins. Your teammate can't pop your balloons. Bots fill the empty places. Rounds last at most 4 minutes, then whoever has the most balloons left wins.
