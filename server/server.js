@@ -1,6 +1,6 @@
 // Lost Floors online server.
 // Players connect with a WebSocket, say which mode they're in, and get put in a room for that mode
-// (20 people per room, 8 in Gun Game). The server relays everyone's movement and game events to the rest of
+// (20 people per room, 2 to 8 in Gun Game). The server relays everyone's movement and game events to the rest of
 // their room. The first person in a room is its "host": their game runs the bots and the rounds.
 // Voice: players send short chunks of their voice (only while talking). The server passes each chunk to
 // players in the same room standing within VOICE_RANGE metres, so nobody's internet address is shared.
@@ -9,9 +9,9 @@ import { WebSocketServer } from 'ws';
 import http from 'node:http';
 
 const PORT = process.env.PORT || 8080;
-const ROOM_SIZE = { gun: 8, chess: 2, golf: 4, solo: 1 }, DEFAULT_ROOM = 20;      // Gun Game tops out at 4v4, a chess table seats 2, a golf group is 4, 'solo' is a game against bots; everything else holds 20 (paintball too)
+const ROOM_SIZE = { gun1v1: 2, gun2v2: 4, gun3v3: 6, gun4v4: 8, chess: 2, golf: 4, solo: 1 }, DEFAULT_ROOM = 20;      // each Gun Game team size is its own server, a chess table seats 2, a golf group is 4, 'solo' is a game against bots; everything else holds 20 (paintball too)
 const VOICE_RANGE = 22;
-const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gunpick', 'gun', 'paintffa', 'paintduo', 'tag', 'chess', 'golf', 'solo']);
+const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gunpick', 'gun1v1', 'gun2v2', 'gun3v3', 'gun4v4', 'paintffa', 'paintduo', 'tag', 'chess', 'golf', 'solo']);
 const rooms = new Map();          // roomId -> { id, mode, players: Map(id -> client), host }
 let nextId = 1, nextRoom = 1;
 

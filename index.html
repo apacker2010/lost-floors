@@ -3060,7 +3060,7 @@ function begin() {
   if (state === 'menu') enterLobby('Welcome to the lobby');
   const look = new URLSearchParams(location.search).get('look');   // testing: ?look=school|hospital|hedge|tag|gun|gym jumps straight there
   if (look && MAPS.some(m => m.id === look) && look !== 'backrooms') { startHunt(look); hunt.timer = 0.05; }
-  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: () => startGunServer('gun'), pick: enterPickRoom, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal, paintball: () => startGunServer('ffa'), paintball2: () => startGunServer('duo') })[look]?.();
+  else ({ golf: startGolf, chess: startChess, tag: startTag, gun: () => startGunServer('2v2'), gun1: () => startGunServer('1v1'), gun3: () => startGunServer('3v3'), gun4: () => startGunServer('4v4'), pick: enterPickRoom, gym: startBasketball, mine: startMine, sandbox: startSandbox, backrooms: startNormal, paintball: () => startGunServer('ffa'), paintball2: () => startGunServer('duo') })[look]?.();
 }
 function toggleFlashlight() { flashlightOn = !flashlightOn; play(stepBuf, 0.6, 3); }
 
@@ -8383,7 +8383,7 @@ function updateMine(dt) {
 
 
 // ---------- Gun Game ----------
-// Team deathmatch in an outdoor container yard. Pick a team size and a gun at your spawn.
+// Team deathmatch in an outdoor container yard. The gateway you came through sets the team size (1v1 to 4v4); pick a gun at your spawn.
 // Every kill ends the round: everyone goes back to their spawn for a 10 second get-ready, then fights again.
 // First team to 5 kills wins. Until online play exists, the other fighters are bots.
 const AX0 = 500, AX1 = 572, AZ0 = 0, AZ1 = 48, ACX = (AX0 + AX1) / 2, AMZ = (AZ0 + AZ1) / 2;   // made bigger 2026-12-19 (was 44 x 30)
@@ -9232,8 +9232,7 @@ function buildArena() {
   panel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.gun.add(panel);        // stands just in front of the wall's pillars, so they don't cover the buttons
   const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.42, 2.45, AMZ); title.rotation.y = Math.PI / 2; wallSets.gun.add(title);
   GUN_IDS.forEach((id, i) => addGunPad({ id, kind: 'gun' }, AMZ - (i - 3) * 1.6, 1.75, GUNS[id].name, '#2a3a4a'));
-  ['1v1', '2v2', '3v3', '4v4'].forEach((t, i) => addGunPad({ id: i + 1, kind: 'size' }, AMZ - (i - 2.5) * 1.6, 0.95, t, '#3a2a4a'));
-  addGunPad({ id: 'start', kind: 'start' }, AMZ - 4.0, 0.95, 'START', '#1a6a2a');
+  addGunPad({ id: 'start', kind: 'start' }, AMZ, 0.95, 'START', '#1a6a2a');       // the team size comes from the gateway you walked through
   // the paintball servers have their own wall in the same place (you picked the mode in the mode room)
   const ppanel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 8.4), panel.material); ppanel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.paint.add(ppanel);
   const ptitle = textPlane('PAINTBALL · pop both balloons, last one left wins', 7, 0.4, '#7affd0', 'rgba(0,0,0,0)', 64); ptitle.position.set(AX0 + 0.42, 2.45, AMZ); ptitle.rotation.y = Math.PI / 2; wallSets.paint.add(ptitle);
@@ -9262,7 +9261,7 @@ function addGunPad(data, z, y, label, bg, set = 'gun') {
 function refreshPads() {
   for (const p of gunPads) {
     if (p.kind === 'shop') { drawShopTag(p); continue; }
-    const on = (!pb.on && ((p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'size' && p.id === gg.size))) || (p.kind === 'start' && gg.phase !== 'setup')
+    const on = (!pb.on && p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'start' && gg.phase !== 'setup')
       || (pb.on && p.kind === 'pbsize' && p.id === pb.size);
     if (p.kind === 'pbstart') { const go = pb.on && pb.phase !== 'setup', key = go ? 1 : 0; if (p.shown === key) continue; p.shown = key; const m = textPlane(go ? 'QUIT ROUND' : 'START', 1.4, 0.6, '#fff', go ? '#7a1a1a' : p.bg, 60); p.mesh.material.map.dispose(); p.mesh.material.map = m.material.map; p.mesh.material.needsUpdate = true; continue; }
     const label = p.kind === 'start' ? (gg.phase === 'setup' ? 'START' : 'QUIT MATCH') : p.label;
@@ -9787,7 +9786,6 @@ function pressGunPad(p) {
   if (p.kind === 'shop') { pressShopTag(p); return; }
   if (pbPad(p)) return;
   if (p.kind === 'gun') { givePlayerGun(p.id); return; }
-  if (p.kind === 'size') { if (gg.phase === 'setup') { gg.size = p.id; refreshPads(); drawScore(); play(chimeBuf, 0.5, 1.5); } else showMessage('Quit the match to change team size', 2, '#ffd040'); return; }
   if (p.kind === 'start') { if (gg.phase === 'setup') startMatch(); else { endMatch(); showMessage('Match ended', 2, '#ffd040'); } }
 }
 
@@ -9930,7 +9928,6 @@ function gunKey(code) {
   if (code === 'Digit8') { nextShopGun('gun'); return; }
   if (code === 'KeyP') { if (gg.phase !== 'setup') showMessage('Press Enter to quit the match first', 2, '#ffd040'); else enterPickRoom(); return; }
   const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(code); if (i >= 0) { givePlayerGun(GUN_IDS[i]); return; }
-  const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(code); if (s >= 0) { pressGunPad({ kind: 'size', id: s + 1 }); return; }
   if (code === 'Enter') pressGunPad({ kind: 'start' });
   if (code === 'KeyR') startReload();
 }
@@ -9949,7 +9946,7 @@ function startGunGame() {
   gunNightLight();
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
-  showMessage(renderer.xr.isPresenting ? 'Touch a gun and a team size on the wall,\nthen touch START. Trigger shoots, B/Y reloads.\nThe GUN SHOP is on the right.' : '1-7 pick gun · 8 guns you bought · GUN SHOP on the right wall · Z/X/C/V team size · Enter start\nclick shoots · right-click zoom · R reload · P pick another mode', 7, '#ffd040');
+  showMessage(renderer.xr.isPresenting ? `${gg.size}v${gg.size}\nTouch a gun on the wall, then touch START.\nTrigger shoots, B/Y reloads.\nThe GUN SHOP is on the right.` : '1-7 pick gun · 8 guns you bought · GUN SHOP on the right wall · Enter start\nclick shoots · right-click zoom · R reload · P pick another mode', 7, '#ffd040');
 }
 function leaveGunGame() {
   pbExit(); endMatch(); arena.visible = false; flashBody.visible = true;
@@ -10029,7 +10026,7 @@ function updateGunGame(dt) {
   // leave through the lobby door (only between matches)
   if (gg.phase === 'setup' && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
   const G = GUNS[gg.playerGun];
-  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun + team size, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · 8 bought guns · Z/X/C/V 1v1-4v4 · Enter start/quit · R reload · P paintball`;
+  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · 8 bought guns · Enter start/quit · R reload · P pick another mode`;
   drawGunWrist();
 }
 function drawGunWrist() {
@@ -10749,11 +10746,13 @@ function pbNet(m) {
 // ---------- The mode room ----------
 // Andrew 2026-12-24: no mode buttons on the arena wall any more. The GUN GAME door leads here, a separate place with one
 // gateway per mode. Walking through a gateway teleports you to that mode's own server (its own set of online rooms).
-const PRX0 = 850, PRX1 = 870, PRZ0 = 0, PRZ1 = 12, PRH = 5.6, PRCX = (PRX0 + PRX1) / 2, PRSZ = 8.2;      // PRSZ: where you arrive
+const PRX0 = 846, PRX1 = 874, PRZ0 = 0, PRZ1 = 14, PRH = 5.6, PRCX = (PRX0 + PRX1) / 2, PRSZ = 10.8;      // PRSZ: where you arrive
+const PRCUT = 5;                           // the two front corners are cut off by slanted walls, which hold the paintball gateways
 const gunServers = [
-  { id: 'gun', net: 'gun', name: 'GUN GAME', sub: 'Teams · first to 5 kills', color: 0x3a8cff, x: PRCX - 6 },
-  { id: 'ffa', net: 'paintffa', name: 'PAINTBALL', sub: 'Free for all · last one left wins', color: 0xff4a9a, x: PRCX },
-  { id: 'duo', net: 'paintduo', name: 'PAINTBALL TEAMS', sub: 'Teams of 2 · last pair left wins', color: 0x30d890, x: PRCX + 6 },
+  // Gun Game: one gateway and one server for each team size (Andrew 2026-12-27)
+  ...[[1, 0x3a8cff], [2, 0x9a5cff], [3, 0xff9a2a], [4, 0xff4030]].map(([n, color], i) => ({ id: `${n}v${n}`, net: `gun${n}v${n}`, size: n, name: `${n}v${n}`, sub: 'Gun Game · first to 5 kills', color, x: PRCX + (i - 1.5) * 4.8, z: PRZ0, ry: 0 })),
+  { id: 'ffa', net: 'paintffa', name: 'PAINTBALL', sub: 'Free for all · last one left wins', color: 0xff4a9a, x: PRX0 + PRCUT / 2, z: PRZ0 + PRCUT / 2, ry: Math.PI / 4 },
+  { id: 'duo', net: 'paintduo', name: 'PAINTBALL TEAMS', sub: 'Teams of 2 · last pair left wins', color: 0x30d890, x: PRX1 - PRCUT / 2, z: PRZ0 + PRCUT / 2, ry: -Math.PI / 4 },
 ];
 rooms.pick = { x0: PRX0, x1: PRX1, z0: PRZ0, z1: PRZ1, h: PRH, boxes: [] };
 const pickRoom = new THREE.Group(); pickRoom.visible = false; scene.add(pickRoom);
@@ -10775,31 +10774,37 @@ function buildPickRoom() {
   for (const [x, z, w, ry, m] of [[PRCX, PRZ0, W, 0, wallW], [PRCX, PRZ1, W, Math.PI, wallW], [PRX0, CZ, D, Math.PI / 2, wallD], [PRX1, CZ, D, -Math.PI / 2, wallD]]) {
     const wm = add(new THREE.Mesh(new THREE.PlaneGeometry(w, PRH), m), x, PRH / 2, z); wm.rotation.y = ry;
   }
+  const cutW = PRCUT * Math.SQRT2, wallC = wallM(cutW);
+  for (const sx of [-1, 1]) { const x = sx < 0 ? PRX0 + PRCUT / 2 : PRX1 - PRCUT / 2, z = PRZ0 + PRCUT / 2;     // the slanted corners
+    add(new THREE.Mesh(new THREE.PlaneGeometry(cutW, PRH), wallC), x, PRH / 2, z).rotation.y = -sx * Math.PI / 4; box(cutW, 0.9, 0.16, steel, x, 0.45, z).rotation.y = -sx * Math.PI / 4; }
   for (const x of [PRX0 + 0.04, PRX1 - 0.04]) box(0.08, 0.9, D, steel, x, 0.45, CZ);
   box(W, 0.9, 0.08, steel, PRCX, 0.45, PRZ0 + 0.04); box(W, 0.9, 0.08, steel, PRCX, 0.45, PRZ1 - 0.04);
   for (let z = PRZ0 + 2; z < PRZ1; z += 4) box(W, 0.3, 0.25, steel, PRCX, PRH - 0.15, z);                     // roof beams
-  for (const x of [PRCX - 6, PRCX, PRCX + 6]) { box(0.5, 0.08, 3.4, trim, x, PRH - 0.36, CZ + 1); box(0.34, 0.03, 3.2, new THREE.MeshBasicMaterial({ color: 0xf4f8ff, fog: false }), x, PRH - 0.41, CZ + 1); }   // light strips
+  for (const x of [PRCX - 8, PRCX, PRCX + 8]) { box(0.5, 0.08, 3.4, trim, x, PRH - 0.36, CZ + 1); box(0.34, 0.03, 3.2, new THREE.MeshBasicMaterial({ color: 0xf4f8ff, fog: false }), x, PRH - 0.41, CZ + 1); }   // light strips
   const head = textPlane('PICK A MODE', 5, 0.55, '#ffffff', '#0c0e12', 52); box(5.1, 0.6, 0.6, trim, PRCX, 5.08, PRZ0 + 0.3); add(head, PRCX, 5.08, PRZ0 + 0.61);
 
   const jersey = (hex) => { const m = pbJerseyMat(); m.color.set(hex); return m; };
   for (const S of gunServers) {
-    const glow = new THREE.MeshBasicMaterial({ color: S.color, fog: false }), z = PRZ0;
+    // each gateway is built around its own middle, facing forward, then turned into place
+    const G = new THREE.Group(); G.position.set(S.x, 0, S.z); G.rotation.y = S.ry; pickRoom.add(G); G.updateMatrixWorld();
+    const add = (m, x, y, z) => { m.position.set(x, y, z); G.add(m); return m; }, box = (w, h, d, mat, x, y, z) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y, z);
+    const glow = new THREE.MeshBasicMaterial({ color: S.color, fog: false });
     // the gateway: a steel frame with a light line round the inside
-    for (const sx of [-1, 1]) { box(0.4, 3.5, 0.6, steel, S.x + sx * 1.45, 1.75, z + 0.3); box(0.05, 3.3, 0.06, glow, S.x + sx * 1.24, 1.65, z + 0.62); }
-    box(3.3, 0.35, 0.65, steel, S.x, 3.42, z + 0.32); box(2.53, 0.05, 0.06, glow, S.x, 3.24, z + 0.66);
-    add(new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.25), portalMat(S.color)), S.x, 1.63, z + 0.1);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: S.color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(5, 5, 1); add(halo, S.x, 1.7, z + 0.7);
+    for (const sx of [-1, 1]) { box(0.4, 3.5, 0.6, steel, sx * 1.45, 1.75, 0.3); box(0.05, 3.3, 0.06, glow, sx * 1.24, 1.65, 0.62); }
+    box(3.3, 0.35, 0.65, steel, 0, 3.42, 0.32); box(2.53, 0.05, 0.06, glow, 0, 3.24, 0.66);
+    add(new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.25), portalMat(S.color)), 0, 1.63, 0.1);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: S.color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(5, 5, 1); add(halo, 0, 1.7, 0.7);
     // light path on the floor
-    for (let k = 0; k < 4; k++) { const a = add(new THREE.Mesh(pickArrowGeo, new THREE.MeshBasicMaterial({ color: S.color, transparent: true, opacity: 0.85 - k * 0.17, depthWrite: false })), S.x, 0.015, z + 1.5 + k * 0.6); a.rotation.x = -Math.PI / 2; }
+    for (let k = 0; k < 4; k++) { const a = add(new THREE.Mesh(pickArrowGeo, new THREE.MeshBasicMaterial({ color: S.color, transparent: true, opacity: 0.85 - k * 0.17, depthWrite: false })), 0, 0.015, 1.5 + k * 0.6); a.rotation.x = -Math.PI / 2; }
     // the sign: name, rules and how many are playing on that server
-    S.sign = makePanel(1024, 256, 4.4); S.sign.mesh.material.depthTest = true; S.sign.mesh.renderOrder = 0; box(4.3, 1.02, 0.62, trim, S.x, 4.15, z + 0.31); add(S.sign.mesh, S.x, 4.15, z + 0.63); S.shown = null; drawServerSign(S, null);
-    // two gophers beside each gateway show what the mode is
-    for (const sx of [-1, 1]) {
-      const x = S.x + sx * 2.22, gz = z + 1.15, gph = makeGopher(sx > 0 ? 1 : 0), g = gph.group;
+    S.sign = makePanel(1024, 256, 4.4); S.sign.mesh.material.depthTest = true; S.sign.mesh.renderOrder = 0; box(4.3, 1.02, 0.62, trim, 0, 4.15, 0.31); add(S.sign.mesh, 0, 4.15, 0.63); S.shown = null; drawServerSign(S, null);
+    // gophers beside the gateways show what the mode is: one in blue left of 2v2, one in red right of 3v3, and two at each paintball gateway
+    for (const sx of S.size === 2 ? [-1] : S.size === 3 ? [1] : S.size ? [] : [-1, 1]) {
+      const x = sx * (S.size ? 2.4 : 2.3), gz = 1.15, gph = makeGopher(sx > 0 ? 1 : 0), g = gph.group, at = G.localToWorld(new THREE.Vector3(x, 0, gz));
       add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.3, 32), trim), x, 0.15, gz); const ring = add(new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.014, 8, 40), glow), x, 0.3, gz); ring.rotation.x = Math.PI / 2;
-      rooms.pick.boxes.push([x - 0.45, x + 0.45, gz - 0.45, gz + 0.45, 1.6]);
-      g.position.set(x, 0.3, gz); g.rotation.y = Math.atan2(PRCX - x, PRSZ - gz); pickRoom.add(g);       // looking at you
-      if (S.id === 'gun') {
+      rooms.pick.boxes.push([at.x - 0.45, at.x + 0.45, at.z - 0.45, at.z + 0.45, 1.6]);
+      g.position.set(x, 0.3, gz); g.rotation.y = Math.atan2(PRCX - at.x, PRSZ - at.z) - S.ry; G.add(g);       // looking at you
+      if (S.size) {
         const team = sx < 0 ? 'blue' : 'red', band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 6, 20), teamBand(TEAM[team].color)); band.rotation.x = Math.PI / 2; band.position.y = 0.08; band.scale.set(1, 1.2, 1); gph.head.add(band);
         pbHoldGun(gph, makeGun(sx < 0 ? 'rifle' : 'smg'));
       } else {
@@ -10813,6 +10818,7 @@ function buildPickRoom() {
         }
       }
     }
+    mergeStatic(G);
   }
   // the way back, behind you
   box(1.9, 2.7, 0.1, trim, PRCX, 1.35, PRZ1 - 0.06); add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.5), portalMat(0xffd8a0)), PRCX, 1.27, PRZ1 - 0.12).rotation.y = Math.PI;
@@ -10823,7 +10829,7 @@ const pickArrowGeo = new THREE.ShapeGeometry(new THREE.Shape([[-0.45, 0], [0, 0.
 function drawServerSign(S, n) {             // n = players on that server right now (null = online play is off or not answering)
   const { g, c, tex } = S.sign, col = '#' + new THREE.Color(S.color).lerp(new THREE.Color(0xffffff), 0.25).getHexString();
   g.clearRect(0, 0, c.width, c.height); g.fillStyle = '#0c0e12'; g.beginPath(); g.roundRect(4, 4, c.width - 8, c.height - 8, 26); g.fill(); g.strokeStyle = col; g.lineWidth = 8; g.stroke();
-  g.textAlign = 'center'; g.fillStyle = col; g.font = 'bold 100px sans-serif'; g.fillText(S.name, 512, n === null ? 124 : 104, 960);
+  g.textAlign = 'center'; g.fillStyle = col; g.font = `bold ${S.size ? 126 : 100}px sans-serif`; g.fillText(S.name, 512, n === null ? 128 : 110, 960);
   g.fillStyle = '#e8ecf2'; g.font = '46px sans-serif'; g.fillText(S.sub, 512, n === null ? 200 : 164, 960);
   if (n !== null) { g.fillStyle = '#ffd25a'; g.font = 'bold 42px sans-serif'; g.fillText(`${n} playing now`, 512, 222, 960); }
   tex.needsUpdate = true;
@@ -10841,24 +10847,30 @@ function enterPickRoom() {
   state = 'pick'; resetBody(); sky.set(null);
   level.visible = false; lobby.visible = false; gym.visible = false; sandbox.visible = false; pickRoom.visible = true;
   monster.group.position.set(9999, 0, 9999);
-  poolLights.forEach((l, i) => { const S = gunServers[i]; l.position.set(S ? S.x : PRCX, S ? 3.6 : PRH - 0.8, S ? PRZ0 + 3.4 : PRZ1 - 3); l.intensity = S ? 26 : 40; l.distance = 0; l.decay = 1.6; l.color.set(0xf0f4ff); });
+  poolLights.forEach((l, i) => { l.position.set(PRCX + [-10, -3.8, 3.8, 10][i], 3.8, PRZ0 + (i % 3 ? 4 : 5)); l.intensity = 34; l.distance = 0; l.decay = 1.6; l.color.set(0xf0f4ff); });
   scene.fog.density = 0.008; ambient.intensity = 0.7; flashlightOn = false; flashlight.intensity = 0;
   camera.getWorldPosition(headPos); rig.position.x += PRCX - headPos.x; rig.position.z += PRSZ - headPos.z;
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(PRCX, 0, PRZ0)); else { rig.rotation.y = 0; yaw = 0; pitch = 0; }
   pick.countT = 0;
-  showMessage(renderer.xr.isPresenting ? 'PICK A MODE\nWalk through a gateway to teleport there' : 'PICK A MODE\nWalk through a gateway, or press 1, 2 or 3', 4, '#e8d77a');
+  showMessage(renderer.xr.isPresenting ? 'PICK A MODE\nWalk through a gateway to teleport there' : 'PICK A MODE\nWalk through a gateway, or press 1 to 6', 4, '#e8d77a');
 }
-function startGunServer(id) {               // 'gun', 'ffa' or 'duo': teleport to that mode's own server
-  pickRoom.visible = false; startGunGame(); if (id !== 'gun') pbEnter(id);
-  tpVeil.material.color.set(gunServers.find(S => S.id === id).color).lerp(new THREE.Color(0xffffff), 0.6); tpT = TP_TIME; play(chimeBuf, 0.9, 0.5);
+function startGunServer(id) {               // '1v1' to '4v4', 'ffa' or 'duo': teleport to that mode's own server
+  const S = gunServers.find(S => S.id === id); if (S.size) gg.size = S.size;
+  pickRoom.visible = false; startGunGame(); if (!S.size) pbEnter(id);
+  tpVeil.material.color.set(S.color).lerp(new THREE.Color(0xffffff), 0.6); tpT = TP_TIME; play(chimeBuf, 0.9, 0.5);
 }
-function pickKey(code) { const S = gunServers[['Digit1', 'Digit2', 'Digit3'].indexOf(code)]; if (S) startGunServer(S.id); }
+function pickKey(code) { const S = gunServers[['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(code)]; if (S) startGunServer(S.id); }
 function updatePickRoom(dt) {
   updatePlayer(dt); camera.getWorldPosition(headPos);
-  if (headPos.z < PRZ0 + 1.0) { const S = gunServers.find(S => Math.abs(headPos.x - S.x) < 1.2); if (S) { startGunServer(S.id); return; } }
+  const over = Math.abs(headPos.x - PRCX) - (headPos.z - PRZ0) - ((PRX1 - PRX0) / 2 - PRCUT - RADIUS * Math.SQRT2);      // stay in front of the slanted corners
+  if (over > 0) { const k = Math.sign(headPos.x - PRCX) * over / 2; rig.position.x -= k; rig.position.z += over / 2; headPos.x -= k; headPos.z += over / 2; }
+  for (const S of gunServers) {
+    const dx = headPos.x - S.x, dz = headPos.z - S.z, c = Math.cos(S.ry), n = Math.sin(S.ry);
+    if (dx * n + dz * c < 1 && Math.abs(dx * c - dz * n) < 1.2) { startGunServer(S.id); return; }
+  }
   if (headPos.z > PRZ1 - 0.75 && Math.abs(headPos.x - PRCX) < 0.8) { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; }
   pick.countT -= dt; if (pick.countT <= 0) { pick.countT = 10; countServers(); }
-  desktopHud.textContent = 'Pick a mode: 1 Gun Game · 2 Paintball free for all · 3 Paintball teams of 2 · or walk through a gateway  ·  The door behind you goes back to the lobby';
+  desktopHud.textContent = 'Pick a mode: 1 to 4 Gun Game 1v1 to 4v4 · 5 Paintball free for all · 6 Paintball teams of 2 · or walk through a gateway  ·  The door behind you goes back to the lobby';
 }
 
 // ---------- Online play ----------
@@ -10871,7 +10883,7 @@ const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
 const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
-function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', pick: 'gunpick', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: pb.on ? (pb.kind === 'duo' ? 'paintduo' : 'paintffa') : 'gun', tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
+function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', pick: 'gunpick', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: pb.on ? (pb.kind === 'duo' ? 'paintduo' : 'paintffa') : `gun${gg.size}v${gg.size}`, tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
 function netSend(m) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); }
