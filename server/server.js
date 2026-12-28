@@ -25,7 +25,7 @@ const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg)); };
 const cleanCode = (s) => /^\d{4,6}$/.test(String(s || '')) ? String(s) : '';   // private rooms: 4-6 digit codes
-const cleanName = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 14) || 'Gopher';
+const cleanName = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 20) || 'Gopher';
 
 function leaveRoom(c) {
   const r = c.room; if (!r) return;
