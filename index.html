@@ -12,6 +12,9 @@
   #overlay h1 { font-size: 44px; letter-spacing: 6px; color: #e8d77a; margin: 0 0 8px; }
   #overlay p { max-width: 560px; line-height: 1.5; color: #cfc8a0; margin: 6px 16px; }
   #overlay .small { font-size: 13px; color: #8f896a; }
+  #namebox { margin: 14px 16px 6px; padding: 12px 18px; border: 1px solid #5a5230; border-radius: 12px; background: #1a170a; cursor: default; }
+  #namebox label { display: block; margin-bottom: 8px; color: #e8d77a; font-weight: bold; }
+  #namebox input { width: 280px; max-width: 70vw; padding: 10px 12px; font: bold 20px system-ui, sans-serif; text-align: center; color: #fff; background: #000; border: 2px solid #e8d77a; border-radius: 8px; }
   #hud { position: fixed; left: 16px; bottom: 16px; z-index: 3; font-size: 15px; text-shadow: 0 0 4px #000; pointer-events: none; }
   #msg { white-space: pre-line; position: fixed; top: 38%; width: 100%; text-align: center; font-size: 34px; letter-spacing: 3px; z-index: 3;
     text-shadow: 0 0 10px #000; pointer-events: none; }
@@ -32,6 +35,8 @@
 <div id="overlay">
   <h1>LOST FLOORS</h1>
   <p>You start in the lobby. Walk through the <b>Normal</b> door, find the <b>3 glowing keys</b>, then reach the <b>exit door</b>. Something walks these halls. It hears you run and it sees your light.</p>
+  <div id="namebox"><label for="nameinput">Your Meta username</label><input id="nameinput" type="text" maxlength="20" placeholder="type it here" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <p class="small">Other players see it above your head. You only type it once.</p>
   <p class="small">Quest: tap <b>Enter VR</b>. Left stick moves, hold left grip to run, right stick turns, right trigger toggles the flashlight.</p>
   <p class="small">Computer: click to play. WASD moves, Shift runs, mouse looks, F toggles the flashlight.</p>
 </div>
@@ -3686,6 +3691,51 @@ function textPlane(text, w, h, fg = '#fff', bg = 'rgba(0,0,0,0)', px = 64) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true }));
 }
+// Your name is the Meta username you type on the start page (a web page can't read it from the headset by itself, so it
+// is not checked). Until you type one you get a random "Gopher 1234". The server cleans names the same way.
+const NAME_MAX = 20, cleanName = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, NAME_MAX);
+const isRandomName = (n) => /^Gopher \d{4}$/.test(n);
+const randomName = () => 'Gopher ' + (1000 + Math.floor(Math.random() * 9000));
+let myName = (() => { try { return cleanName(localStorage.getItem('lostfloors.name')); } catch { return ''; } })() || randomName();
+function setMyName(n) {
+  n = cleanName(n); myName = n || (isRandomName(myName) ? myName : randomName());
+  try { localStorage.setItem('lostfloors.name', myName); } catch {}
+  if (cshop.selfTag) cshop.selfTag.userData.write(myName);
+}
+try { localStorage.setItem('lostfloors.name', myName); } catch {}
+{
+  const box = document.getElementById('namebox'), input = document.getElementById('nameinput');
+  input.value = isRandomName(myName) ? '' : myName;
+  box.addEventListener('click', (e) => e.stopPropagation());                 // typing your name doesn't start the game
+  input.addEventListener('input', () => setMyName(input.value));
+  input.addEventListener('blur', () => { input.value = isRandomName(myName) ? '' : myName; });   // show the name as others will see it
+  for (const ev of ['keydown', 'keyup']) input.addEventListener(ev, (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
+}
+// A name tag that floats over a gopher's head: a sprite, so it always faces whoever looks at it. Walls still hide it.
+const TAG_H = 0.2, TAG_W = TAG_H * 1024 / 160;
+function makeNameTag(name) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 160;
+  const g = c.getContext('2d'), t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+  tag.scale.set(TAG_W, TAG_H, 1); tag.raycast = () => {};
+  tag.userData.write = (text, color = '#fff') => {
+    g.clearRect(0, 0, c.width, c.height); g.font = 'bold 92px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const tw = Math.min(940, g.measureText(text).width), w = tw + 72;
+    g.fillStyle = 'rgba(0,0,0,0.6)'; g.beginPath(); g.roundRect((c.width - w) / 2, 12, w, 136, 44); g.fill();
+    g.fillStyle = color; g.fillText(text, c.width / 2, 84, 940); t.needsUpdate = true;
+  };
+  tag.userData.write(name); return tag;
+}
+// put the tag just above the head, or above the hat if they wear one
+const _ntB = new THREE.Box3(), _ntV = new THREE.Vector3();
+function placeNameTag(tag, gph) {
+  const tilt = gph.head.rotation.x; gph.head.rotation.x = 0; gph.group.updateWorldMatrix(true, true);
+  _ntB.setFromObject(gph.head); gph.head.rotation.x = tilt;
+  gph.group.worldToLocal(_ntV.set(gph.group.position.x, _ntB.max.y, gph.group.position.z));
+  tag.userData.baseY = Math.max(1.1, _ntV.y) + 0.05; sizeNameTag(tag, 1);
+}
+// k makes it bigger; the bottom edge stays where it is, so it never covers the face
+function sizeNameTag(tag, k) { tag.scale.set(TAG_W * k, TAG_H * k, 1); tag.position.y = tag.userData.baseY + TAG_H * k / 2; }
 function box(w, h, d, mat, x, y, z, solid = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); lobby.add(m);
   if (solid) lobbyBoxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h / 2]);
@@ -7920,6 +7970,11 @@ function buildCosShop(Reflector) {
 function dressSelf() {
   if (!cshop.selfAv) return;
   dressGopher(cshop.selfAv, wornIds());
+  if (!cshop.selfTag) {   // your own name tag, seen in the mirrors, drawn flipped so you can read it there
+    cshop.selfTag = makeNameTag(myName); cshop.selfAv.group.add(cshop.selfTag);
+    const m = cshop.selfTag.material.map; m.wrapS = THREE.RepeatWrapping; m.repeat.x = -1;
+  }
+  placeNameTag(cshop.selfTag, cshop.selfAv);
   cshop.selfAv.group.traverse(o => { o.layers.set(5); if (o.isMesh) o.castShadow = false; });
 }
 function cosChanged() {
@@ -10876,13 +10931,12 @@ function updatePickRoom(dt) {
 // ---------- Online play ----------
 // Off until the game is released. Before then it only turns on with ?online=1 in the link (for testing).
 // Each mode is its own set of rooms on the server (up to 10 players per room). You see the other players
-// as gophers with their head and paws. No chat and no typed names on purpose: everyone gets a random name.
+// as gophers with their head and paws and a name tag. There is no typed chat.
 const RELEASED = false;
 const urlParams = new URLSearchParams(location.search);
 const ONLINE = RELEASED || urlParams.get('online') === '1';
 const NET_URL = urlParams.get('server') || 'wss://lost-floors-server.onrender.com';
 const net = { code: '', roomCode: '', ws: null, id: 0, host: 0, room: null, mode: null, connected: false, peers: new Map(), sendT: 0, retryT: 0, retryWait: 2, stateT: 0, lastState: null };
-const myName = (() => { let n = localStorage.getItem('lostfloors.name'); if (!n) { n = 'Gopher ' + (1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('lostfloors.name', n); } catch {} } return n; })();
 function netModeOf(s) { return ({ lobby: 'lobby', vote: 'lobby', pick: 'gunpick', play: 'normal', dying: 'normal', caught: 'normal', escaped: 'normal', gym: 'gym', sandbox: 'sandbox', mine: 'mine', gun: pb.on ? (pb.kind === 'duo' ? 'paintduo' : 'paintffa') : `gun${gg.size}v${gg.size}`, tag: 'tag', chess: chTables[0].mode === 'online' ? 'chess' : 'solo', golf: gf.online ? 'golf' : 'solo' })[s] || null; }
 const netActive = () => ONLINE && net.connected && net.mode === netModeOf(state);
 const netIsHost = () => !netActive() || net.host === net.id;
@@ -10905,7 +10959,7 @@ function netMessage(m) {
   if (m.t === 'join') { addPeer(m.id, m.name); showMessage(`${m.name} joined`, 1.5, '#9cf'); play(chimeBuf, 0.3, 1.6); return; }
   if (m.t === 'leave') { removePeer(m.id); return; }
   if (m.t === 'host') { net.host = m.id; return; }
-  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0; if ((m.cs || '') !== (p.cs || '')) { p.cs = m.cs || ''; dressGopher(p.gph, p.cs ? p.cs.split(',') : []); }
+  if (m.t === 'pose') { const p = net.peers.get(m.from); if (p) { p.pose = m; p.seen = 0; if ((m.cs || '') !== (p.cs || '')) { p.cs = m.cs || ''; dressGopher(p.gph, p.cs ? p.cs.split(',') : []); placeNameTag(p.label, p.gph); }
     p.level = Math.max(1, Math.min(MAX_LEVEL, Number(m.lv) | 0 || 1));
     const ci = Math.abs(Number(m.c) | 0) % PLAYER_COLORS.length; if (ci !== p.colorIdx) { p.colorIdx = ci; if (p.hatMat) p.hatMat.color.set(PLAYER_COLORS[ci][1]); }
     const fu = Math.abs(Number(m.fu) | 0) % FURS.length; if (fu !== p.fur) { p.fur = fu; refur(p.g, fu); refur(p.pawL, fu); refur(p.pawR, fu); } } return; }
@@ -10915,12 +10969,12 @@ function netMessage(m) {
 function addPeer(id, name) {
   if (net.peers.has(id)) return;
   const gph = makeGopher(), g = gph.group; scene.add(g);
-  const label = textPlane(name, 0.9, 0.18, '#fff', 'rgba(0,0,0,0.55)', 56); label.position.y = 1.1; g.add(label);
+  const label = makeNameTag(name); g.add(label); placeNameTag(label, gph);
   const pawL = makePaw('left'), pawR = makePaw('right'); scene.add(pawL, pawR); pawL.visible = pawR.visible = false;
   let hatMat = null; gph.head.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0xf2b81c) hatMat = o.material; });
   net.peers.set(id, { id, name, gph, g, label, pawL, pawR, hatMat, level: 1, colorIdx: 0, fur: 0, pose: null, seen: 0, it: false, cur: { h: new THREE.Vector3(), yaw: 0, feet: 0 }, init: false });
 }
-function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
+function removePeer(id) { const p = net.peers.get(id); if (!p) return; scene.remove(p.g, p.pawL, p.pawR); p.label.material.map.dispose(); p.label.material.dispose(); if (p.voice) { p.voice.node.disconnect(); p.voice.gain.disconnect(); } net.peers.delete(id); }
 function clearPeers() { for (const id of [...net.peers.keys()]) removePeer(id); }
 // stretch a gopher's arm from its shoulder to where its paw is, so tracked paws never float
 const _raS = new THREE.Vector3(), _raT = new THREE.Vector3(), _raQ = new THREE.Quaternion(), _raDown = new THREE.Vector3(0, -1, 0);
@@ -10944,8 +10998,7 @@ function updatePeers(dt, t) {
     p.g.position.set(p.cur.h.x, p.cur.feet, p.cur.h.z); p.g.rotation.y = p.cur.yaw;
     // tilt the head up/down a little with where they look
     p.gph.head.rotation.x = -(m.h[4] || 0) * 0.6;
-    p.label.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0))));
-    p.label.quaternion.premultiply(p.g.quaternion.clone().invert());
+    sizeNameTag(p.label, THREE.MathUtils.clamp(p.g.position.distanceTo(camera.getWorldPosition(_ntV)) / 4, 1, 3.5));   // grows with distance so you can still read it
     for (const [paw, arr, arm] of [[p.pawL, m.l, p.gph.armR], [p.pawR, m.r, p.gph.armL]]) {
       if (arr) { paw.visible = true; const target = new THREE.Vector3(arr[0], arr[1], arr[2]); paw.position.lerp(target, paw.userData.init ? k : 1); paw.userData.init = true; curlPaw(paw, +arr[3] || 0, +arr[4] || 0, dt, +arr[5] || 0, +arr[6] || 0); arm.visible = true; reachArm(p.g, arm, paw); }
       else { paw.visible = false; arm.visible = true; if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); } }
@@ -11086,8 +11139,7 @@ function drawPeerLabel(p) {
   const talking = p.talkT > 0, muted = voice.muted.has(p.name);
   const key = (talking ? 't' : '') + (muted ? 'm' : '');
   if (p.labelKey === key) return; p.labelKey = key;
-  const fresh = textPlane((muted ? '🔇 ' : talking ? '🔊 ' : '') + p.name, 0.9, 0.18, muted ? '#f99' : talking ? '#8f8' : '#fff', 'rgba(0,0,0,0.55)', 56);
-  p.label.material.map.dispose(); p.label.material.map = fresh.material.map; p.label.material.needsUpdate = true;
+  p.label.userData.write((muted ? '🔇 ' : talking ? '🔊 ' : '') + p.name, muted ? '#f99' : talking ? '#8f8' : '#fff');
 }
 let muteTouchCd = 0, voiceSwitch = null;
 function drawVoiceSwitch() {
@@ -11231,7 +11283,7 @@ function drawLeaderboard() {
     const y = LB_TOP + i * LB_ROW;
     g.fillStyle = r.you ? 'rgba(232,215,122,0.15)' : i % 2 ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.08)'; g.fillRect(6, y, w - 12, LB_ROW - 3);
     g.fillStyle = PLAYER_COLORS[r.color % PLAYER_COLORS.length][1]; g.beginPath(); g.roundRect(12, y + 5, 24, 24, 5); g.fill();
-    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = `${r.you ? 'bold ' : ''}21px sans-serif`; g.fillText(r.name + (r.you ? ' (you)' : ''), 44, y + 25);
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = `${r.you ? 'bold ' : ''}21px sans-serif`; g.fillText(r.name + (r.you ? ' (you)' : ''), 44, y + 25, 198);
     g.fillStyle = '#9cf'; g.font = 'bold 20px sans-serif'; g.fillText(`Lv ${r.level}`, 248, y + 25);
     const muted = r.peer && voice.muted.has(r.name);
     g.fillStyle = r.you ? '#5a4a2a' : muted ? '#a83a3a' : '#3a5a3a'; g.beginPath(); g.roundRect(318, y + 3, 86, LB_ROW - 9, 7); g.fill();
@@ -13486,7 +13538,7 @@ function makeGolfer(id, name, kind, opt = {}) {
   const i = gf.golfers.length, color = GF_COLORS[i % 4];
   const mesh = new THREE.Mesh(gfBallGeo, gfBallMat); mesh.castShadow = true; mesh.visible = false; golfRoot.add(mesh);
   // the golfer's name floats over their ball, with a dot in their colour and a little pointer down to the ball
-  const shown = String(kind === 'me' ? myName : name || 'Golfer').slice(0, 18);
+  const shown = String(kind === 'me' ? myName : name || 'Golfer').slice(0, NAME_MAX);
   const dot = canvasTex(512, 160, (g, W) => {
     g.font = 'bold 60px sans-serif'; const tw = Math.min(380, g.measureText(shown).width), w = tw + 112, x0 = (W - w) / 2;
     g.fillStyle = 'rgba(12,16,12,0.7)'; g.beginPath(); g.roundRect(x0, 12, w, 96, 48); g.fill();
@@ -14173,7 +14225,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { rooms, enterPickRoom, startGunServer, gunServers, pressShopTag, clickGunPad, touchGunPads, nextShopGun, pbSetMarker, PB_MARKERS, SHOP_GUNS, PB_SHOP, get pbM() { return pbM; }, get pbGuns() { return [pbGunVR, pbGunDesk]; }, gunShop, get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { setMyName, get myName() { return myName; }, rooms, enterPickRoom, startGunServer, gunServers, pressShopTag, clickGunPad, touchGunPads, nextShopGun, pbSetMarker, PB_MARKERS, SHOP_GUNS, PB_SHOP, get pbM() { return pbM; }, get pbGuns() { return [pbGunVR, pbGunDesk]; }, gunShop, get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
