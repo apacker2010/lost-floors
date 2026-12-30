@@ -1780,6 +1780,7 @@ function buildWarehouse(kit) {
     add(new THREE.BoxGeometry(1.5, 0.1, 0.24), M.steel, ox, 2.3, oz, 0, ry);
     const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.2, 0.05), M.upright.clone()); door.material.color.set(0x5a4a3a);
     const hinge = new THREE.Group(); hinge.position.set(ox + sx * 0.65 + dx * 0.05, 0.02, oz + sz * 0.65 + dz * 0.05); hinge.rotation.set(0, ry + 1.9, 0.04); door.position.set(-0.65, 1.1, 0); hinge.add(door); level.add(hinge);
+    for (let k = 0; k < 6; k++) { const r = 0.12 + k * 0.215, a = hinge.rotation.y, lx = hinge.position.x - Math.cos(a) * r, lz = hinge.position.z + Math.sin(a) * r; levelBoxes.push([lx - 0.08, lx + 0.08, lz - 0.08, lz + 0.08, 2.2]); }
     const sign = textPlane('W-3\nNO ENTRY', 0.9, 0.45, '#e8e0c8', 'rgba(150,30,20,0.85)', 70); sign.position.set(ox + dx * 0.11, 2.62, oz + dz * 0.11); sign.rotation.y = ry; level.add(sign);
     add(new THREE.SphereGeometry(0.06, 8, 6), M.bulb, ox + dx * 0.16 + sx * 0.6, 2.62, oz + dz * 0.16 + sz * 0.6);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff9a40, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -1981,6 +1982,12 @@ function buildAuditorium() {
   add(mergeGeometries([bx(-0.32, 0.32, SH, SH + 1.05, 4.6, 5.05), new THREE.BoxGeometry(0.7, 0.04, 0.55).rotateX(-0.3).translate(0, SH + 1.12, 4.85)]), lect, true).position.x = -5;
   const mic = add(mergeGeometries([new THREE.CylinderGeometry(0.012, 0.012, 0.4, 6).rotateX(0.6).translate(0, SH + 1.25, 4.72), new THREE.SphereGeometry(0.03, 8, 6).translate(0, SH + 1.42, 4.6)]), std3(0x1a1a1a, 0.3, { metalness: 0.8 }));
   mic.position.x = -5;
+  solid(-5.35, -4.65, 4.55, 5.1, SH + 1.15, SH);                                                                    // lectern
+  solid(-0.08, 0.08, SD - 1.28, SD - 1.12, SH + 1.5, SH);                                                           // mic stand
+  for (const u of [-3.2, 3.2]) solid(u - 0.3, u + 0.3, SD - 0.78, SD - 0.32, SH + 0.32, SH);                        // floor monitors
+  solid(-SW, SW, 0.28, 0.52, 7, SH);                                                                                // the black curtain at the back
+  for (const s of [-1, 1]) { const span = (a, b, v0, v1) => solid(Math.min(s * a, s * b), Math.max(s * a, s * b), v0, v1, 7, SH);
+    span(SW - 5.2, SW, 5.88, 6.12); for (const v of [1.8, 4.6]) span(SW - 1.6, SW, v - 0.08, v + 0.08); }           // the red curtains and the legs
   if (GORE) {
     const pools = [[0, 3.8, 3.2], [0.3, 5.6, 1.4], [-0.2, 6.6, 1.1]];
     pools.forEach(([u, v, sc], i) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(sc, sc), splatMats[i % splatMats.length]); p.rotation.set(-Math.PI / 2, 0, i * 2.1); p.position.set(u, SH + 0.012, v); g.add(p); });
@@ -3454,7 +3461,7 @@ const HAND_R = 0.06, MAX_SPEED = 6, LAUNCH = 1.3, GROUND_FRICTION = 3.5, GRAVITY
 // (a small hop for a little push, up to about 1 m for a big overhead swing). Tiny hand wobbles while you stand still don't move you.
 const SWING_HEIGHT_K = 3.5, SWING_SPEED_K = 0.45, STILL_SPEED = 0.3;
 const PUSH_SLACK = 0.008, PUSH_SMOOTH = 60;   // a resting paw may wobble 8 mm before it moves you; pushes are smoothed over about a frame so hand shake doesn't shake your view
-const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0 };
+const body = { vel: new THREE.Vector3(), hist: [], airborne: false, jump: 0, last: { x: 0, z: 0, state: '' } };   // last: where you stood last frame
 const stick = { x: 0, z: 0 };   // the left stick, eased
 const handState = { left: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() }, right: { touch: false, raw: new THREE.Vector3(), vis: new THREE.Vector3(), tapCd: 0, peak: 0, vy: 0, prevY: null, swing: null, push: new THREE.Vector3() } };
 
@@ -3599,60 +3606,84 @@ function placePaws() {
   rig.updateMatrixWorld(true);
   for (const side of ['left', 'right']) {
     const c = controllers[side]; if (!c) continue;
-    if (!handState[side].touch) c.getWorldPosition(handState[side].vis);
+    if (!handState[side].touch) {
+      const vis = c.getWorldPosition(handState[side].vis);
+      if (isMonster()) { const s = handSurface(vis); if (s) vis.copy(s); }   // the monster's claws stop at walls, floors and furniture too
+    }
     paws[side].position.copy(handState[side].vis); c.getWorldQuaternion(paws[side].quaternion);
   }
 }
 function resetBody() { stick.x = stick.z = 0; for (const h of Object.values(handState)) { h.touch = false; h.swing = null; }
-  body.vel.set(0, 0, 0); body.hist.length = 0; rig.position.y = 0; monSwing.speed = 0; monSwing.prev.left = monSwing.prev.right = null; }
+  body.vel.set(0, 0, 0); body.hist.length = 0; body.last.state = ''; rig.position.y = 0; monSwing.speed = monSwing.vy = monSwing.effort = 0; monSwing.prev.left = monSwing.prev.right = null; }
 
 // ---------- Monster arm-swing walking (Be the Monster, VR) ----------
 // The monster stands tall, so it can't push off the floor like a gopher. Swing your arms back and forth like you're
-// running and you stride forward the way you're looking. Heavy: you stay glued to the floor (no hops, no gliding)
-// and you stop a moment after your arms stop.
-const MON_SWING_DEAD = 0.45, MON_SWING_K = 2.4, MON_MAX = 4.6, MON_ACCEL = 7, MON_STOP = 11, MON_GRAVITY = 30;
-const monSwing = { speed: 0, vy: 0, prev: { left: null, right: null }, armSpd: { left: 0, right: 0 }, stepT: 0 };
-function updateMonsterSwing(dt) {
-  let sum = 0, n = 0;
+// running and you stride the way you're looking; the left stick walks you any way you like (sideways and backwards too).
+// Heavy: no gliding. You're at full speed right away, keep one steady speed while you swing, and stop when your arms stop.
+// B or Y = pounce: a short, heavy jump (onto desks, over boxes).
+// Andrew asked for "less gravity" but hates "floaty": MON_GRAVITY and MON_JUMP are the two numbers to change (lower gravity = higher, slower jumps).
+const MON_SWING_DEAD = 0.45, MON_SWING_K = 2.4, MON_MAX = 4.8, MON_STICK = 4.0, MON_ACCEL = 16, MON_STOP = 30, MON_REST = 0.06, MON_GRAVITY = 26, MON_JUMP = 6.2;
+const monSwing = { speed: 0, vy: 0, effort: 0, rest: 0, dir: new THREE.Vector3(0, 0, -1), prev: { left: null, right: null }, armSpd: { left: 0, right: 0 }, stepT: 0 };
+const isMonster = () => state === 'hunt' || state === 'huntover';
+// stick: which way the left stick pushes you (world direction, length 0 to 1)
+function updateMonsterSwing(dt, stickDir = null) {
+  let sum = 0, n = 0, jump = false;
   for (const side of ['left', 'right']) {
     const c = controllers[side];
     paws[side].visible = !!c;
     if (!c) { monSwing.prev[side] = null; continue; }
+    if (c.userData.source?.gamepad?.buttons[5]?.pressed) jump = true;
     // speed of the hand relative to your body (c.position is local to the body, so walking itself doesn't count)
     const prev = monSwing.prev[side];
-    if (prev) monSwing.armSpd[side] += (c.position.distanceTo(prev) / Math.max(dt, 1e-3) - monSwing.armSpd[side]) * Math.min(1, dt * 12);
+    if (prev) monSwing.armSpd[side] += (c.position.distanceTo(prev) / Math.max(dt, 1e-3) - monSwing.armSpd[side]) * Math.min(1, dt * 30);
     monSwing.prev[side] = (prev || new THREE.Vector3()).copy(c.position);
     if (hunt.tug?.side === side) continue;             // pulling an arm off doesn't walk you around
     sum += monSwing.armSpd[side]; n++;
   }
+  // your hands stop for a moment at each end of a swing: keep the effort through that, or you'd surge and drift like a boat. Resting hands brake hard
   const swing = n ? sum / n : 0;
-  const want = Math.min(MON_MAX, Math.max(0, swing - MON_SWING_DEAD) * MON_SWING_K);
-  monSwing.speed += (want - monSwing.speed) * Math.min(1, dt * (want > monSwing.speed ? MON_ACCEL : MON_STOP));
-  if (monSwing.speed < 0.05) monSwing.speed = 0;
-  camera.getWorldDirection(tmpV); tmpV.y = 0;
-  if (tmpV.lengthSq() > 1e-6) { tmpV.normalize(); rig.position.addScaledVector(tmpV, monSwing.speed * dt); }
-  body.vel.set(tmpV.x * monSwing.speed, 0, tmpV.z * monSwing.speed);
-  // always on the floor: fall straight down fast if you walk off something
+  monSwing.rest = swing < 0.3 ? monSwing.rest + dt : 0;
+  monSwing.effort = Math.max(swing, monSwing.effort * Math.exp(-dt * (monSwing.rest > MON_REST ? 40 : 1.2)));
+  const stickLen = stickDir ? Math.min(1, stickDir.length()) : 0;
+  const want = Math.max(Math.min(MON_MAX, Math.max(0, monSwing.effort - MON_SWING_DEAD) * MON_SWING_K), stickLen * MON_STICK);
   camera.getWorldPosition(headPos);
-  const gy = groundAt(headPos.x, headPos.z, rig.position.y);
-  if (rig.position.y > gy) { monSwing.vy -= MON_GRAVITY * dt; rig.position.y = Math.max(gy, rig.position.y + monSwing.vy * dt); }
-  else { rig.position.y = gy; monSwing.vy = 0; }
+  const gy = groundAt(headPos.x, headPos.z, rig.position.y), grounded = rig.position.y <= gy + 0.001;
+  if (grounded || want > monSwing.speed) monSwing.speed += (want - monSwing.speed) * Math.min(1, dt * (want > monSwing.speed ? MON_ACCEL : MON_STOP));   // a jump keeps its speed
+  if (monSwing.speed < 0.05) monSwing.speed = 0;
+  // the stick wins over where you look, so you can chase one way and look another
+  if (stickLen > 0.05) monSwing.dir.copy(stickDir).setY(0).normalize();
+  else if (want > 0) { camera.getWorldDirection(tmpV); tmpV.y = 0; if (tmpV.lengthSq() > 1e-6) monSwing.dir.copy(tmpV).normalize(); }
+  rig.position.addScaledVector(monSwing.dir, monSwing.speed * dt);
+  body.vel.set(monSwing.dir.x * monSwing.speed, 0, monSwing.dir.z * monSwing.speed);
+  // on the floor unless you pounce or walk off something, and then you come down fast
+  if (grounded && jump && monSwing.vy <= 0) { monSwing.vy = MON_JUMP; play(growlBuf, 0.5, 1.5); }
+  if (!grounded || monSwing.vy > 0) {
+    monSwing.vy -= MON_GRAVITY * dt; rig.position.y += monSwing.vy * dt;
+    const ceil = mazeCeil(headPos.x, headPos.z) - 0.15, head = headPos.y + monSwing.vy * dt;
+    if (head > ceil && monSwing.vy > 0) { rig.position.y -= head - ceil; monSwing.vy = 0; }
+    if (rig.position.y <= gy) { if (monSwing.vy < -2) monsterThump(0.9, 0.6); rig.position.y = gy; monSwing.vy = 0; }
+  } else { rig.position.y = gy; monSwing.vy = 0; }
   // heavy footsteps you can hear and feel
   let noise = 0;
-  if (monSwing.speed > 0.4) {
+  if (monSwing.speed > 0.4 && grounded) {
     monSwing.stepT -= dt * (0.9 + monSwing.speed * 0.45);
-    if (monSwing.stepT <= 0) {
-      monSwing.stepT = 0.7;
-      play(thumpBuf, 0.35 + monSwing.speed * 0.12, 0.55 + Math.random() * 0.1);
-      for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.15 + monSwing.speed * 0.05, 25);
-    }
+    if (monSwing.stepT <= 0) { monSwing.stepT = 0.7; monsterThump(0.35 + monSwing.speed * 0.12, 0.15 + monSwing.speed * 0.05); }
     noise = monSwing.speed > 3 ? 14 : 5;
   }
-  // claws follow your real hands (no sticking to walls as the monster)
-  handState.left.touch = handState.right.touch = false;   // placePaws() puts them there
+  handState.left.touch = handState.right.touch = false;   // placePaws() puts the claws where your hands are
   return noise;
 }
+function monsterThump(vol, buzz) {
+  play(thumpBuf, vol, 0.55 + Math.random() * 0.1);
+  for (const sd of ['left', 'right']) controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(buzz, 25);
+}
 
+// push a standing spot out of everything solid: other gophers first, then furniture and walls (so nobody can shove you into a wall)
+function solidStep(p) {
+  const room = curRoom();
+  collideCreatures(p);
+  if (room) collideRoom(room, p); else { collide(p); collide(p); }
+}
 function updatePlayer(dt) {
   const inVR = renderer.xr.isPresenting;
   let mx = 0, mz = 0, running = false;
@@ -3689,22 +3720,26 @@ function updatePlayer(dt) {
   // move in the direction the head faces (flattened)
   camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
   const fwd = tmpV.clone(), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-  const speed = running ? RUN : WALK;
+  const speed = running ? RUN : WALK, monsterVR = inVR && isMonster();
   if (inVR) { const k = 1 - Math.exp(-(mag ? 12 : 25) * dt); stick.x += (mx - stick.x) * k; stick.z += (mz - stick.z) * k;   // ease in and out of walking, no jerks
     if (!mag && Math.hypot(stick.x, stick.z) < 0.02) stick.x = stick.z = 0; mx = stick.x; mz = stick.z; }
   const move = right.multiplyScalar(mx).add(fwd.multiplyScalar(-mz));
   if (move.lengthSq() > 1) move.normalize();
-  move.multiplyScalar(speed * dt);
+  const armNoise = monsterVR ? updateMonsterSwing(dt, move) : 0;      // the monster's stick and arm swing are one movement
+  move.multiplyScalar(monsterVR ? 0 : speed * dt);
 
   // arm-swing movement (VR only)
-  const armNoise = inVR ? (state === 'hunt' ? updateMonsterSwing(dt) : updateArmMovement(dt)) : 0;
+  const pawNoise = inVR && !monsterVR ? updateArmMovement(dt) : 0;
 
   // collide using the head position (in VR the head can be away from the rig origin)
   camera.getWorldPosition(headPos);
   const p = new THREE.Vector3(headPos.x + move.x, 0, headPos.z + move.z);
-  const room = curRoom();
-  if (room) collideRoom(room, p); else { collide(p); collide(p); }
-  collideCreatures(p);
+  // walk there from where you last stood in small steps, so a fast push or a slow frame can't carry you through something thin
+  const L = body.last, far = L.state === state ? Math.hypot(p.x - L.x, p.z - L.z) : 99;
+  const steps = far < 1.5 ? Math.max(1, Math.ceil(far / 0.15)) : 1, ddx = (p.x - L.x) / steps, ddz = (p.z - L.z) / steps;
+  if (steps > 1) p.set(L.x, 0, L.z);
+  for (let i = 0; i < steps; i++) { if (steps > 1) { p.x += ddx; p.z += ddz; } solidStep(p); }
+  L.x = p.x; L.z = p.z; L.state = state;
   const bx = p.x - (headPos.x + move.x), bz = p.z - (headPos.z + move.z);   // how much a wall pushed us back
   if (Math.abs(bx) > 1e-4) body.vel.x = 0;
   if (Math.abs(bz) > 1e-4) body.vel.z = 0;
@@ -3718,8 +3753,8 @@ function updatePlayer(dt) {
   updateFpBody(dt);
 
   // footsteps and noise
-  let noise = armNoise;
-  if (mag > 0.15) {
+  let noise = Math.max(armNoise, pawNoise);
+  if (mag > 0.15 && !monsterVR) {
     noise = Math.max(noise, running ? 16 : 5);
     stepTimer -= dt;
     if (stepTimer <= 0) { play(stepBuf, running ? 0.9 : 0.4, 0.8 + Math.random() * 0.4); stepTimer = running ? 0.3 : 0.55; }
@@ -4094,8 +4129,8 @@ function buildLobby() {
   ];
   modes.forEach((m, i) => {
     const x = LX0 + 3 + i * ((W - 6) / (modes.length - 1)), z = LZ0;
-    box(0.4, 3.4, 0.5, stone, x - 1.2, 1.7, z + 0.25, false);
-    box(0.4, 3.4, 0.5, stone, x + 1.2, 1.7, z + 0.25, false);
+    box(0.4, 3.4, 0.5, stone, x - 1.2, 1.7, z + 0.25);
+    box(0.4, 3.4, 0.5, stone, x + 1.2, 1.7, z + 0.25);
     box(2.8, 0.45, 0.55, stone, x, 3.55, z + 0.27, false);
     if (m.open) {
       const portal = new THREE.Mesh(new THREE.PlaneGeometry(2, 3.2), portalMat(m.color));
@@ -4156,6 +4191,13 @@ function collideCreatures(pos) {
   if (state === 'tag') for (const b of tg.bots) near.push(b.g.position);
   if (state === 'gym') for (const b of bb.bots) near.push(b.g.position);
   const R2 = 0.5;
+  if (state === 'golf') for (const g of gf.golfers) if (g.gph?.group.visible) near.push(g.gph.group.position);
+  if (isMonster()) for (const b of hunt.bots) {      // the monster is heavy: it shoves a gopher out of the way, unless the gopher has its back to a wall
+    if (!b.alive || carrySide(b) || b.vy !== undefined || hunt.killing?.b === b) continue;
+    const q = b.g.position, dx = q.x - pos.x, dz = q.z - pos.z, d = Math.hypot(dx, dz);
+    if (d >= R2 || d < 1e-4 || Math.abs(q.y - rig.position.y) > 1) continue;
+    q.x += dx / d * (R2 - d); q.z += dz / d * (R2 - d); collide(q); collide(q); near.push(q);
+  }
   for (const c of near) {
     if (Math.abs(c.y - rig.position.y) > 1) continue;
     const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz);
@@ -4511,7 +4553,7 @@ function buildDen() {
     const plate = add(new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.475), new THREE.MeshBasicMaterial({ map: tex, fog: false })), DX0 + 2.15, 1.05, z);
     plate.rotation.set(0, Math.PI / 2, 0); plate.rotateX(-0.5); plate.userData.monster = i;
     add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), ironM), DX0 + 2.12, 0.47, z);
-    rooms.den.boxes.push([DX0, DX0 + 1.95, z - 1.3, z + 1.3, 3]);
+    rooms.den.boxes.push([DX0, DX0 + 2.2, z - 1.3, z + 1.3, 3]);
     denPlates.push({ c, g: c.getContext('2d'), tex, mesh: plate });
   });
   den.add(new THREE.Mesh(mergeGeometries(barGeos.map(g => g.toNonIndexed())), ironM));
@@ -4662,6 +4704,13 @@ function startHunt(mapId) {
   for (let i = 0; i < HUNT_GOPHERS && i < far.length; i++) { const b = makeHuntBot(far[i]); b.scared = HUNT_HEADSTART * 0.7; hunt.bots.push(b); }
   hunt.distM = bfs(sx, sz); hunt.distT = 0;
   resetBody(); state = 'hunt'; yaw = rig.rotation.y; pitch = 0;
+  // don't start wedged between two desks or beds: stand in the nearest clear spot
+  camera.getWorldPosition(headPos);
+  const clear = [];
+  for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) clear.push([i * 0.2, j * 0.2]);
+  clear.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  const fits = ([dx, dz]) => { const q = new THREE.Vector3(headPos.x + dx, 0, headPos.z + dz), x = q.x, z = q.z; collide(q); return Math.hypot(q.x - x, q.z - z) < 0.001; };
+  const at = clear.find(fits); if (at) { rig.position.x += at[0]; rig.position.z += at[1]; }
   hunt.phase = 'start'; hunt.timer = HUNT_HEADSTART; hunt.howlCd = 0; hunt.howlT = 0; hunt.lastSec = -1;
   stamina = 100; exhausted = false; flashlightOn = false; flashlight.intensity = 0;
   hunt.prevBodyY = vrBody.position.y; if (renderer.xr.isPresenting) vrBody.position.y = 0;   // the monster stands at full height
@@ -5249,15 +5298,16 @@ function updateHunt(dt) {
     if (hunt.timer <= 0) {
       hunt.phase = 'hunt'; hunt.timer = HUNT_TIME; blackVeil.material.opacity = 0; redVeil.material.opacity = 0.2;
       play(growlBuf, 3, 0.8);
-      showMessage(`${curMonster().name}\n` + (inVR ? 'HUNT THEM\nSwing your arms to run\nHold TRIGGER to grab a gopher\nOther claw: TRIGGER on an arm or head, then pull\nA or X = Howl' : 'HUNT THEM\nClick or E = kill · F = rip off arms, then head\nQ = Howl'), 4, '#ff3030');
+      showMessage(`${curMonster().name}\n` + (inVR ? 'HUNT THEM\nSwing your arms to run, or use the left stick\nHold TRIGGER to grab a gopher\nOther claw: TRIGGER on an arm or head, then pull\nA or X = Howl · B or Y = Pounce' : 'HUNT THEM\nClick or E = kill · F = rip off arms, then head\nQ = Howl · Space = Pounce'), 4, '#ff3030');
     }
   } else {
     if (!hunt.killing) noise = updatePlayer(dt);
     else if (!inVR) { rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
   }
-  if (!inVR && aud) {                                // on a computer: walk up the auditorium steps and stage stairs, fall off the stage
+  if (!inVR) {                                       // on a computer: pounce, walk up the auditorium steps and stage stairs, fall off the stage
     camera.getWorldPosition(headPos);
-    body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt;
+    if (keysDown.Space && hunt.phase === 'hunt' && !hunt.killing && body.vel.y === 0 && rig.position.y <= groundAt(headPos.x, headPos.z, rig.position.y) + 0.001) body.vel.y = MON_JUMP;
+    body.vel.y -= MON_GRAVITY * dt; rig.position.y += body.vel.y * dt;
     const g = groundAt(headPos.x, headPos.z, rig.position.y);
     if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; }
   }
@@ -7242,7 +7292,7 @@ function buildLift() {
   // supplies stacked by the lift: real crates and old metal drums
   for (const [id, dx, dz, ry] of [['wooden_crate_01', 1.4, -0.6, 0.3], ['wooden_crate_02', 1.5, 0.7, 1.4], ['Barrel_02', -1.3, -1.0, 0], ['Barrel_01', -1.2, 1.3, 2]]) {
     const x = mineLift.x + dx, z = mineLift.z + dz, y = caveGround(x, z, mineLift.y + 1.5);
-    if (y > -1e8 && Math.abs(y - mineLift.y) < 1) real(id, liftGroup, dx, y - mineLift.y, dz, ry, {});
+    if (y > -1e8 && Math.abs(y - mineLift.y) < 1) real(id, liftGroup, dx, y - mineLift.y, dz, ry, { onLoad: (m, wb) => mineColliders.push([x, z, y, wb.max.y, (wb.max.x - wb.min.x + wb.max.z - wb.min.z) / 4]) });
   }
 }
 
@@ -7344,11 +7394,18 @@ function mineBump(pos) {
     const dx = pos.x - x, dz = pos.z - z, R = r + RADIUS * 0.8, dd = dx * dx + dz * dz;
     if (dd < R * R && dd > 1e-6) { const d = Math.sqrt(dd); pos.x = x + dx / d * R; pos.z = z + dz / d * R; }
   }
+  for (const o of oreNodes) {                       // big ore lumps, until you've mined them
+    if (!o.alive) continue;
+    const r = Math.min(0.6, 0.2 * o.size.k), R = r + RADIUS * 0.6, dx = pos.x - o.pos.x, dz = pos.z - o.pos.z, dd = dx * dx + dz * dz;
+    if (dd >= R * R || dd < 1e-6 || o.pos.y + r < fy + 0.4 || o.pos.y - r > fy + 1.3) continue;
+    const d = Math.sqrt(dd); pos.x = o.pos.x + dx / d * R; pos.z = o.pos.z + dz / d * R;
+  }
 }
 
 function buildMineDressing(rand) {
   for (const m of dressMeshes) mineGroup.remove(m);
   dressMeshes = []; mineColliders.length = 0; mineLightSpots.length = 0;
+  for (const x of [-0.7, 0.7]) for (const z of [-0.7, 0.7]) mineColliders.push([mineLift.x + x, mineLift.z + z, mineLift.y, mineLift.y + 4, 0.09]);   // the lift's posts
   const add = (m) => { mineGroup.add(m); dressMeshes.push(m); return m; };
   const W = (p) => new THREE.Vector3(MX0 + p.x, MY0 + p.y, MZ0 + p.z);
   const up = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), v = new THREE.Vector3();
@@ -7402,7 +7459,7 @@ function buildMineDressing(rand) {
     mineColliders.push([cp.x, cp.z, cp.y, cp.y + 1, 0.55], [cp.x + cd.x * 0.4, cp.z + cd.z * 0.4, cp.y, cp.y + 1, 0.45], [cp.x - cd.x * 0.4, cp.z - cd.z * 0.4, cp.y, cp.y + 1, 0.45]);
     // a supply crate where the track ends
     const ep = track[track.length - 1];
-    real('wooden_crate_01', mineGroup, ep.x + 0.9, ep.y, ep.z, rand() * 3, {});
+    real('wooden_crate_01', mineGroup, ep.x + 0.9, ep.y, ep.z, rand() * 3, { onLoad: (m, wb) => mineColliders.push([ep.x + 0.9, ep.z, ep.y, wb.max.y, (wb.max.x - wb.min.x) / 2]) });
   }
 
   // 2. timber supports along every tunnel, about every 3.5 m
@@ -8306,6 +8363,8 @@ function buildShop() {
   shop.pad = new THREE.Mesh(new THREE.PlaneGeometry(SP_W, SP_D), new THREE.MeshBasicMaterial({ map: pt })); shop.pad.position.set(0, 0.93, 0.05); shop.pad.rotation.x = -Math.PI / 2 + 0.45; shop.pad.userData.canvas = pc2; g.add(shop.pad);
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), lanternGlowMat); lamp.position.set(0, 2.45, -0.2); g.add(lamp);
   mineLanterns.push(spot.clone().add(new THREE.Vector3(0, 1.9, 0)));
+  g.updateMatrixWorld(true);                         // the counter is solid (you still reach the buttons over it)
+  for (const x of [-0.42, 0, 0.42]) { const w = new THREE.Vector3(x, 0, -0.05).applyAxisAngle(new THREE.Vector3(0, 1, 0), g.rotation.y); mineColliders.push([spot.x + w.x, spot.z + w.z, spot.y, spot.y + 0.9, 0.2]); }
   shop.group = g; drawShop();
 }
 function drawShop() {
@@ -8514,6 +8573,7 @@ function updateMine(dt) {
 const AX0 = 500, AX1 = 572, AZ0 = 0, AZ1 = 48, ACX = (AX0 + AX1) / 2, AMZ = (AZ0 + AZ1) / 2;   // made bigger 2026-12-19 (was 44 x 30)
 const arena = new THREE.Group(); scene.add(arena); arena.visible = false;
 rooms.gun = { x0: AX0, x1: AX1, z0: AZ0, z1: AZ1, h: 30, boxes: [] };
+const arenaBump = [];                  // thin things you bump into but bots and bullets ignore (tower braces, handrails, lamp poles)
 const arenaCover = [];                 // solid boxes: [x0, x1, z0, z1, top, bottom]
 const BARRIER_BLUE = [AX0 + 7.6, AX0 + 8.0, AZ0, AZ1, 4, 0], BARRIER_RED = [AX1 - 8.0, AX1 - 7.6, AZ0, AZ1, 4, 0];
 const TEAM = { blue: { color: 0x2a7aff, name: 'BLUE', spawnX: AX0 + 4 }, red: { color: 0xff3a2a, name: 'RED', spawnX: AX1 - 4 } };
@@ -9249,7 +9309,8 @@ function buildArena() {
       bx(ironMat, 0.14, DT + 2.3, 0.14, lx, (DT + 2.3) / 2, lz); arenaCover.push([lx - 0.08, lx + 0.08, lz - 0.08, lz + 0.08, DT - 0.12, 0]);
     }
     for (const iz of [-1, 1]) { const diag = Math.hypot(2 * H2 - 0.2, DT - 0.3), a = Math.atan2(DT - 0.3, 2 * H2 - 0.2);   // X braces
-      for (const s of [-1, 1]) put(ironMat, new THREE.BoxGeometry(diag, 0.06, 0.04).rotateZ(s * a).translate(x, DT / 2 - 0.1, z + iz * (H2 - 0.08))); }
+      for (const s of [-1, 1]) put(ironMat, new THREE.BoxGeometry(diag, 0.06, 0.04).rotateZ(s * a).translate(x, DT / 2 - 0.1, z + iz * (H2 - 0.08)));
+      arenaBump.push([x - H2, x + H2, z + iz * (H2 - 0.08) - 0.03, z + iz * (H2 - 0.08) + 0.03, DT - 0.14, 0]); }
     for (let i = 0; i < 12; i++) bx(crateFrame, 2.44, 0.06, 0.19, x, DT - 0.03, z - H2 + 0.1 + i * 0.2);   // deck boards
     for (const iz of [-0.8, 0, 0.8]) bx(ironMat, 2.4, 0.14, 0.08, x, DT - 0.13, z + iz);                   // joists
     // plywood half walls with openings for the stairs and the plank
@@ -9273,6 +9334,7 @@ function buildArena() {
       const top = DT - k * DT / N, xa = x0 + sd * k * run, xb = xa + sd * run;
       bx(crateFrame, run + 0.02, 0.045, 0.9, (xa + xb) / 2, top - 0.022, sz);
       arenaCover.push([Math.min(xa, xb), Math.max(xa, xb), sz - 0.45, sz + 0.45, top, 0]);
+      arenaBump.push([Math.min(xa, xb), Math.max(xa, xb), sz + sd * 0.47 - 0.03, sz + sd * 0.47 + 0.03, top + 0.95, top]);   // handrail
     }
     const SL = Math.hypot(N * run, DT), sa = Math.atan2(DT, N * run), smx = x0 + sd * N * run / 2;
     for (const s of [-0.47, 0.47]) put(ironMat, new THREE.BoxGeometry(SL, 0.2, 0.05).rotateZ(-sd * sa).translate(smx, DT / 2 - 0.1, sz + s));   // stringers
@@ -9313,7 +9375,7 @@ function buildArena() {
   tires(547.6, 0.6, 4); tires(2 * ACX - 547.6, AZ1 - 0.6, 3); tires(AX0 + 4.6, 0.6, 5); tires(AX1 - 0.6, AZ1 - 10.5, 2);
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xff5a10, roughness: 0.6 }), coneBand = new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.4 });
   for (const [x, z] of [[530.6, 0.6], [2 * ACX - 530.6, AZ1 - 0.6], [AX0 + 8.3, 0.6], [AX1 - 8.3, AZ1 - 0.6], [AX0 + 8.3, AZ1 - 0.6], [AX1 - 8.3, 0.6]]) {
-    cy(coneMat, 0.03, 0.17, 0.7, x, 0.37, z, 14); cy(coneBand, 0.085, 0.11, 0.1, x, 0.38, z, 14); bx(coneMat, 0.4, 0.03, 0.4, x, 0.015, z);
+    cy(coneMat, 0.03, 0.17, 0.7, x, 0.37, z, 14); cy(coneBand, 0.085, 0.11, 0.1, x, 0.38, z, 14); bx(coneMat, 0.4, 0.03, 0.4, x, 0.015, z); arenaBump.push([x - 0.13, x + 0.13, z - 0.13, z + 0.13, 0.72, 0]);
   }
 
   // ----- floodlights: real poles with two lamp heads, glowing lenses, soft beams and halos -----
@@ -9322,7 +9384,7 @@ function buildArena() {
   gunLamps.length = 0;
   for (const [x, z] of [[ACX - 12, AZ0 + 1], [ACX + 12, AZ1 - 1], [AX0 + 1, AZ1 - 1], [AX1 - 1, AZ0 + 1], [AX0 + 1, AZ0 + 1], [AX1 - 1, AZ1 - 1]]) {
     cy(barrierMat, 0.35, 0.4, 0.4, x, 0.2, z, 12);                                      // concrete footing
-    cy(poleM, 0.09, 0.14, 9, x, 4.6, z, 12);
+    cy(poleM, 0.09, 0.14, 9, x, 4.6, z, 12); arenaBump.push([x - 0.3, x + 0.3, z - 0.3, z + 0.3, 0.4, 0], [x - 0.13, x + 0.13, z - 0.13, z + 0.13, 9, 0]);
     bx(poleM, 0.25, 0.4, 0.15, x + (x < ACX ? 0.2 : -0.2), 1.4, z);                       // junction box
     const toC = Math.atan2(ACX - x, (AZ0 + AZ1) / 2 - z);
     put(poleM, new THREE.BoxGeometry(1.3, 0.08, 0.08).rotateY(toC).translate(x, 9.05, z));   // crossbar
@@ -10122,7 +10184,7 @@ function updateGunGame(dt) {
     drawScore();
   } else if (gg.phase === 'roundover' && gg.timer <= 0) newRound();
   else if (gg.phase === 'won' && gg.timer <= 0) endMatch();
-  rooms.gun.boxes = solidBoxes();
+  rooms.gun.boxes = solidBoxes().concat(arenaBump);
   touchGunPads(dt);
   // shooting
   gg.fireCd -= dt;
@@ -10603,7 +10665,7 @@ const pbHelp = () => showMessage(renderer.xr.isPresenting ? `PAINTBALL · ${pb.k
 function pbEnter(kind) {                    // the arena becomes a paintball server ('ffa' or 'duo')
   endMatch(); pb.wins = 0; pb.round = 0;
   pb.on = true; pb.kind = kind; pb.ready = !ONLINE || !net.connected; showWallSet();
-  gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); rooms.gun.boxes = arenaCover; pbGroup.visible = true; pbDayLight(); pbUseField();
+  gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); rooms.gun.boxes = arenaCover.concat(arenaBump); pbGroup.visible = true; pbDayLight(); pbUseField();
   if (!pbGunVR) pbHoldMarker();
   pb.ammo = pbM.mag; pb.reloadT = 0; pbSplats.count = 0; pbSplatNext = 0;
   refreshPads(); pbDrawBoard(); play(chimeBuf, 0.6, 1.4); pbHelp();
@@ -10915,7 +10977,9 @@ function buildPickRoom() {
     const add = (m, x, y, z) => { m.position.set(x, y, z); G.add(m); return m; }, box = (w, h, d, mat, x, y, z) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y, z);
     const glow = new THREE.MeshBasicMaterial({ color: S.color, fog: false });
     // the gateway: a steel frame with a light line round the inside
-    for (const sx of [-1, 1]) { box(0.4, 3.5, 0.6, steel, sx * 1.45, 1.75, 0.3); box(0.05, 3.3, 0.06, glow, sx * 1.24, 1.65, 0.62); }
+    for (const sx of [-1, 1]) { box(0.4, 3.5, 0.6, steel, sx * 1.45, 1.75, 0.3); box(0.05, 3.3, 0.06, glow, sx * 1.24, 1.65, 0.62);
+      const c = G.localToWorld(new THREE.Vector3(sx * 1.45, 0, 0.3)), k = Math.abs(Math.sin(S.ry)), kc = Math.abs(Math.cos(S.ry)), hx = 0.2 * kc + 0.3 * k, hz = 0.2 * k + 0.3 * kc;
+      rooms.pick.boxes.push([c.x - hx, c.x + hx, c.z - hz, c.z + hz, 3.5]); }
     box(3.3, 0.35, 0.65, steel, 0, 3.42, 0.32); box(2.53, 0.05, 0.06, glow, 0, 3.24, 0.66);
     add(new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.25), portalMat(S.color)), 0, 1.63, 0.1);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: S.color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.set(5, 5, 1); add(halo, 0, 1.7, 0.7);
