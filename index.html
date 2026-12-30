@@ -1047,8 +1047,8 @@ const GOPHER_FACE = {
   whiskM: new THREE.MeshStandardMaterial({ color: 0x1c1814, roughness: 0.4 }),
   whiskPale: new THREE.MeshStandardMaterial({ color: 0x9c9384, roughness: 0.4 }),
   lipM: new THREE.MeshStandardMaterial({ color: 0x3a2620, roughness: 0.7 }),
-  mouthM: new THREE.MeshStandardMaterial({ color: 0x1a0a08, roughness: 0.9, depthWrite: false }),
-  tongueM: new THREE.MeshStandardMaterial({ color: 0xc0646a, roughness: 0.45, depthWrite: false }),
+  mouthM: new THREE.MeshStandardMaterial({ color: 0x2c1814, roughness: 0.9, depthWrite: false }),
+  tongueM: new THREE.MeshStandardMaterial({ color: 0xd2525f, roughness: 0.4, depthWrite: false }),
   tooth: new THREE.MeshPhysicalMaterial({ color: 0xc27a2a, roughness: 0.35, clearcoat: 0.4, clearcoatRoughness: 0.3 }),
 };
 GOPHER_FACE.noseM.bumpMap = canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#888'; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.fillStyle = Math.random() < 0.5 ? '#555' : '#bbb'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 1.5, 0, 7); g.fill(); } }); GOPHER_FACE.noseM.bumpScale = 1.5;   // pebbly nose leather
@@ -1128,19 +1128,25 @@ function mouthHoleGeo() {
   g.userData = { n, up: [...Array(n)].map((_, j) => uc.getPoint(j / (n - 1)).toArray()), lo: [...Array(n)].map((_, j) => lc.getPoint(j / (n - 1)).toArray()) };
   return g;
 }
+// how far the mouth opens for a voice this loud. Normal talking already opens it all the way: wide dark mouth, both teeth inside it,
+// tongue under them, like the logo (Andrew's picture, 2026-12-30). It shuts again in the gaps between words
+const mouthLevel = (rms) => THREE.MathUtils.smoothstep(rms, 0.006, 0.045);
+const mouthEase = (now, want, dt) => now + (want - now) * Math.min(1, dt * (want > now ? 25 : 12));   // opens fast, shuts softer
+// how far down the bottom lip is at x when wide open: most in the middle, none at the corners. The second part irons out the little peak the shut lip has under the nose
+const lipDrop = (x) => 0.05 * Math.max(0, 1 - (x / 0.088) ** 2) + 0.004 * Math.max(0, 1 - Math.abs(x) / 0.034);
 // open = 0 (shut) .. 1 (wide open)
 function setMouth(gph, open) {
   const M = gph?.mouth; if (!M) return;
   // lower lip bends down in the middle while its ends stay joined to the top lip at the mouth corners (Andrew)
   if (M.last !== open) { M.last = open;
     const ll = M.jaw.children[0], pa = ll.geometry.attributes.position, b = ll.userData.base;
-    for (let i = 0; i < pa.count; i++) { const x = b[i * 3], w = Math.max(0, 1 - (x / 0.088) ** 2); pa.setXYZ(i, x, b[i * 3 + 1] - open * 0.05 * w, b[i * 3 + 2] - open * 0.024 * w); }
+    for (let i = 0; i < pa.count; i++) { const x = b[i * 3], w = Math.max(0, 1 - (x / 0.088) ** 2); pa.setXYZ(i, x, b[i * 3 + 1] - open * lipDrop(x), b[i * 3 + 2] - open * 0.024 * w); }
     pa.needsUpdate = true;
     { const H = M.hole.geometry.userData, pa = M.hole.geometry.attributes.position;   // dark part: top edge on the top lip, bottom edge on the bent bottom lip
-      for (let j = 0; j < H.n; j++) { const [ux, uy, uz] = H.up[j], [lx, ly, lz] = H.lo[j], w = Math.max(0, 1 - (lx / 0.088) ** 2), by = ly - open * 0.05 * w, bz = lz - open * 0.024 * w;
-        pa.setXYZ(j * 3, ux, uy, uz + 0.0015); pa.setXYZ(j * 3 + 1, (ux + lx) / 2, (uy + by) / 2, (uz + bz) / 2 + 0.003 + 0.008 * open * w); pa.setXYZ(j * 3 + 2, lx, by, bz + 0.0015); }
+      for (let j = 0; j < H.n; j++) { const [ux, uy, uz] = H.up[j], [lx, ly, lz] = H.lo[j], w = Math.max(0, 1 - (lx / 0.088) ** 2), by = ly - open * lipDrop(lx), bz = lz - open * 0.024 * w;
+        pa.setXYZ(j * 3, ux, uy, uz + 0.0015 + 0.002 * open); pa.setXYZ(j * 3 + 1, (ux + lx) / 2, (uy + by) / 2, (uz + bz) / 2 + 0.003 + 0.008 * open * w); pa.setXYZ(j * 3 + 2, lx, by, bz + 0.0015); }
       pa.needsUpdate = true; M.hole.geometry.computeBoundingSphere(); }
-    const tg = M.jaw.children[1]; tg.position.set(0, tg.userData.p0.y - open * 0.05, tg.userData.p0.z - open * 0.024); }
+    const tg = M.jaw.children[1]; tg.position.set(0, tg.userData.p0.y - open * 0.0475, tg.userData.p0.z - open * 0.024); }
   M.hole.visible = open > 0.03;
   for (const t of M.teeth) t.position.set(t.userData.p0.x, t.userData.p0.y - open * 0.005, t.userData.p0.z - open * 0.002);
   M.jaw.children[1].visible = open > 0.15;   // tongue
@@ -1238,7 +1244,7 @@ function makeGopher(fur = 0) {
   head.add(new THREE.Mesh(GOPHER_MOUTH_GEO, lipM));   // mouth: split upper lip down from the nose + a straight lip line (Andrew)
   const teeth = [];
   const jaw = new THREE.Group(); jaw.position.copy(GOPHER_JAW_HINGE); jaw.userData.keep = true; { const ll = new THREE.Mesh(GOPHER_LOWLIP_GEO.clone(), lipM); ll.userData.base = ll.geometry.attributes.position.array.slice(); ll.renderOrder = 2; jaw.add(ll);
-    const tg = part(S(1), GOPHER_FACE.tongueM, 0, -0.061, 0.048, 0.03, 0.008, 0.022); tg.renderOrder = 1.5; tg.visible = false; tg.userData.p0 = tg.position.clone(); jaw.add(tg); }   // pink tongue resting on the lower jaw
+    const tg = part(S(1), GOPHER_FACE.tongueM, 0, -0.0605, 0.042, 0.031, 0.0075, 0.022); tg.renderOrder = 1.5; tg.visible = false; tg.userData.p0 = tg.position.clone(); jaw.add(tg); }   // pink tongue resting on the lower jaw
   head.add(jaw);   // lower lip drawn over the dark mouth so you see it go down
   const hole = new THREE.Mesh(mouthHoleGeo(), GOPHER_FACE.mouthM); hole.userData.keep = true; hole.renderOrder = 1; hole.visible = false; head.add(hole);   // the dark open mouth, filling exactly the space between the two lip lines
   // yellow-orange incisors (the enamel really is that colour on gophers), chisel-shaped with a groove, a thin dark gap between them
@@ -11040,7 +11046,7 @@ function netUpdate(dt, t) {
 // Your mic is sent in small chunks only while you're talking, through the game server (never straight to
 // other players, so nobody sees anyone's internet address). You hear players near you from where they stand.
 // Touch someone's name tag to mute them; M (or the lobby switch) turns all voice off.
-const voice = { on: localStorage.getItem('lostfloors.voice') !== 'off', ready: false, starting: false, node: null, stream: null, talkT: 0, frames: [], muted: new Set(), err: '' };
+const voice = { on: localStorage.getItem('lostfloors.voice') !== 'off', ready: false, starting: false, node: null, stream: null, talkT: 0, rms: 0, mouthO: 0, frames: [], muted: new Set(), err: '' };
 const VOICE_RATE = 16000, FRAME = 320;
 const workletSrc = `
 class Cap extends AudioWorkletProcessor {
@@ -11093,7 +11099,7 @@ function stopMic() { if (voice.stream) voice.stream.getTracks().forEach(t => t.s
 function micFrame(f) {
   if (!voice.on || !netActive()) return;
   let e = 0; for (let i = 0; i < f.length; i++) e += f[i] * f[i];
-  const rms = Math.sqrt(e / f.length);
+  const rms = Math.sqrt(e / f.length); voice.rms = rms;
   if (rms > 0.012) voice.talkT = 0.35; else voice.talkT -= FRAME / VOICE_RATE;
   if (voice.talkT <= 0) { voice.frames.length = 0; return; }   // only send while talking
   voice.frames.push(f);
@@ -11464,11 +11470,13 @@ function updateVoice(dt) {
   }
   if (voice.on && !voice.ready && netActive()) startMic();
   muteTouchCd -= dt;
+  // your own mouth moves in the mirrors too
+  voice.mouthO = mouthEase(voice.mouthO, voice.ready && voice.talkT > 0 && netActive() ? mouthLevel(voice.rms) : 0, dt); setMouth(cshop.selfAv, voice.mouthO);
   for (const p of net.peers.values()) {
     p.talkT = (p.talkT || 0) - dt;
     // mouth goes up and down with how loud their voice is
-    { let lvl = 0; if (p.voice && p.talkT > 0) { p.voice.an.getFloatTimeDomainData(p.voice.buf); let e = 0; for (const v of p.voice.buf) e += v * v; lvl = Math.min(1, Math.sqrt(e / 256) * 9); }
-      p.mouthO = (p.mouthO || 0) + (lvl - (p.mouthO || 0)) * Math.min(1, dt * (lvl > (p.mouthO || 0) ? 25 : 12)); setMouth(p.gph, p.mouthO); }
+    { let lvl = 0; if (p.voice && p.talkT > 0) { p.voice.an.getFloatTimeDomainData(p.voice.buf); let e = 0; for (const v of p.voice.buf) e += v * v; lvl = mouthLevel(Math.sqrt(e / 256)); }
+      p.mouthO = mouthEase(p.mouthO || 0, lvl, dt); setMouth(p.gph, p.mouthO); }
     if (p.voice) { const h = p.cur.h; p.voice.panner.positionX.value = h.x; p.voice.panner.positionY.value = h.y; p.voice.panner.positionZ.value = h.z; }
     drawPeerLabel(p);
     // touch a name tag with a paw to mute / unmute that player
