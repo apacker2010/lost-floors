@@ -559,12 +559,13 @@ function surface(mat, kind, opt = {}) {
         float k = mix(1.0, 0.45 + n * 1.1, gS);
         ${wall ? `k *= mix(0.5, 1.0, smoothstep(0.0, 0.5, vGW.y)) * mix(0.82, 1.0, smoothstep(0.0, 0.4, gH - vGW.y));` : ''}
         ${opt.box ? `float d = min(min(vGW.x - gBox.x, gBox.z - vGW.x), min(vGW.z - gBox.y, gBox.w - vGW.z)); k *= mix(0.55, 1.0, smoothstep(0.0, 0.7, d));` : ''}
-        ${opt.aoMap ? `k *= mix(0.5, 1.0, texture2D(gAO, (vGW.xz - gAOS.xy) / gAOS.zw).r);` : ''}
+        ${opt.aoMap ? `float ao = texture2D(gAO, (vGW.xz - gAOS.xy) / gAOS.zw).r; k *= mix(0.5, 1.0, ao);` : ''}
+        ${opt.moss ? `diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.62, 0.8, 0.36), diffuseColor.rgb, smoothstep(0.55, 0.8, ao + (n - 0.5) * 1.1));` : ''}
         diffuseColor.rgb *= k;
       }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = clamp(roughnessFactor * (0.7 + gN * 0.6), 0.04, 1.0);   // worn shiny patches and dull dusty ones`);
   };
-  mat.customProgramCacheKey = () => 'surf' + kind + (opt.box ? 'b' : '') + (opt.aoMap ? 'a' : '');
+  mat.customProgramCacheKey = () => 'surf' + kind + (opt.box ? 'b' : '') + (opt.aoMap ? 'a' : '') + (opt.moss ? 'm' : '');
   mat.needsUpdate = true;
   return mat;
 }
@@ -1485,7 +1486,7 @@ function addGoreDecor() {
       level.add(m);
     }
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {   // dripping smears on walls
-      if (!isWall(x + dx, z + dz) || Math.random() > 0.025 || whRing(x, z)) continue;
+      if (mapTheme === 'hedge' || !isWall(x + dx, z + dz) || Math.random() > 0.025 || whRing(x, z)) continue;   // (hedges get blood on their leaves instead: buildHedges)
       const m = new THREE.Mesh(floorGeo, smearMat); const s = 0.9 + Math.random() * 0.9; m.scale.set(s, s, 1);
       m.position.set((x + 0.5 + dx * 0.497) * TILE, 0.7 + Math.random() * 1.2, (z + 0.5 + dz * 0.497) * TILE);
       m.lookAt(m.position.x - dx, m.position.y, m.position.z - dz); m.rotateZ(Math.random() * 0.6 - 0.3);
@@ -1512,7 +1513,7 @@ function addRemains(x, z) {
 const MAPS = [
   { id: 'backrooms', name: 'THE BACKROOMS', sub: 'Endless yellow halls', color: '#d8c460', light: 0xfff0c4 },
   { id: 'school', name: 'SCHOOL', sub: 'Hallways, lockers, classrooms', color: '#6a9ae8', light: 0xf2f6ff },
-  { id: 'hedge', name: 'HEDGE MAZE', sub: 'A maze at night', color: '#5ac05a', light: 0xffb870 },
+  { id: 'hedge', name: 'HEDGE MAZE', sub: 'A maze at night', color: '#5ac05a', light: 0xffc48a },
   { id: 'hospital', name: 'HOSPITAL', sub: 'Empty wards', color: '#8adacb', light: 0xe6fff4 },
 ];
 const themeCache = {};
@@ -1554,39 +1555,221 @@ function themeKit(id) {
     kit = { walls: [blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#cfe6dc', '#eef0ea', null, null, '#9a9a94'), blockWallTex('#c4dcd2', '#e6e8e2', null, '#3a6a9a', '#9a9a94')].map(t => std2(t, 0.6)), floor, ceil: ceilMat, trim: true, lamps: 'ceiling' };
     kit.walls.forEach((m, i) => photo(m, 'beige_wall_001', [1, 1.25], [1, 1, 1], [i * 0.3, i * 0.2], true));
   } else {                                                    // hedge maze under the night sky
-    const leaves = (dark) => canvasTex(256, 320, (g, w, h) => {
-      g.fillStyle = dark ? '#14300f' : '#1a3a14'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 2600; i++) { const l = 20 + Math.random() * 30; g.fillStyle = `hsl(${95 + Math.random() * 30},${40 + Math.random() * 25}%,${l * (dark ? 0.8 : 1)}%)`;
-        g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 3 + Math.random() * 4, 1.5 + Math.random() * 2, Math.random() * 3, 0, 7); g.fill(); }
-    });
-    const hn = normalFrom(256, (g, w, h) => { for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 2 + Math.random() * 4, 0, 7); g.fill(); } }, null, 4);
-    const floor = std2(canvasTex(256, 256, (g, w, h) => {
-      g.fillStyle = '#4a4034'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 3000; i++) { const v = 50 + Math.random() * 60; g.fillStyle = `rgb(${v},${v * 0.92},${v * 0.8})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 2.5, 0, 7); g.fill(); }
-    }, [N * TILE / 2, N * TILE / 2]), 1);
-    photo(floor, 'forrest_ground_01', [N * TILE / 3, N * TILE / 3], [0.9, 0.85, 0.75]);       // real leafy dirt path
-    kit = { walls: [leaves(false), leaves(true), leaves(false)].map(t => std2(t, 1, { normalMap: hn })), floor, ceil: null, trim: false, lamps: 'lantern' };
-    kit.walls.forEach((m, i) => photo(m, 'forest_leaves_02', [1.2, 1.5], [0.42 - i * 0.04, 0.85 - i * 0.08, 0.3], [i * 0.37, i * 0.21]));   // real moss + leaves, tinted hedge green
+    return themeCache[id] = { walls: null, floor: hedgeMats().floor, ceil: null, trim: false, lamps: 'lantern' };   // buildHedges makes the walls
   }
-  kit.walls.forEach(m => surface(m, 'wall', { h: id === 'hedge' ? 2.6 : WALL_H, grime: id === 'hedge' ? 0.5 : 0.4 }));
+  kit.walls.forEach(m => surface(m, 'wall', { h: WALL_H, grime: 0.4 }));
   surface(kit.floor, 'floor', { aoMap: true, grime: id === 'hospital' ? 0.3 : 0.45 });
   return themeCache[id] = kit;
 }
 
-// hanging lanterns on the hedge tops (the pool lights sit in them)
+// ---------- Hedge maze look: real bumpy clipped hedges with leaves sticking out, gravel paths, lantern posts ----------
+// Everything is painted here in code, so it looks the same with or without the photo textures.
+const HEDGE_CELL = 0.25;                                      // the sprig atlas is 4 x 2 pictures
+function leafStamps(n, seed, hue, sat, lit, size = 48) {      // n little leaves: midrib, veins, one lighter half, plus a grey height version of each
+  const R = seeded(seed), out = [];
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('canvas'), hc = document.createElement('canvas'); c.width = c.height = hc.width = hc.height = size;
+    const g = c.getContext('2d'), k = hc.getContext('2d'), w = size * (0.2 + R() * 0.07), L = size * 0.46, m = size / 2;
+    const H = hue[0] + R() * (hue[1] - hue[0]), S = sat[0] + R() * (sat[1] - sat[0]), l = lit[0] + R() * (lit[1] - lit[0]);
+    for (const q of [g, k]) { q.translate(m, m); q.beginPath(); q.moveTo(0, -L); q.bezierCurveTo(w * 1.25, -L * 0.45, w * 1.15, L * 0.5, 0, L); q.bezierCurveTo(-w * 1.15, L * 0.5, -w * 1.25, -L * 0.45, 0, -L); q.save(); q.clip(); }
+    const gr = g.createLinearGradient(-w, 0, w, 0); gr.addColorStop(0, `hsl(${H},${S}%,${l * 0.72}%)`); gr.addColorStop(0.47, `hsl(${H},${S}%,${l}%)`); gr.addColorStop(0.53, `hsl(${H},${S}%,${l * 0.8}%)`); gr.addColorStop(1, `hsl(${H - 4},${S}%,${l * 1.25}%)`);
+    g.fillStyle = gr; g.fillRect(-m, -m, size, size);
+    g.strokeStyle = `hsla(${H - 12},${S}%,${l * 1.7}%,0.55)`; g.lineWidth = 0.8;
+    for (let v = -3; v < 4; v++) { g.beginPath(); g.moveTo(0, v * L * 0.24); g.lineTo(w, v * L * 0.24 - L * 0.16); g.moveTo(0, v * L * 0.24); g.lineTo(-w, v * L * 0.24 - L * 0.16); g.globalAlpha = 0.35; g.stroke(); }
+    g.globalAlpha = 1; g.lineWidth = 1.4; g.beginPath(); g.moveTo(0, -L); g.lineTo(0, L); g.stroke();
+    if (R() < 0.18) { g.fillStyle = 'rgba(74,52,20,0.6)'; g.beginPath(); g.arc((R() - 0.5) * w, (R() - 0.5) * L * 1.6, 1.5 + R() * 4, 0, 7); g.fill(); }   // brown spots
+    const hg = k.createLinearGradient(-w, 0, w, 0); hg.addColorStop(0, '#8a8a8a'); hg.addColorStop(0.42, '#fff'); hg.addColorStop(0.5, '#b4b4b4'); hg.addColorStop(0.58, '#fff'); hg.addColorStop(1, '#8a8a8a');
+    k.fillStyle = hg; k.fillRect(-m, -m, size, size);
+    g.restore(); k.restore();
+    out.push([c, hc]);
+  }
+  return out;
+}
+const hedgeMats = (() => { let made = null; return () => made || (made = makeHedgeMats()); })();
+function makeHedgeMats() {
+  const R = seeded(4242);
+  const green = [leafStamps(10, 1, [104, 124], [20, 30], [8, 12]), leafStamps(12, 2, [98, 120], [20, 32], [15, 22]), leafStamps(12, 3, [90, 112], [20, 32], [25, 34])];
+  const dead = leafStamps(8, 4, [26, 42], [24, 38], [16, 28]);
+  const flat = (fill) => { const c = document.createElement('canvas'); c.width = c.height = 48; const g = c.getContext('2d'); g.drawImage(green[0][0][0], 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = fill; g.fillRect(0, 0, 48, 48); return c; };
+  const shadowLeaf = flat('#040703'), blackLeaf = flat('#000');
+  // draws a leaf at x, y (and again over the edge, so the texture repeats with no seam)
+  const put = (g, S, img, x, y, s, a) => { const ca = Math.cos(a), sa = Math.sin(a); for (const ox of [0, x < s ? S : x > S - s ? -S : null]) for (const oy of [0, y < s ? S : y > S - s ? -S : null]) { if (ox === null || oy === null) continue; g.setTransform(ca, sa, -sa, ca, x + ox, y + oy); g.drawImage(img, -s / 2, -s / 2, s, s); } g.setTransform(1, 0, 0, 1, 0, 0); };
+  // 1) the leafy wall: 1.3 m square, layers of leaves from the dark inside to the bright tips
+  const S = 1024, hc = document.createElement('canvas'); hc.width = hc.height = S / 2; const hg = hc.getContext('2d'); hg.fillStyle = '#000'; hg.fillRect(0, 0, S, S);
+  const wall = canvasTex(S, S, (g) => {
+    g.fillStyle = '#070b05'; g.fillRect(0, 0, S, S);
+    g.strokeStyle = '#1c140c'; for (let i = 0; i < 90; i++) { g.lineWidth = 1.5 + R() * 3; let x = R() * S, y = R() * S; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (R() - 0.5) * 70; y -= R() * 60; g.lineTo(x, y); } g.stroke(); }   // twigs deep inside
+    for (let layer = 0; layer < 5; layer++) {
+      const n = [900, 950, 950, 850, 550][layer], lv = 0.3 + layer * 0.17;
+      for (let i = 0; i < n; i++) {
+        const x = R() * S, y = R() * S, s = 40 + R() * 26, a = R() * 6.28, set = R() < 0.012 ? dead : green[Math.min(2, Math.floor(layer * 0.55 + R() * 0.9))], [img, him] = set[Math.floor(R() * set.length)];
+        g.globalAlpha = 0.5; put(g, S, shadowLeaf, x + 3, y + 5, s * 1.12, a); g.globalAlpha = 1;      // soft dark edge under each leaf
+        put(g, S, img, x, y, s, a);
+        hg.globalAlpha = 1; put(hg, S / 2, him, x / 2, y / 2, s / 2, a); hg.globalAlpha = 1 - lv; put(hg, S / 2, blackLeaf, x / 2, y / 2, s / 2, a); hg.globalAlpha = 1;
+      }
+    }
+  });
+  wall.anisotropy = 8;
+  const wallMat = new THREE.MeshStandardMaterial({ map: wall, normalMap: normalFrom(S / 2, g => g.drawImage(hc, 0, 0), null, 1.5), roughness: 0.85, vertexColors: true, shadowSide: THREE.DoubleSide });
+  surface(wallMat, 'wall', { h: 3.4, grime: 0.4 });
+  // leaves only have a faint shine; without this a lantern seen along the hedge turns it into one white glare
+  const dull = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.specularF90 = 0.12; material.specularColor *= 0.45; material.specularColorBlended *= 0.45;'); };
+  { const base = wallMat.onBeforeCompile; wallMat.onBeforeCompile = (sh) => { base(sh); dull(sh); }; wallMat.customProgramCacheKey = () => 'hedgeWall'; }
+  // 2) sprigs, grass and fallen leaves that stand on their own (4 x 2 pictures in one texture, so it is all one draw call per area)
+  const atlas = canvasTex(1024, 512, (g) => {
+    const C = 256;
+    const sprig = (cx, cy, sets, n) => {
+      g.save(); g.beginPath(); g.rect(cx, cy, C, C); g.clip(); g.lineCap = 'round';
+      const stems = 3; for (let s = 0; s < stems; s++) {
+        let x = cx + C / 2, y = cy + C, a = -Math.PI / 2 + (s - 1) * 0.42 + (R() - 0.5) * 0.2; const pts = [[x, y, a]];
+        g.strokeStyle = '#2c2414'; g.lineWidth = 4; g.beginPath(); g.moveTo(x, y);
+        const len = C * (s === 1 ? 0.86 : 0.7); for (let k = 0; k < n; k++) { a += (R() - 0.5) * 0.22; x += Math.cos(a) * len / n; y += Math.sin(a) * len / n; g.lineTo(x, y); pts.push([x, y, a]); } g.stroke();
+        pts.forEach(([px, py, pa], k) => { if (k < 1) return; for (const sd of [-1, 1]) { const set = sets[Math.floor(R() * sets.length)], sz = 48 + R() * 20 - k, la = pa + sd * (0.75 + R() * 0.5);
+          g.save(); g.translate(px + Math.cos(la) * sz * 0.42, py + Math.sin(la) * sz * 0.42); g.rotate(la + Math.PI / 2); g.drawImage(set[Math.floor(R() * set.length)][0], -sz / 2, -sz / 2, sz, sz); g.restore(); } });
+        g.save(); g.translate(x, y); g.rotate(a + Math.PI / 2); g.drawImage(sets[sets.length - 1][0][0], -24, -34, 48, 48); g.restore();
+      }
+      g.restore();
+    };
+    sprig(0, 0, [green[1], green[2]], 7); sprig(C, 0, [green[1], green[2], green[2]], 8); sprig(C * 2, 0, [green[0], green[1]], 6); sprig(C * 3, 0, [green[1], dead], 5);
+    for (const q of [0, 1]) {                                  // two grass tufts
+      for (let i = 0; i < 46; i++) { const x = C * q + 40 + R() * (C - 80), lean = (R() - 0.5) * 90, top = C + C * (0.08 + R() * 0.6), bw = 2.5 + R() * 3, hue = 66 + R() * 34, l = 13 + R() * 15;
+        const gr = g.createLinearGradient(0, C * 2, 0, top); gr.addColorStop(0, `hsl(${hue},34%,${l * 0.5}%)`); gr.addColorStop(1, `hsl(${hue - 10},36%,${l * 1.3}%)`); g.fillStyle = gr;
+        const tx = Math.max(C * q + 4, Math.min(C * (q + 1) - 4, x + lean)); g.beginPath(); g.moveTo(x - bw, C * 2); g.quadraticCurveTo(x + (tx - x) * 0.3 - bw, (C * 2 + top) / 2, tx, top); g.quadraticCurveTo(x + (tx - x) * 0.3 + bw, (C * 2 + top) / 2, x + bw, C * 2); g.fill(); }
+    }
+    for (const q of [2, 3]) for (let i = 0; i < 11; i++) {      // leaves lying on the path
+      const set = R() < 0.6 ? dead : green[1], sz = 46 + R() * 26; g.save(); g.translate(C * q + 40 + R() * (C - 80), C + 40 + R() * (C - 80)); g.rotate(R() * 6.28); g.drawImage(set[Math.floor(R() * set.length)][0], -sz / 2, -sz / 2, sz, sz); g.restore(); }
+    g.globalCompositeOperation = 'destination-over'; g.fillStyle = 'rgba(28,40,16,0.08)'; g.fillRect(0, 0, 1024, 512); g.globalCompositeOperation = 'source-over';   // green under the see-through parts, so far-away leaves get no black rims
+  });
+  atlas.wrapS = atlas.wrapT = THREE.ClampToEdgeWrapping;
+  const leafMat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.85, vertexColors: true });
+  leafMat.onBeforeCompile = (sh) => {
+    dull(sh); sh.uniforms.time = gTime;
+    sh.vertexShader = 'uniform float time; attribute float sway;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float sw = sin(time * 1.3 + position.x * 0.6 + position.z * 0.5) * 0.6 + sin(time * 3.1 + position.z * 2.3 + position.y * 1.7) * 0.4;
+      transformed += vec3(0.022, 0.008, 0.018) * sw * sway;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');   // both sides of a leaf are lit like the hedge they grow on
+  };
+  leafMat.customProgramCacheKey = () => 'hedgeLeaf';
+  // 3) the path: trodden dirt and gravel with old leaves pressed into it, 2.4 m square
+  const gh = document.createElement('canvas'); gh.width = gh.height = S / 2; const gg = gh.getContext('2d'); gg.fillStyle = '#505050'; gg.fillRect(0, 0, S, S);
+  const path = canvasTex(S, S, (g) => {
+    g.fillStyle = '#38352f'; g.fillRect(0, 0, S, S);
+    const wrap = (x, y, r, f) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) if (x + ox > -r && x + ox < S + r && y + oy > -r && y + oy < S + r) f(x + ox, y + oy); };
+    for (let i = 0; i < 160; i++) { const r = 30 + R() * 110, d = R() < 0.55; wrap(R() * S, R() * S, r, (x, y) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, d ? 'rgba(20,16,12,0.35)' : 'rgba(110,98,80,0.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }); }
+    for (let i = 0; i < 26000; i++) { const v = 20 + R() * 75; g.fillStyle = `rgba(${v},${v * 0.95},${v * 0.87},0.5)`; g.fillRect(R() * S, R() * S, 1 + R() * 2, 1 + R() * 2); }
+    for (let i = 0; i < 3800; i++) {                            // stones, small ones first
+      const r = 2.5 + Math.pow(i / 3800, 7) * 8 + R() * 2.5, v = 17 + R() * 22, warm = R() * 12, a = R() * 3, e = 0.6 + R() * 0.35;
+      wrap(R() * S, R() * S, r * 2, (x, y) => {
+        g.fillStyle = 'rgba(8,6,4,0.55)'; g.beginPath(); g.ellipse(x + r * 0.25, y + r * 0.35, r * 1.1, r * e * 1.1, a, 0, 7); g.fill();
+        g.fillStyle = `hsl(${30 + warm},${3 + warm * 0.6}%,${v}%)`; g.beginPath(); g.ellipse(x, y, r, r * e, a, 0, 7); g.fill();
+        g.fillStyle = `hsla(${32 + warm},10%,${v + 8}%,0.5)`; g.beginPath(); g.ellipse(x - r * 0.2, y - r * 0.2, r * 0.55, r * e * 0.5, a, 0, 7); g.fill();
+        const q = gg.createRadialGradient(x / 2, y / 2, 0, x / 2, y / 2, r / 2); q.addColorStop(0, 'rgba(235,235,235,1)'); q.addColorStop(0.6, 'rgba(190,190,190,1)'); q.addColorStop(1, 'rgba(90,90,90,0.3)'); gg.fillStyle = q; gg.beginPath(); gg.ellipse(x / 2, y / 2, r / 2, r * e / 2, a, 0, 7); gg.fill(); });
+    }
+    for (let i = 0; i < 70; i++) { const s = 24 + R() * 16, a = R() * 6.28, st = dead[Math.floor(R() * dead.length)]; wrap(R() * S, R() * S, s, (x, y) => { g.save(); g.translate(x, y); g.rotate(a); g.globalAlpha = 0.85; g.drawImage(st[0], -s / 2, -s / 2, s, s); g.restore(); gg.save(); gg.translate(x / 2, y / 2); gg.rotate(a); gg.drawImage(st[1], -s / 4, -s / 4, s / 2, s / 2); gg.restore(); }); }
+  }, [N, N]);
+  path.anisotropy = 8;
+  const floorMat2 = new THREE.MeshStandardMaterial({ map: path, normalMap: normalFrom(S / 2, g => g.drawImage(gh, 0, 0), [N, N], 1.8), roughness: 0.95 });
+  surface(floorMat2, 'floor', { aoMap: true, grime: 0.5, moss: true });
+  // 4) lantern posts: weathered wood and black iron in one mesh, colours on the corners
+  const iron = [], wood = [], tint = (g, r, gg2, b) => { const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set([r, gg2, b], i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const bar = (r, l, x, y, z, rx = 0, rz = 0) => new THREE.CylinderGeometry(r, r, l, 6).rotateX(rx).rotateZ(rz).translate(x, y, z);
+  // local space: z = out of the hedge, the lantern hangs at (0, 0, 0)
+  wood.push(new THREE.BoxGeometry(0.09, 2.75, 0.09).translate(0, -0.85, -0.31), new THREE.BoxGeometry(0.06, 0.06, 0.46).translate(0, 0.38, -0.13), new THREE.BoxGeometry(0.045, 0.34, 0.045).rotateX(0.8).translate(0, 0.25, -0.2));
+  iron.push(bar(0.005, 0.12, 0, 0.29, 0), new THREE.TorusGeometry(0.03, 0.006, 6, 12).translate(0, 0.21, 0), new THREE.ConeGeometry(0.13, 0.09, 4).rotateY(Math.PI / 4).translate(0, 0.165, 0), new THREE.BoxGeometry(0.17, 0.016, 0.17).translate(0, 0.118, 0), new THREE.BoxGeometry(0.17, 0.03, 0.17).translate(0, -0.135, 0));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) iron.push(new THREE.BoxGeometry(0.012, 0.25, 0.012).translate(sx * 0.074, 0, sz * 0.074));
+  for (const s of [-1, 1]) iron.push(new THREE.BoxGeometry(0.15, 0.007, 0.007).translate(0, 0.02, s * 0.074), new THREE.BoxGeometry(0.007, 0.007, 0.15).translate(s * 0.074, 0.02, 0));
+  const lampGeo = mergeGeometries([...wood.map(g => tint(g, 0.13, 0.095, 0.065)), ...iron.map(g => tint(g, 0.02, 0.019, 0.018))]);
+  const candle = new THREE.CylinderGeometry(0.022, 0.025, 0.09, 8).translate(0, -0.075, 0), flame = new THREE.SphereGeometry(0.017, 8, 8).scale(1, 2.3, 1).translate(0, 0.005, 0);
+  return { wallMat, leafMat, floor: floorMat2, lampGeo, lampMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.15 }),
+    fireGeo: mergeGeometries([tint(candle, 0.95, 0.5, 0.2), tint(flame, 3.2, 2.1, 0.9)]), fireMat: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    glassMat: new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }) };
+}
+// builds the hedges of this maze as one smooth lumpy skin (no box edges), then plants sprigs, grass and leaves on it
+function buildHedges(tiles, faces) {
+  const M = hedgeMats(), NX = 7, NY = 8, H = WALL_H, V = THREE.Vector3;
+  const lump = (x, y, z) => (Math.sin(x * 1.9 + z * 1.3 + 0.7) * Math.sin(z * 2.1 - x * 0.8 + y * 1.1) * 0.5 + Math.sin(x * 4.7 + y * 3.9 + 1.3) * Math.sin(z * 5.1 - y * 3.1) * 0.35 + Math.sin(x * 9.3 - y * 7.7) * Math.sin(z * 8.9 + y * 8.3) * 0.25);   // about -1..1
+  const pts = new Map(), key = (x, y, z) => Math.round(x * 100) + ',' + Math.round(y * 100) + ',' + Math.round(z * 100);
+  const patches = [];                                         // each: { ids: grid of shared points, nx, ny, uv }
+  const point = (x, y, z, nx, ny, nz) => { const k = key(x, y, z); let p = pts.get(k); if (!p) pts.set(k, p = { x, y, z, m: new Map(), n: new V() }); p.m.set(nx + ',' + ny + ',' + nz, [nx, ny, nz]); return p; };
+  for (const [x, z, dx, dz] of faces) {
+    const g = []; for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) { const s = (i / NX - 0.5) * TILE, y = j / NY * H;
+      g.push(point((x + 0.5 + dx * 0.5) * TILE + dz * s, y, (z + 0.5 + dz * 0.5) * TILE - dx * s, dx, 0, dz)); }
+    patches.push({ g, nx: NX, ny: NY, tx: (x + dx * 0.5 + 0.5) / N, tz: (z + dz * 0.5 + 0.5) / N, uv: p => [dx ? p.z : p.x, p.y], n: [dx, 0, dz], face: true });
+  }
+  for (const [x, z] of tiles) {                               // the clipped top
+    const g = []; for (let j = 0; j <= NX; j++) for (let i = 0; i <= NX; i++) g.push(point((x + i / NX) * TILE, H, (z + 1 - j / NX) * TILE, 0, 1, 0));
+    patches.push({ g, nx: NX, ny: NX, tx: (x + 0.5) / N, tz: (z + 0.5) / N, uv: p => [p.x, p.z], n: [0, 1, 0], coarse: true });
+  }
+  for (const p of pts.values()) {                             // push every point into the hedge: lumps, and rounded edges and corners
+    const ns = [...p.m.values()], d = new V(); ns.forEach(n => d.add(new V(...n)));
+    const e = 0.02; let q = 0; for (const a of [-e, e]) for (const b of [-e, e]) if (isWall(Math.floor((p.x + a) / TILE), Math.floor((p.z + b) / TILE))) q++;
+    const edge = (p.y > H - 0.01 && ns.length > 1) || (ns.length > 1 && q === 1);
+    if (d.lengthSq() < 0.01) { p.px = p.x; p.py = p.y; p.pz = p.z; continue; }
+    d.normalize(); const k = 0.065 + lump(p.x, p.y, p.z) * 0.055 + (edge ? 0.13 : 0);
+    p.px = p.x - d.x * k; p.py = p.y - d.y * k + (p.y > H - 0.01 ? lump(p.x * 0.7, 3, p.z * 0.7) * 0.05 : 0); p.pz = p.z - d.z * k; p.k = k;
+  }
+  const a = new V(), b = new V(), c = new V();
+  const tris = (P, f) => { for (let j = 0; j < P.ny; j++) for (let i = 0; i < P.nx; i++) { const o = j * (P.nx + 1) + i; f(o, o + 1, o + P.nx + 2); f(o, o + P.nx + 2, o + P.nx + 1); } };
+  for (const P of patches) tris(P, (i0, i1, i2) => { const A = P.g[i0], B = P.g[i1], C = P.g[i2]; a.set(B.px - A.px, B.py - A.py, B.pz - A.pz); b.set(C.px - A.px, C.py - A.py, C.pz - A.pz); c.crossVectors(a, b); A.n.add(c); B.n.add(c); C.n.add(c); });
+  for (const p of pts.values()) p.n.normalize();
+  // blood sprayed over the leaves (instead of flat smears, which only suit flat walls)
+  const blood = []; if (GORE) for (const [x, z, dx, dz] of faces) if (Math.random() < 0.05) blood.push([(x + 0.5 + dx * 0.5) * TILE + dz * rnd(-0.9, 0.9), rnd(0.7, 1.9), (z + 0.5 + dz * 0.5) * TILE - dx * rnd(-0.9, 0.9), rnd(0.3, 0.6)]);
+  const bloody = (x, y, z) => { let m = 0; for (const [bx, by, bz, r] of blood) { const dy = y - by, d = Math.hypot(x - bx, z - bz, dy < 0 ? dy * 0.45 : dy) / r; if (d < 1) m = Math.max(m, 1 - d); } return m; };   // runs down further than it goes up
+  const shade = (x, y, z, k, out) => {                        // darker in the hollows, a few dry yellow patches, blood
+    const dry = Math.max(0, lump(x * 0.31 + 5, y * 0.3, z * 0.31) - 0.42) * 1.6, s = 1.12 - k * 3.2, m = Math.min(1, bloody(x, y, z) * 1.8);
+    out[0] = s * (1 + dry * 0.9) * (1 - m) + 0.95 * m; out[1] = s * (1 + dry * 0.15) * (1 - m) + 0.05 * m; out[2] = s * (1 - dry * 0.5) * (1 - m) + 0.06 * m; return out; };
+  // 25 areas, so what is behind you isn't drawn
+  const G = 5, area = (tx, tz) => Math.min(G - 1, Math.floor(tx * G)) + G * Math.min(G - 1, Math.floor(tz * G)), sets = [...Array(G * G)].map(() => ({ p: [], n: [], u: [], c: [], i: [], lp: [], ln: [], lu: [], lc: [], ls: [], li: [] })), rgb = [0, 0, 0];
+  for (const P of patches) { const S = sets[area(P.tx, P.tz)], base = S.p.length / 3;
+    for (const p of P.g) { const [u, v] = P.uv(p); S.p.push(p.px, p.py, p.pz); S.n.push(p.n.x, p.n.y, p.n.z); S.u.push(u / 1.3, v / 1.3); shade(p.x, p.y, p.z, p.k || 0.06, rgb); S.c.push(...rgb); }
+    tris(P, (x, y, z) => S.i.push(base + x, base + y, base + z)); }
+  // one card: root r, grows along ax, is w wide along sd, lit like normal nn, picture col/row of the atlas
+  const card = (S, r, ax, sd, len, w, nn, col, row, sway, tint) => {
+    const o = S.lp.length / 3, u0 = col * HEDGE_CELL + 0.004, u1 = (col + 1) * HEDGE_CELL - 0.004, v0 = row ? 0.004 : 0.504, v1 = v0 + 0.492;
+    for (const [s, t] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { S.lp.push(r.x + sd.x * w * s / 2 + ax.x * len * t, r.y + sd.y * w * s / 2 + ax.y * len * t, r.z + sd.z * w * s / 2 + ax.z * len * t); S.ln.push(nn.x, nn.y, nn.z); S.lu.push(s < 0 ? u0 : u1, t ? v1 : v0); S.lc.push(...tint); S.ls.push(t * sway); }
+    S.li.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+  const r = new V(), ax = new V(), sd = new V(), n = new V(), nn = new V(), col0 = new V(), col = [0, 0, 0];
+  for (const P of patches) { if (!P.face) continue; const S = sets[area(P.tx, P.tz)]; n.set(...P.n); const tx = n.z, tz = -n.x;
+    for (let i = 0; i < 58; i++) {
+      const top = i < 12, fi = Math.random() * P.nx, fj = top ? P.ny - 0.02 : Math.pow(Math.random(), 0.9) * (P.ny - 0.3) + 0.25, p = P.g[Math.round(fj) * (P.nx + 1) + Math.round(fi)];   // the first 12 break up the top edge
+      const s = (fi - Math.round(fi)) * TILE / P.nx, up = (fj - Math.round(fj)) * WALL_H / P.ny;
+      r.set(p.px + tx * s, Math.min(p.py, p.py + up), p.pz + tz * s).addScaledVector(p.n, -0.05);
+      const sideways = rnd(-0.9, 0.9); ax.copy(p.n).multiplyScalar(top ? 0.35 : rnd(0.3, 0.75)); ax.x += tx * sideways; ax.z += tz * sideways; ax.y += top ? 1 : rnd(-0.25, 1); ax.normalize();
+      sd.crossVectors(ax, p.n); if (sd.lengthSq() < 0.05) sd.set(tx, 0, tz); sd.normalize(); sd.addScaledVector(p.n, rnd(-0.4, 0.4)).normalize();
+      const len = rnd(0.17, 0.32); nn.copy(p.n).addScaledVector(ax, 0.45).add(col0.set(rnd(-0.45, 0.45), rnd(-0.35, 0.45), rnd(-0.45, 0.45))).normalize();
+      shade(p.x, p.y, p.z, 0.02, col); const l = rnd(0.5, 1.2); card(S, r, ax, sd, len, len * rnd(0.85, 1.1), nn, Math.random() < 0.05 ? 3 : Math.floor(Math.random() * 3), 0, 1, col.map(v => v * l));
+    }
+    for (let i = 0; i < 7; i++) {                             // grass where the mower can't reach, along the foot of the hedge
+      const s = rnd(-0.5, 0.5) * TILE, out = rnd(-0.06, 0.1), an = rnd(0, 3.14), len = rnd(0.12, 0.3), l = rnd(0.7, 1.15); r.set((P.g[0].x + P.g[P.nx].x) / 2 + tx * s + n.x * out, -0.01, (P.g[0].z + P.g[P.nx].z) / 2 + tz * s + n.z * out);
+      ax.set(n.x * 0.25, 1, n.z * 0.25).normalize(); nn.set(n.x * 0.3, 1, n.z * 0.3).normalize();
+      for (const k of [0, 1.57]) card(S, r, ax, sd.set(Math.cos(an + k), 0, Math.sin(an + k)), len, len * 1.4, nn, i & 1, 1, 0.7, [l, l, l]);
+    }
+    if (Math.random() < 0.75) {                               // a few leaves lying below
+      const s = rnd(-0.4, 0.4) * TILE, out = rnd(0.2, 0.9), an = rnd(0, 6.28), len = rnd(0.3, 0.5); r.set((P.g[0].x + P.g[P.nx].x) / 2 + tx * s + n.x * out, 0.008 + Math.random() * 0.004, (P.g[0].z + P.g[P.nx].z) / 2 + tz * s + n.z * out);
+      ax.set(Math.cos(an), 0.015, Math.sin(an)); sd.set(-ax.z, 0, ax.x); r.addScaledVector(ax, -len / 2); card(S, r, ax, sd, len, len, nn.set(0, 1, 0), 2 + Math.floor(Math.random() * 2), 1, 0, [0.9, 0.9, 0.9]);
+    } }
+  const geo = (p, nr, uv, cl, ix) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nr, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); g.setIndex(ix); g.computeBoundingSphere(); return g; };
+  for (const S of sets) { if (!S.i.length) continue;
+    const skin = new THREE.Mesh(geo(S.p, S.n, S.u, S.c, S.i), M.wallMat); skin.castShadow = skin.receiveShadow = true; level.add(skin);
+    const lg = geo(S.lp, S.ln, S.lu, S.lc, S.li); lg.setAttribute('sway', new THREE.Float32BufferAttribute(S.ls, 1));
+    const leaves = new THREE.Mesh(lg, M.leafMat), at = lg.boundingSphere.center.clone(), lod = new THREE.LOD(); leaves.position.copy(at).negate(); leaves.receiveShadow = true;
+    lod.position.copy(at); lod.addLevel(leaves, 0); lod.addLevel(new THREE.Object3D(), 26); level.add(lod); }   // far-off areas skip the loose leaves
+}
+
+// lantern posts standing against the hedges (the pool lights sit in the lanterns)
 function addLanterns(lampAt) {
   const pts = [];
   for (const [x, z] of lampAt) {
     if ((x * 5 + z * 3) % 2) continue;                   // half as many as ceiling lamps
     const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) => isWall(x + dx, z + dz)); if (!nb) continue;
-    pts.push(new THREE.Vector3((x + 0.5 + nb[0] * 0.42) * TILE, 2.35, (z + 0.5 + nb[1] * 0.42) * TILE));
+    pts.push([new THREE.Vector3((x + 0.5 + nb[0] * 0.355) * TILE, 2.2, (z + 0.5 + nb[1] * 0.355) * TILE), Math.atan2(-nb[0], -nb[1])]);
   }
-  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 }), pts.length);
-  const cages = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 6, 1, true), new THREE.MeshStandardMaterial({ color: 0x1a1612, metalness: 0.7, roughness: 0.5, wireframe: true }), pts.length);
-  const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xffa040, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), pts.length);
-  const m = new THREE.Matrix4();
-  pts.forEach((p, i) => { bulbs.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); cages.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); glows.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); lampSpots.push(p.clone()); });
-  [bulbs, cages, glows].forEach(o => { o.computeBoundingSphere(); level.add(o); });
+  const M = hedgeMats(), n = pts.length, m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+  const posts = new THREE.InstancedMesh(M.lampGeo.clone(), M.lampMat, n), fires = new THREE.InstancedMesh(M.fireGeo.clone(), M.fireMat, n), glass = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.23, 0.14), M.glassMat, n);
+  const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9a40, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), n);
+  pts.forEach(([p, ry], i) => { m.compose(p, q.setFromAxisAngle(up, ry), one); for (const o of [posts, fires, glass, glows]) o.setMatrixAt(i, m); lampSpots.push(p.clone()); });
+  posts.castShadow = posts.receiveShadow = true;
+  [posts, fires, glass, glows].forEach(o => { o.computeBoundingSphere(); level.add(o); });
 }
 // lockers and desks (school), beds (hospital): instanced, one draw call per kind
 function addThemeProps(theme, faces) {
@@ -2137,9 +2320,9 @@ function buildLevel(theme = 'backrooms', opt = {}) {
   const pick = [], counts = [0, 0, 0];
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (grid[z][x] === 1) { const v = Math.random() < 0.55 ? 0 : Math.random() < 0.5 ? 1 : 2; pick.push([x, z, v]); counts[v]++; }
   const wallGeo = new THREE.BoxGeometry(TILE, WALL_H, TILE);
-  const wallSets = kit.walls.map((mat, v) => { const im = new THREE.InstancedMesh(wallGeo, mat, Math.max(1, counts[v])); im.count = counts[v]; im.castShadow = im.receiveShadow = true; level.add(im); return im; });
+  const wallSets = !kit.walls ? null : kit.walls.map((mat, v) => { const im = new THREE.InstancedMesh(wallGeo, mat, Math.max(1, counts[v])); im.count = counts[v]; im.castShadow = im.receiveShadow = true; level.add(im); return im; });
   const m = new THREE.Matrix4(), filled = [0, 0, 0];
-  for (const [x, z, v] of pick) { m.makeTranslation((x + 0.5) * TILE, WALL_H / 2, (z + 0.5) * TILE); wallSets[v].setMatrixAt(filled[v]++, m); }
+  if (wallSets) for (const [x, z, v] of pick) { m.makeTranslation((x + 0.5) * TILE, WALL_H / 2, (z + 0.5) * TILE); wallSets[v].setMatrixAt(filled[v]++, m); }
 
   // Real baseboards along every wall face, and the odd electrical outlet
   const faces = [];
@@ -2159,6 +2342,7 @@ function buildLevel(theme = 'backrooms', opt = {}) {
     plates.setMatrixAt(n, m.compose(pos, q, one));
   });
   if (kit.trim) level.add(trim, plates);
+  if (!kit.walls) buildHedges(pick, faces);
   if (theme !== 'backrooms') addThemeProps(theme, faces);
 
   // Ceiling lamps: a metal frame, a glowing diffuser and a soft halo, on a checker of floor tiles
@@ -4668,7 +4852,7 @@ function startHunt(mapId) {
   setClaws(true);
   const night = info.id === 'hedge';
   scene.background.set(night ? 0x070b16 : 0x14120a); scene.fog.color.set(night ? 0x070b16 : 0x1a0808); scene.fog.density = night ? 0.05 : 0.06;
-  if (night) { sky.set('night', N * TILE / 2, N * TILE / 2); scene.fog.density = 0.045; }
+  if (night) { sky.set('night', N * TILE / 2, N * TILE / 2, true, level, 44); sky.sun.intensity = 1.4; sky.sun.color.set(0xb8c4d8); scene.fog.density = 0.04; }
   ambient.intensity = 0.45; redVeil.material.opacity = 0; blackVeil.material.opacity = 0.93;
 }
 function leaveHunt() {
@@ -5294,9 +5478,9 @@ function updateHunt(dt) {
   }
   // lights near you; they stutter now and then
   poolTimer -= dt; if (poolTimer <= 0) { placePoolLights(headPos); poolTimer = 0.25; }
-  poolLights.forEach(l => { l.intensity = l.userData.on ? POOL_POWER * (hunt.map === 'hedge' ? 1.3 : 1) * (Math.random() < 0.008 ? 0.2 : 1) : 0; });
+  poolLights.forEach(l => { l.intensity = l.userData.on ? POOL_POWER * (hunt.map === 'hedge' ? 2.4 : 1) * (Math.random() < 0.008 ? 0.2 : 1) : 0; });
   lampMats.forEach((m, i) => m.color.setScalar(0.95 - i * 0.03));
-  ambient.intensity = hunt.map === 'hedge' ? 0.55 : 0.45;
+  ambient.intensity = hunt.map === 'hedge' ? 0.8 : 0.45;
   // a gopher's heartbeat gets louder as you close in
   let nd = Infinity; for (const b of hunt.bots) if (b.alive) nd = Math.min(nd, Math.hypot(b.g.position.x - me.x, b.g.position.z - me.z));
   hunt.heartT -= dt;
@@ -14157,7 +14341,7 @@ const LOOKS = {
   backrooms:  [0xfff0b0, 0x40381a, 0.5, 1.75],
   school:     [0xeef0f2, 0x4a4036, 0.45, 0.9],
   hospital:   [0xe4f2f0, 0x3e4c4a, 0.45, 0.9],
-  hedge:      [0x8ea4d8, 0x16240f, 0.6, 1.2],
+  hedge:      [0xb4bcd4, 0x1c2418, 0.6, 1.9],
   gym:        [0xfff2dc, 0x6a4626, 0.4, 0.82],
   sandbox:    [0xe8e4dc, 0x3a3630, 0.5, 1.1],
   mine:       [0xffd8a8, 0x1a1410, 0.8, 1.45],
@@ -14178,9 +14362,13 @@ const roomLook = (() => {
     : (state === 'dying' || state === 'caught' || state === 'escaped' || state === 'menu') ? key : state === 'gun' && pb.on ? 'paintball' : state;
   function capture() {
     camera.getWorldPosition(cubeCam.position);
+    if (key === 'hedge') cubeCam.position.set(N * TILE / 2, WALL_H + 1, N * TILE / 2);   // outdoors: light comes from the open night sky, not from the one lantern you happen to start beside
     const skyOn = sky.m.visible; if (skyOn) sky.m.position.copy(cubeCam.position);
     const env = scene.environment; scene.environment = null;
+    // hedge maze: leave out the dark and red veils in front of your eyes, or they tint the whole maze red
+    const hid = key === 'hedge' ? camera.children.filter(o => o.visible) : []; hid.forEach(o => { o.visible = false; });
     cubeCam.update(renderer, scene);
+    hid.forEach(o => { o.visible = true; });
     scene.environment = env;
     const next = pmrem.fromCubemap(cubeRT.texture);
     if (envRT) envRT.dispose();
