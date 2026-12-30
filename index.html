@@ -3730,7 +3730,7 @@ function updatePlayer(dt) {
 
 // ---------- Lobby (also the Hangout room) ----------
 const LX0 = -52, LX1 = -16, LZ0 = 0, LZ1 = 24, LH = 7;    // room bounds in metres, away from the maze
-const SPAWN_X = LX1 - 3.2, SPAWN_Z = 5.6;                  // you start in the front-right corner (by the Golf door), facing the doors (Andrew's ask)
+const SPAWN_X = LX1 - 2.0, SPAWN_Z = 2.4;                  // you start tucked in the front-right corner (by the Golf door), facing the doors (Andrew's ask)
 // Box rooms (lobby, gym): bounds, ceiling height and solid boxes [x0, x1, z0, z1, top, bottom = 0]
 const rooms = {};
 function curRoom() { return state === 'vote' ? rooms.den : state === 'lobby' ? rooms.lobby : state === 'gym' ? rooms.gym : state === 'sandbox' ? rooms.sandbox : state === 'mine' ? rooms.mine : state === 'gun' ? rooms.gun : state === 'pick' ? rooms.pick : state === 'tag' ? rooms.tag : state === 'chess' ? rooms.chess : state === 'golf' ? rooms.golf : null; }
@@ -3966,7 +3966,7 @@ function buildLobby() {
     real('planter_pot_clay', lobby, x, 0, z, Math.random() * 6, { inst: true, fitW: potR * 2.1, hide: [potM, rim], box: bx, onLoad: (m, wb) => { bx[4] = wb.max.y; } });   // a real clay pot under the leaves
   };
   // corners, between the doors, beside the fireplace, along the walls
-  plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1); plant(LX1 - 1.2, LZ0 + 1.4, 1.1);
+  plant(LX0 + 1.2, LZ1 - 1.2, 1.3, true); plant(LX1 - 1.2, LZ1 - 1.2, 1.3, true); plant(LX0 + 1.2, LZ0 + 1.4, 1.1);   // (the front-right corner holds the spawn, computer and leaderboard)
   for (let i = 0; i < 8; i++) plant(LX0 + 3 + (i + 0.5) * ((W - 6) / 8), LZ0 + 0.7, 0.9, i % 2 === 0);   // between the mode doors
   plant(fx - 2.75, fz - 0.8, 0.8); plant(fx + 2.75, fz - 0.8, 0.8);
   plant(LX1 - 1, 13.6, 1, true); plant(LX0 + 1, 18.0, 0.9);
@@ -11221,12 +11221,12 @@ function drawVoiceSwitch() {
 // Type a 4-6 digit code on the keypad (touch the keys with a paw, or walk up and use the number keys),
 // press JOIN, and you only meet people who typed the same code. The code follows you into every mode,
 // so friends can go from the lobby into Tag or Gun Game together. PUBLIC goes back to the open rooms.
-const PCX = SPAWN_X - 1.7, PCZ = SPAWN_Z - 1.5;         // left of the spawn point, facing it
+const PCX = LX1 - 0.9, PCZ = LZ0 + 0.42;               // against the front wall in the corner, just ahead and right of the spawn, facing into the room
 const pc = { typed: '', group: null, screen: null, keypad: null, pressCd: 0, wasTouching: { left: false, right: false }, drawT: 0, lastKey: '' };
 const PC_KEYS = [['1', '2', '3', 'DEL'], ['4', '5', '6', 'CLR'], ['7', '8', '9', 'NEW'], ['PUBLIC', '0', 'JOIN', 'JOIN']];
 const KP_W = 0.56, KP_D = 0.4;
 function buildComputer() {
-  const g = new THREE.Group(); g.position.set(PCX, 0, PCZ); g.rotation.y = Math.PI / 2; lobby.add(g);   // its front faces +x, toward the middle of the room
+  const g = new THREE.Group(); g.position.set(PCX, 0, PCZ); lobby.add(g);   // its front faces +z, out of the corner
   const wood = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.55 }); photo(wood, 'wood_planks', [1, 0.5], [0.6, 0.45, 0.35]);
   const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.2 });
   const desk = new THREE.Group(); g.add(desk);
@@ -11246,7 +11246,7 @@ function buildComputer() {
   pc.keypad = new THREE.Mesh(new THREE.PlaneGeometry(KP_W, KP_D), new THREE.MeshBasicMaterial({ map: ktex }));
   pc.keypad.position.set(0, 0.928, 0.133); pc.keypad.rotation.x = -Math.PI / 2 + 0.5; g.add(pc.keypad); pc.keypad.userData.canvas = kc;
   const base = part(new THREE.BoxGeometry(KP_W + 0.04, 0.03, KP_D + 0.04), plastic, 0, 0.905, 0.12); base.rotation.x = 0.5; g.add(base);
-  lobbyBoxes.push([PCX - 0.42, PCX + 0.42, PCZ - 0.85, PCZ + 0.85, 0.81]);
+  lobbyBoxes.push([PCX - 0.85, PCX + 0.85, PCZ - 0.42, PCZ + 0.42, 0.81]);
   drawKeypad(); drawScreen();
 }
 function drawKeypad(hot = '') {
@@ -11329,7 +11329,7 @@ function updateComputer(dt) {
 }
 
 // ---------- Lobby leaderboard: who's here, their color, name and level, with a mute button ----------
-const LBX = SPAWN_X + 1.7, LBZ = SPAWN_Z - 1.5;                // right of the spawn point, facing it
+const LBX = LX1 - 0.2, LBZ = SPAWN_Z - 0.1;                    // against the right wall, just right of the spawn, facing it
 const LB_W = 1.3, LB_H = 1.6, LB_CW = 416, LB_CH = 512, LB_ROW = 36, LB_TOP = 64, LB_ROWS = 10;
 const lb = { mesh: null, rows: [], drawT: 0, cd: 0, wasTouching: { left: false, right: false } };
 function buildLeaderboard() {
