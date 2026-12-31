@@ -36,7 +36,7 @@ Walk through the light green TAG door. One random player starts as the tagger. A
 Computer: WASD + Shift run, Space jump, walk into someone to tag them, Z/X/C/V player count, Enter new round.
 
 ## Deathmatch
-Walk through the purple DEATHMATCH door. 50 gophers in 25 teams of 2 float down onto a big island on balloons with empty paws. Open glowing chests in the houses, shops, barns and factories to get guns and med kits (gold chests have better guns). Everyone has 50 health, one life, and every gun does its own damage (`DM_GUNS`). THE FOG closes in, and the last team alive wins (20 coins). Matches start by themselves and bots fill the empty places.
+Walk through the purple DEATHMATCH door. 50 gophers in 25 teams of 2 parachute onto a big, grey, muddy battlefield (bombed town, bunkers, factory, trenches, craters) with empty paws. Open army chests in the buildings and trenches to get guns and med kits (gold chests have better guns). Everyone has 50 health, one life, and every gun does its own damage (`DM_GUNS`). THE FOG closes in, and the last team alive wins (20 coins). Matches start by themselves and bots fill the empty places.
 Quest: left stick steers and walks, touch a chest to open it, walk up to a gun to take it (grip next to one to swap), right trigger shoots, B reloads, A changes gun, hold X for the lobby. The map, health and ammo are on your left wrist.
 Computer: WASD, Space jumps, click shoots, right-click zooms, E opens/takes, Q changes gun, R reloads, Enter starts a new match when you're out, P lobby. Test link: `?look=deathmatch`.
 
