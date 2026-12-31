@@ -14159,8 +14159,8 @@ queueMicrotask(() => Object.assign(window.__game, { gf, startGolf, GF_HOLES, gfL
 // "a huge pvp where players spawn in a big map and fight to the death", then "make a gloomy plain realistic battle field", then "instead of 50
 // make it 60, 30 people on each team, on each team 2 working tanks and 1 working helicopter that shoots missiles": a flat, muddy plain 340 m
 // across under a grey sky, with a bombed town, flats, a factory, a farm, bunkers, barracks, trenches and craters. The DARK CAMO army comes down in the
-// west and the LIGHT CAMO army in the east, on parachutes with bare paws. Chests in the buildings and trenches have guns, and the last army standing
-// wins. Everyone has 50 health and every gun does its own damage. THE FOG closes in so a match always ends. Bots fill the empty places.
+// west and the LIGHT CAMO army in the east, on parachutes with bare paws. Chests in the buildings and trenches have guns, and the first army with
+// 55 elims wins. When you're out you come back 10 seconds later. Everyone has 50 health and every gun does its own damage. Bots fill the empty places.
 // The battlefield is the same every time (fixed random numbers); what is in the chests changes every round. Online works like paintball: the room's host
 // runs the round, the bots and everyone's health, and whoever shoots checks their own hits.
 const DMX = 2000, DMZ = 0, DM_R = 168, DM_HALF = 180;                      // middle of the battlefield, how far you can walk, half the size of the ground mesh
@@ -14168,7 +14168,7 @@ const DM_MAX = 60, DM_TEAMS = 2, DM_HP = 50;
 // "make 1 team have dark camo gear and 1 team have light camo gear": cloth = one plain colour for far things, camo = [base, then blotches]
 const DM_TEAM = [{ name: 'DARK CAMO', css: '#a9bd8c', cloth: 0x3c4034, camo: ['#3b4233', '#20251c', '#4a4631', '#0f110d'], gear: 0x7c8070, chute: 0x3f4438 }, { name: 'LIGHT CAMO', css: '#ffe9b4', cloth: 0xd8cba6, camo: ['#d9cba4', '#a8966c', '#f0e6c8', '#8b7a55'], gear: 0xffffff, chute: 0xd2c6a4 }];
 const DM_EDGE = 170.5, DM_EDGE_H = 5;                    // the wall round the map: how far out, how high
-const DM_BASE = [[146, -24], [146, 24], [149, 0]];        // where a team's two tanks and its helicopter wait: how far out (dark camo in the west, light camo in the east), and z
+const DM_BASE = [[146, -24], [146, 24], [149, 0], [140, 46], [140, -46], [131, -69]];        // where a team's two tanks, its helicopter and its three jets wait: how far out (dark camo in the west, light camo in the east), and z
 const dmBaseDist = (x, z) => Math.min(...DM_BASE.map(([a, b]) => Math.hypot(Math.abs(x) - a, z - b)));
 const dmRoot = new THREE.Group(); dmRoot.visible = false; scene.add(dmRoot);
 rooms.dm = { x0: DMX - DM_R, x1: DMX + DM_R, z0: DMZ - DM_R, z1: DMZ + DM_R, h: 400, boxes: [], round: { cx: DMX, cz: DMZ, A: DM_R, B: DM_R, R: DM_R } };
@@ -14525,7 +14525,7 @@ function dmPaint() {                       // the ground picture: mud, craters, 
 
 // ----- drawing the battlefield -----
 const dmTexNoise = (g, w, h, n, a) => { for (let i = 0; i < n; i++) { const v = Math.random() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${Math.random() * a})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 1 + Math.random() * 2); } };
-const dm = { on: false, built: false, phase: 'off', clock: 0, seed: 1, round: 0, f: [], me: null, slots: [null, null], cur: 0, reloadT: 0, fireCd: 0, ready: true, items: new Map(), opened: new Set(), shots: [], shotT: 0, sendT: 0, sndT: 0, lodT: 0, hudT: 0, itemT: 0, wins: 0, autoT: 0, place: 0,
+const dm = { on: false, built: false, phase: 'off', clock: 0, seed: 1, round: 0, f: [], me: null, slots: [null, null], cur: 0, reloadT: 0, fireCd: 0, ready: true, items: new Map(), opened: new Set(), shots: [], shotT: 0, sendT: 0, sndT: 0, lodT: 0, hudT: 0, itemT: 0, wins: 0, autoT: 0, place: 0, sc: [0, 0],
   chunks: [], lodAt: new THREE.Vector3(1e9, 0, 0), sunAt: new THREE.Vector3(1e9, 0, 0), grassAt: new THREE.Vector3(1e9, 0, 0), boxAt: new THREE.Vector3(1e9, 0, 0), leaveT: 0, trig: false, aBtn: false, grip: {}, hurtBy: null };
 // dirt over everything that stands still: blotches, rain streaks and soot placed by where a wall is in the world, so no two walls look the same
 const dmSoil = canvasTex(256, 256, (g, w, h) => { const im = g.createImageData(w, h), lat = [4, 8, 16, 32, 64].map((n, k) => { const R = seeded(50 + k); return [n, Float32Array.from({ length: n * n * 2 }, R)]; }), N = (l, x, y, c) => { const [n, a] = l, X = x * n, Y = y * n, i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j, s = u * u * (3 - 2 * u), t = v * v * (3 - 2 * v), q = (p, r) => a[(((p + n) % n) + ((r + n) % n) * n) * 2 + c]; return (q(i, j) * (1 - s) + q(i + 1, j) * s) * (1 - t) + (q(i, j + 1) * (1 - s) + q(i + 1, j + 1) * s) * t; };
@@ -14700,16 +14700,11 @@ function dmBuildThings() {
 // the fog's timetable: [seconds it waits, seconds it moves, size after, damage each second]
 const DM_FOG = [[65, 45, 112, 1], [40, 35, 68, 2], [30, 30, 38, 3], [25, 25, 16, 5], [15, 25, 1.5, 9]], DM_FOG0 = 186;
 function dmFogPlan(seed) { const R = seeded(seed * 31 + 5), c = [{ x: DMX, z: DMZ, r: DM_FOG0 }]; for (const [, , r] of DM_FOG) { const p = c[c.length - 1], room = p.r > 150 ? 62 : p.r - r, a = R() * 6.283, d = Math.sqrt(R()) * room * 0.92; c.push({ x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d, r }); } return c; }
-function dmFogNow(t) {                     // where the fog is t seconds into the round
-  const C = dm.fog; for (let i = 0; i < DM_FOG.length; i++) { const [w, m, , dps] = DM_FOG[i], a = C[i], b = C[i + 1];
-    if (t < w) return { x: a.x, z: a.z, r: a.r, next: b, moving: false, left: w - t, dps: i ? DM_FOG[i - 1][3] : 1 }; t -= w;
-    if (t < m) { const k = t / m; return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, r: a.r + (b.r - a.r) * k, next: b, moving: true, left: m - t, dps }; } t -= m; }
-  const e = C[C.length - 1]; return { x: e.x, z: e.z, r: Math.max(0, e.r - t * 0.2), next: e, moving: false, left: 0, dps: 12 };
-}
+function dmFogNow() { const F = { x: DMX, z: DMZ, r: DM_FOG0, moving: false, left: 999, dps: 0 }; F.next = F; return F; }       // the whole map, all match long (the closing fog is switched off since you come back after 10 seconds)
 const dmOut = (p, F, m = 0) => (p.x - F.x) ** 2 + (p.z - F.z) ** 2 > Math.max(0, F.r - m) ** 2;
 // what a chest holds this round: the same for everybody, worked out from the round's number
 function dmLoot(i) {
-  const R = seeded(dm.seed * 977 + i * 13 + 1), gold = dmChests[i].gold, r = R(), tier = gold ? (r < 0.15 ? 1 : r < 0.55 ? 2 : r < 0.88 ? 3 : 4) : (r < 0.42 ? 0 : r < 0.72 ? 1 : r < 0.92 ? 2 : r < 0.985 ? 3 : 4), of = DM_IDS.filter(id => DM_GUNS[id][1] === tier);
+  const R = seeded(dm.seed * 977 + i * 13 + 1 + (dmChests[i].n || 0) * 7919), gold = dmChests[i].gold, r = R(), tier = gold ? (r < 0.15 ? 1 : r < 0.55 ? 2 : r < 0.88 ? 3 : 4) : (r < 0.42 ? 0 : r < 0.72 ? 1 : r < 0.92 ? 2 : r < 0.985 ? 3 : 4), of = DM_IDS.filter(id => DM_GUNS[id][1] === tier);
   return { gun: of[(R() * of.length) | 0], med: R() < 0.55 };
 }
 function dmPutItem(id, kind, gun, x, y, z, from) { if (dm.items.has(id)) return; dm.items.set(id, { id, kind, gun, x, y, z, t: 0, from, mesh: null }); }
@@ -14718,7 +14713,7 @@ function dmClearItems() { for (const it of dm.items.values()) dmDropItem(it); dm
 function dmOpen(i, by) {                   // everyone runs this when a chest is opened
   const c = dmChests[i]; if (!c || dm.opened.has(i)) return; dm.opened.add(i); c.open = 0.001;
   const L = dmLoot(i), fx = Math.sin(c.ry), fz = Math.cos(c.ry), sx = fz * 0.32, sz = -fx * 0.32, from = [c.x, c.y + 0.4, c.z], put = (id, kind, gun, k) => { const x = c.x + fx * 0.62 + sx * k, z = c.z + fz * 0.62 + sz * k; dmPutItem(id, kind, gun, x, dmGround(x, z, c.y + 0.1) + 0.28, z, from); };
-  put(i * 4, 'gun', L.gun, L.med ? -1 : 0); if (L.med) put(i * 4 + 1, 'med', null, 1);
+  const no = (c.n || 0) * 4000 + i * 4; c.shut = DM_REFILL; put(no, 'gun', L.gun, L.med ? -1 : 0); if (L.med) put(no + 1, 'med', null, 1);
   const at = _dmO.set(c.x, c.y + 0.3, c.z); if (at.distanceToSquared(headPos) < 900) { playAt(rackBuf, at.clone(), 1, 0.6); playAt(chimeBuf, at.clone(), by?.me ? 1.2 : 0.6, 1.3); }
 }
 function dmTryOpen(i) { if (dm.opened.has(i) || !dm.me || dm.me.out || dm.phase !== 'fight') return; dmOpen(i, dm.me); if (dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'open', i, rd: dm.round }); }
@@ -14828,9 +14823,9 @@ const dmFloorAt = (p) => state === 'dm' ? dmGround(p.x, p.z, p.y) : 0;       // 
 
 // ----- health (the host decides) -----
 function dmHurt(f, dmg, by, head) {
-  if (f.out || dm.phase !== 'fight' || !dmHost()) return; f.hp = Math.max(0, f.hp - dmg); if (by) f.by = by.id; else f.by = -1; if (f.bot && by) { f.angry = by; f.lookT = 0; }
+  if (f.out || dm.phase !== 'fight' || !dmHost() || f.safe > performance.now()) return; f.hp = Math.max(0, f.hp - dmg); if (by) f.by = by.id; else f.by = -1; if (f.bot && by) { f.angry = by; f.lookT = 0; }
   if (f.me) dmOuch(dmg, by);
-  if (f.hp <= 0) { if (by) by.kills++; dmDie(f, by, head); dmCheckEnd(); }
+  if (f.hp <= 0) { if (by) { by.kills++; if (by.team !== f.team) dm.sc[by.team]++; } dmDie(f, by, head); dmCheckEnd(); }
 }
 function dmOuch(dmg, by) {                 // you got hurt
   redVeil.material.opacity = Math.min(0.55, redVeil.material.opacity + 0.12 + dmg * 0.012); if (!by) { play(hitBuf, 0.4, 0.5); return; }
@@ -14838,41 +14833,44 @@ function dmOuch(dmg, by) {                 // you got hurt
   for (const c of Object.values(controllers)) c?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.9, 90);
   if (GORE) { camera.getWorldDirection(_dmD); const at = headPos.clone().addScaledVector(_dmD, 0.28).setY(headPos.y - 0.35); bleed(at, _dmD.clone().setY(0.4), 34 + dmg * 2, 2.2, 1.1); dmGushes.push({ f: dm.me, o: at.sub(dm.me.pos), d: _dmD.clone().setY(0.3).normalize(), t: 0, life: 1.8, k: 1, n: 0, s: 0 }); }
 }
-const dmName = (f) => !f ? 'THE FOG' : f.me ? 'You' : f.bot ? f.name : (net.peers.get(f.id)?.name || 'A player');
+const dmName = (f) => !f ? 'NOBODY' : f.me ? 'You' : f.bot ? f.name : (net.peers.get(f.id)?.name || 'A player');
 const DM_NAMES = 'Digger Nibbles Chomp Biscuit Scruff Pebble Mudpie Whisker Acorn Turnip Rusty Beans Waffles Gravel Sprout Pickles Tunnel Socks Bandit Clover Fudge Radish Moss Tater Buckley Pogo Crumbs Noodle Dusty Twiggy Boomer Peanut Grub Snoot Muffin Rocky Burrow Cheeks Dirtnap Zippy Spud Truffle Bramble Goober Hopper Squeak Marble Toast Gizmo Wiggles Bolt Peaches Gopherino Sarge Pancake Rascal Scooter Doodle Sprinkles Tank'.split(' ');
 const dmLeft = () => { const s = new Set(); let n = 0; for (const f of dm.f) if (!f.out) { s.add(f.team); n++; } return [n, s.size]; };
 function dmDie(f, by, head) {
-  if (f.out) return; if (f.veh) dmUnsit(f, true); f.out = true; f.glide = false; f.hp = 0; f.goneT = 2.2; f.killer = by;
-  const at = new THREE.Vector3(f.pos.x, f.top - 0.35, f.pos.z), far = at.distanceToSquared(headPos);
+  if (f.out) return; if (f.veh) dmUnsit(f, true); f.out = true; f.glide = false; f.hp = 0; f.goneT = 2.2; f.killer = by; f.backT = DM_BACK; f.deaths = (f.deaths || 0) + 1;
+  const at = new THREE.Vector3(f.pos.x, f.top - 0.35, f.pos.z), far = at.distanceToSquared(headPos); if (dm.bangP && performance.now() - dm.bangT < 450 && dm.bangP.distanceTo(at) < 8) { dmBits(f, at); f.goneT = 0; }
   if (GORE && far < 3600) { bleed(at, new THREE.Vector3(0, 1, 0), head ? 80 : 55, 4.2, 1.7); dmGushes.push({ f, o: at.clone().sub(f.pos).setY(0.45), d: new THREE.Vector3(0, 1, 0), t: 0, life: 1.7, k: 1.3, n: 0 }); dmBloodSpot(f.pos.x, f.pos.z, f.pos.y, 1.7); }
   if (far < 2500 && !f.me) playAt(squealBuf, at.clone(), 0.9, 0.9 + Math.random() * 0.3);
   if (dmHost() && dm.phase === 'fight') {   // the guns they had stay behind
-    const l = [], id = 1e6 + dm.f.indexOf(f) * 4, put = (k, kind, gun) => { const x = f.pos.x + (k - 0.5) * 0.7, z = f.pos.z + 0.3; l.push([id + k, kind, gun, dmR2(x), dmR2(dmGround(x, z, f.pos.y + 0.3) + 0.28), dmR2(z)]); };
-    if (f.gun) put(0, 'gun', f.gun); if (f.bot ? Math.random() < 0.45 : true) put(1, 'med', ''); for (const q of l) dmPutItem(...q, null); if (l.length && dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'drop', l, rd: dm.round });
+    const l = [], id = 1e6 + dm.f.indexOf(f) * 4 + (f.deaths % 1000) * 1000, put = (k, kind, gun) => { const x = f.pos.x + (k - 0.5) * 0.7, z = f.pos.z + 0.3; l.push([id + k, kind, gun, dmR2(x), dmR2(dmGround(x, z, f.pos.y + 0.3) + 0.28), dmR2(z)]); };
+    if (dm.items.size > 170) for (const it of dm.items.values()) { if (it.id < 1e6 || it.t < 40) continue; dm.items.delete(it.id); dmDropItem(it); if (dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'take', id: it.id, rd: dm.round }); break; } if (f.gun && f.gun !== 'pistol') put(0, 'gun', f.gun); if (f.bot ? Math.random() < 0.45 : true) put(1, 'med', ''); for (const q of l) dmPutItem(...q, null); if (l.length && dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'drop', l, rd: dm.round });
   }
   const c = dmCount(), mine = dm.me?.team ?? 0;
   if (f.me) { play(splatBuf, 2, 0.9); play(squealBuf, 1, 1); screenSplash(1.5); redVeil.material.opacity = 0.7; dm.slots = [null, null]; dmShowGun();
-    showMessage(`${by ? `${dmName(by).toUpperCase()} GOT YOU` : 'THE FOG GOT YOU'}\nYour army still has ${c[mine]}. Walk around and watch\n${dmOthers() ? '' : renderer.xr.isPresenting ? 'Press A for a new match' : 'Press Enter for a new match'}`, 6, '#ff8a6a'); }
-  else if (by?.me) { showMessage(`${head ? 'HEADSHOT! ' : ''}You got ${dmName(f)}!\n${c[1 - mine]} enemies left`, 1.8, '#8aff9a'); play(chimeBuf, 0.5, 1.8); }
+    showMessage(`${by ? `${dmName(by).toUpperCase()} GOT YOU` : 'YOU CRASHED'}\nYou come back in ${DM_BACK} seconds`, 2, '#ff8a6a'); }
+  else if (by?.me) { showMessage(`${head ? 'HEADSHOT! ' : ''}You got ${dmName(f)}!\n${dm.sc[mine]} of ${DM_WIN} elims`, 1.8, '#8aff9a'); play(chimeBuf, 0.5, 1.8); }
 }
 const dmCount = () => { const c = [0, 0]; for (const f of dm.f) if (!f.out) c[f.team]++; return c; };
-function dmCheckEnd() { if (dm.phase !== 'fight' || !dmHost()) return; const [, teams] = dmLeft(); if (teams <= 1) dmWin(dm.f.find(f => !f.out)?.team ?? dm.f.reduce((a, b) => (b.goneT > a.goneT ? b : a)).team); }
+function dmCheckEnd() { if (dm.phase !== 'fight' || !dmHost()) return; const t = dm.sc[0] >= DM_WIN ? 0 : dm.sc[1] >= DM_WIN ? 1 : -1; if (t >= 0) dmWin(t); }
 function dmWin(team) {
   if (dm.phase === 'won') return; dm.phase = 'won'; dm.endT = 11; dm.winner = team; const mine = dm.me?.team === team, T = DM_TEAM[team] || DM_TEAM[0]; if (mine) dm.wins++;
-  showMessage(mine ? `YOUR ARMY WINS!\n${T.name} beat ${DM_TEAM[1 - team].name}\nYou got ${dm.me.kills}${payWin()}` : `THE ${T.name} ARMY WINS\n${dm.me ? `You got ${dm.me.kills}. ` : ''}New match soon`, 8, mine ? '#8aff9a' : '#ffd040'); play(chimeBuf, 1.2, mine ? 1 : 0.6);
+  showMessage(mine ? `YOUR ARMY WINS!\n${dm.sc[team]} elims to ${dm.sc[1 - team]}\nYou got ${dm.me.kills}${payWin()}` : `THE ${T.name} ARMY WINS\n${dm.sc[team]} elims to ${dm.sc[1 - team]}\n${dm.me ? `You got ${dm.me.kills}. ` : ''}New round soon`, 8, mine ? '#8aff9a' : '#ffd040'); play(chimeBuf, 1.2, mine ? 1 : 0.6);
 }
 
 // ----- finding the way: one square per metre, open or blocked -----
-const DM_NW = DM_HALF * 2; let dmNav = null, dmNG, dmNS, dmNP, dmNStamp = 0; const dmHeapI = new Int32Array(24000), dmHeapF = new Float32Array(24000);
+const DM_NW = DM_HALF * 2; let dmWalls = null, dmNav = null, dmNG, dmNS, dmNP, dmNStamp = 0; const dmHeapI = new Int32Array(24000), dmHeapF = new Float32Array(24000);
 function dmBuildNav() {
   dmNav = new Uint8Array(DM_NW * DM_NW); dmNG = new Float32Array(DM_NW * DM_NW); dmNS = new Int32Array(DM_NW * DM_NW); dmNP = new Int32Array(DM_NW * DM_NW);
   for (let j = 0; j < DM_NW; j++) for (let i = 0; i < DM_NW; i++) { const x = DMX - DM_HALF + i + 0.5, z = DMZ - DM_HALF + j + 0.5; if (Math.hypot(x - DMX, z - DMZ) > DM_R - 4) { dmNav[i + j * DM_NW] = 1; continue; }
     const g = dmLand(x, z); for (const b of dmCells[dmCI(x) + dmCJ(z) * DM_CN]) if (b[4] > g + 0.38 && b[5] < g + 1.3 && x > b[0] - 0.3 && x < b[1] + 0.3 && z > b[2] - 0.3 && z < b[3] + 0.3) { dmNav[i + j * DM_NW] = 1; break; } }
+  dmWalls = new Uint8Array(DM_NW * DM_NW); for (let j = 0; j < DM_NW - 1; j++) for (let i = 0; i < DM_NW - 1; i++) { const x = DMX - DM_HALF + i + 0.5, z = DMZ - DM_HALF + j + 0.5, g = dmLand(x, z); let w = 0; for (const [cx, cz] of [[x, z], [x + 1, z + 1]]) for (const b of dmCells[dmCI(cx) + dmCJ(cz) * DM_CN]) { if (b[4] < g + 0.38 || b[5] > g + 1.3) continue; if (b[0] < x + 1.02 && b[1] > x - 0.02 && z > b[2] - 0.24 && z < b[3] + 0.24) w |= 1; if (b[2] < z + 1.02 && b[3] > z - 0.02 && x > b[0] - 0.24 && x < b[1] + 0.24) w |= 2; } dmWalls[i + j * DM_NW] = w; }
   // squares you can't walk to from the middle of town (closed-in corners) count as blocked
   const seen = new Uint8Array(DM_NW * DM_NW), q = []; for (let i = 0; i < 12 && !q.length; i++) { const c = DM_HALF + 6 + i + (DM_HALF + 1) * DM_NW; if (!dmNav[c]) q.push(c); } seen[q[0]] = 1;
-  for (let h = 0; h < q.length; h++) for (const d of [1, -1, DM_NW, -DM_NW]) { const n = q[h] + d; if (n >= 0 && n < seen.length && !seen[n] && !dmNav[n]) { seen[n] = 1; q.push(n); } }
+  for (let h = 0; h < q.length; h++) for (const d of [1, -1, DM_NW, -DM_NW]) { const n = q[h] + d; if (n >= 0 && n < seen.length && !seen[n] && !dmNav[n] && !dmStep(q[h], n)) { seen[n] = 1; q.push(n); } }
   for (let i = 0; i < seen.length; i++) if (!seen[i]) dmNav[i] = 1;
 }
+// does a step from square a to its neighbour b go through a wall?
+function dmStep(a, b) { if (!dmWalls || a === b) return 0; const d = b - a; if (d === 1) return dmWalls[a] & 1; if (d === -1) return dmWalls[b] & 1; if (d === DM_NW) return dmWalls[a] & 2; if (d === -DM_NW) return dmWalls[b] & 2; const k = Math.abs(d) === DM_NW + 1 ? Math.sign(d) : -Math.sign(d); return dmStep(a, a + k) || dmStep(a + k, b) || dmStep(a, b - k) || dmStep(b - k, b); }
 const dmNI = (x, z) => Math.max(0, Math.min(DM_NW - 1, Math.floor(x - DMX + DM_HALF))) + Math.max(0, Math.min(DM_NW - 1, Math.floor(z - DMZ + DM_HALF))) * DM_NW;
 const dmNX = (c) => DMX - DM_HALF + (c % DM_NW) + 0.5, dmNZ = (c) => DMZ - DM_HALF + ((c / DM_NW) | 0) + 0.5;
 function dmOpenSpot(x, z, far = 7) {       // the nearest open square
@@ -14880,7 +14878,7 @@ function dmOpenSpot(x, z, far = 7) {       // the nearest open square
   for (let r = 1; r <= far; r++) { let best = -1, bd = 1e9; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue; const p = i + a, q = j + b; if (p < 0 || q < 0 || p >= DM_NW || q >= DM_NW || dmNav[p + q * DM_NW]) continue; const d = a * a + b * b; if (d < bd) { bd = d; best = p + q * DM_NW; } } if (best >= 0) return best; }
   return -1;
 }
-const dmClearLine = (ax, az, bx, bz) => { const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4); for (let i = 1; i < n; i++) if (dmNav[dmNI(ax + (bx - ax) * i / n, az + (bz - az) * i / n)]) return false; return true; };
+const dmClearLine = (ax, az, bx, bz) => { const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4); let was = dmNI(ax, az); for (let i = 1; i <= n; i++) { const c = dmNI(ax + (bx - ax) * i / n, az + (bz - az) * i / n); if ((i < n && dmNav[c]) || dmStep(was, c)) return false; was = c; } return true; };
 function dmPath(fx, fz, tx, tz) {          // A*; if it's far, the best part of the way
   const dx = tx - fx, dz = tz - fz, len = Math.hypot(dx, dz); if (len > 46) { tx = fx + dx / len * 44; tz = fz + dz / len * 44; }
   const s = dmOpenSpot(fx, fz, 3), t = dmOpenSpot(tx, tz); if (s < 0 || t < 0) return []; const ti = t % DM_NW, tj = (t / DM_NW) | 0, H = (c) => { const a = Math.abs(c % DM_NW - ti), b = Math.abs(((c / DM_NW) | 0) - tj); return Math.max(a, b) + 0.414 * Math.min(a, b); };
@@ -14888,7 +14886,7 @@ function dmPath(fx, fz, tx, tz) {          // A*; if it's far, the best part of 
   const pop = () => { const r = dmHeapI[0], f = dmHeapF[--n], c = dmHeapI[n]; let i = 0; for (;;) { let k = 2 * i + 1; if (k >= n) break; if (k + 1 < n && dmHeapF[k + 1] < dmHeapF[k]) k++; if (dmHeapF[k] >= f) break; dmHeapF[i] = dmHeapF[k]; dmHeapI[i] = dmHeapI[k]; i = k; } dmHeapF[i] = f; dmHeapI[i] = c; return r; };
   dmNS[s] = dmNStamp; dmNG[s] = 0; dmNP[s] = -1; put(s, bh);
   for (let k = 0; n && k < 2600; k++) { const c = pop(); if (c === t) { best = t; break; } const h = H(c); if (h < bh) { bh = h; best = c; }
-    for (let q = 0; q < 8; q++) { const a = [1, -1, 0, 0, 1, 1, -1, -1][q], b = [0, 0, 1, -1, 1, -1, 1, -1][q], m = c + a + b * DM_NW; if (dmNav[m] || (a && b && (dmNav[c + a] || dmNav[c + b * DM_NW]))) continue; const g = dmNG[c] + (a && b ? 1.414 : 1); if (dmNS[m] === dmNStamp && dmNG[m] <= g) continue; dmNS[m] = dmNStamp; dmNG[m] = g; dmNP[m] = c; put(m, g + H(m) * 1.15); } }
+    for (let q = 0; q < 8; q++) { const a = [1, -1, 0, 0, 1, 1, -1, -1][q], b = [0, 0, 1, -1, 1, -1, 1, -1][q], m = c + a + b * DM_NW; if (dmNav[m] || (a && b && (dmNav[c + a] || dmNav[c + b * DM_NW])) || dmStep(c, m)) continue; const g = dmNG[c] + (a && b ? 1.414 : 1); if (dmNS[m] === dmNStamp && dmNG[m] <= g) continue; dmNS[m] = dmNStamp; dmNG[m] = g; dmNP[m] = c; put(m, g + H(m) * 1.15); } }
   const P = []; for (let c = best; c >= 0; c = dmNP[c]) P.push([dmNX(c), dmNZ(c)]); P.reverse();
   const out = []; let a = [fx, fz]; for (let i = 0; i < P.length;) { let j = Math.min(P.length - 1, i + 14); while (j > i && !dmClearLine(a[0], a[1], P[j][0], P[j][1])) j--; out.push(P[j]); a = P[j]; i = j + 1; } return out;      // straight lines where nothing is in the way
 }
@@ -14909,11 +14907,11 @@ function dmNewRound() {                    // host only
 }
 function dmFreeAll() { for (const v of dmV) v.f = v.want = null; for (const f of dm.f) dmFreeModel(f); dm.f = []; dm.me = null; }
 function dmStarted() {                     // everyone: a fresh field, and up into the sky
-  dm.fog = dmFogPlan(dm.seed); dm.F = dmFogNow(0); dm.opened.clear(); dmClearItems(); dmChests.forEach(c => { c.open = 0; c.claim = null; c.claimT = 0; }); dm.slots = [null, null]; dm.cur = 0; dm.reloadT = 0; dm.hold = false; dm.openK = 0; for (const f of dmFallen) f.m.removeFromParent(); dmFallen.length = 0; dm.place = 0; dm.shots.length = 0; dmVehReset(); dmGushes.length = 0; for (const m of dmPool) m.visible = false; clearDrops(); clearBulletHoles(); dmShowGun();
+  dm.fog = dmFogPlan(dm.seed); dm.F = dmFogNow(0); dm.opened.clear(); dmClearItems(); dm.sc = [0, 0]; dm.bangT = 0; dmChests.forEach(c => { c.open = 0; c.n = 0; c.claim = null; c.claimT = 0; }); dm.slots = [null, null]; dm.cur = 0; dm.reloadT = 0; dm.hold = false; dm.openK = 0; for (const f of dmFallen) f.m.removeFromParent(); dmFallen.length = 0; dm.place = 0; dm.shots.length = 0; dmVehReset(); dmGushes.length = 0; for (const m of dmPool) m.visible = false; clearDrops(); clearBulletHoles(); dmShowGun();
   redVeil.material.opacity = 0; const me = dm.me; resetBody(); camera.getWorldPosition(headPos); const x = me ? me.pos.x : DMX + 8, z = me ? me.pos.z : DMZ + 8; rig.position.x += x - headPos.x; rig.position.z += z - headPos.z; rig.position.y = me ? me.pos.y : dmLand(x, z);
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(DMX, 0, DMZ)); else { yaw = Math.atan2(x - DMX, z - DMZ); pitch = -0.45; } dm.lodAt.x = dm.sunAt.x = dm.grassAt.x = dm.boxAt.x = 1e9;
   if (!me) showMessage('A match is going.\nWalk around and watch, you join the next one!', 5, '#ffd040');
-  else showMessage(`DEATHMATCH: 30 AGAINST 30\nYou fight for the ${DM_TEAM[me.team].name} army. Last army standing wins\nYour tanks and helicopter wait right below you!`, 8, DM_TEAM[me.team].css);
+  else showMessage(`DEATHMATCH: 30 AGAINST 30\nYou fight for the ${DM_TEAM[me.team].name} army. First to ${DM_WIN} elims wins\nYour tanks, helicopter and jets wait right below you!`, 8, DM_TEAM[me.team].css);
 }
 function dmGo() { dm.phase = 'fight'; dm.clock = 0; if (dmNetOn() && dmHost()) netSend({ t: 'lock', on: true }); play(alarmBuf, 1, 1.2); showMessage(renderer.xr.isPresenting ? 'GO!\nSteer with the left stick while you float down' : 'GO!\nSteer with W A S D while you float down', 2.5, '#8aff9a'); }
 
@@ -14925,7 +14923,7 @@ function dmLook2(f) {                      // who can this bot see?
   for (const o of dm.f) if (!o.out && o.team !== f.team) { const d = dmFlat(p, o.pos); if (d < nd) { nd = d; near = o; } if (d < 52 && !o.glide) { const ahead = Math.sin(f.yaw) * (o.pos.x - p.x) + Math.cos(f.yaw) * (o.pos.z - p.z); if (d < 9 || ahead > d * 0.25 || o === f.angry) c.push([(o === f.angry ? d * 0.5 : d) * (o.veh ? 1.8 : 1), o]); } }
   f.nearest = near; c.sort((a, b) => a[0] - b[0]);
   for (const [, o] of c.slice(0, 3)) if (dmSees(p.x, p.y + 0.66, p.z, o.pos.x, o.top - 0.25, o.pos.z)) { if (f.target !== o) f.seeT = 0; f.target = o; f.sees = true; f.lastX = o.pos.x; f.lastZ = o.pos.z; break; }
-  if (!f.sees) { f.seeT = Math.max(0, f.seeT - 0.4); if (f.target?.out) f.target = null; } f.angry = null;
+  if (!f.sees) { f.seeT = Math.max(0, f.seeT - 0.4); if (f.target?.out || f.target?.team === f.team) f.target = null; } f.angry = null;
 }
 const dmStairFor = (T, y) => dmStairs.find(s => T.x > s.x0 && T.x < s.x1 && T.z > s.z0 && T.z < s.z1 && Math.abs(s.y0 - y) < 0.6);
 function dmGoal(f) {                       // where to walk next
@@ -15019,7 +15017,7 @@ function dmDraw(dt, t) {
   }
   pbFlush(dmFar, nf); for (const k of [0, 1]) { pbFlush(dmWear[k], nw[k]); pbFlush(dmWear2[k], nw2[k]); } pbFlush(dmFar2, n2); pbFlush(dmFarGun, ng); pbFlush(dmShade, ns); pbFlush(dmBalloon, np); pbFlush(dmRope, nb);
   dmMate.visible = false; let nd = 0; if (dm.me) for (const f of dm.f) if (!f.me && !f.out && !f.veh && f.team === dm.me.team) { const d = f.pos.distanceTo(headPos); if (d < 90 && d > 1) pbPut(dmDots, nd++, _dmP.set(f.pos.x, f.top + 0.32 + Math.sin(t * 2 + f.squad) * 0.02, f.pos.z), PB_NOROT, _dmS.setScalar(Math.max(1, d / 14)), 0x4ade6a); } pbFlush(dmDots, nd);       // a small green arrow over everyone in your army
-  for (const v of dmV) { const g = dmLand(v.pos.x, v.pos.z), h = v.pos.y - g; if (h < 30) pbPut(dmShade, ns++, _dmP.set(v.pos.x, g + 0.05, v.pos.z), PB_NOROT, _dmS.setScalar(v.kind === 'tank' ? 4.6 : 3.4 + h * 0.08), 0xffffff); } pbFlush(dmShade, ns);
+  for (const v of dmV) { const g = dmLand(v.pos.x, v.pos.z), h = v.pos.y - g; if (h < 30) pbPut(dmShade, ns++, _dmP.set(v.pos.x, g + 0.05, v.pos.z), PB_NOROT, _dmS.setScalar(v.kind === 'tank' ? 4.6 : v.kind === 'jet' ? 5.2 + h * 0.08 : 3.4 + h * 0.08), 0xffffff); } pbFlush(dmShade, ns);
 }
 function dmPeerLook(p) {                   // online players: their gun, their team's colour, hidden when they're out or far away
   const f = dm.f.find(f => f.id === p.id); if (!f) { p.g.visible = p.pawL.visible = p.pawR.visible = false; return; }
@@ -15053,13 +15051,13 @@ function dmDrawPanel() {
   const N = F.next; g.lineWidth = 3; g.strokeStyle = '#fff'; g.setLineDash([9, 7]); g.beginPath(); g.arc(X(N.x - DMX), Z(N.z - DMZ), N.r * k, 0, 6.2832); g.stroke(); g.setLineDash([]);
   const dx = N.x - headPos.x, dz = N.z - headPos.z, far = Math.hypot(dx, dz); if (far > N.r) { g.strokeStyle = 'rgba(255,255,255,0.75)'; g.beginPath(); g.moveTo(192, 192); g.lineTo(192 + dx / far * 400, 192 + dz / far * 400); g.stroke(); }
   if (me) { const at = (p) => [Math.max(8, Math.min(376, X(p.x - DMX))), Math.max(8, Math.min(376, Z(p.z - DMZ)))]; g.fillStyle = '#3aff6a'; for (const f of dm.f) if (!f.me && !f.out && !f.veh && f.team === me.team) { const [a, b] = at(f.pos); g.fillRect(a - 3, b - 3, 6, 6); }
-    g.lineWidth = 2; g.strokeStyle = '#000'; for (const v of dmV) if (!v.dead && v.team === me.team && v !== me.veh) { const [a, b] = at(v.pos); g.fillStyle = '#ffd25a'; g.beginPath(); if (v.kind === 'tank') g.rect(a - 8, b - 6, 16, 12); else { g.moveTo(a, b - 10); g.lineTo(a + 9, b + 7); g.lineTo(a - 9, b + 7); g.closePath(); } g.fill(); g.stroke(); } }       // your army in green, its tanks (boxes) and helicopter (triangle) in yellow
+    g.lineWidth = 2; g.strokeStyle = '#000'; for (const v of dmV) if (!v.dead && v.team === me.team && v !== me.veh) { const [a, b] = at(v.pos); g.fillStyle = '#ffd25a'; g.beginPath(); if (v.kind === 'tank') g.rect(a - 8, b - 6, 16, 12); else if (v.kind === 'jet') { g.fillStyle = '#7ad0ff'; g.moveTo(a, b - 11); g.lineTo(a + 3, b - 2); g.lineTo(a + 10, b + 4); g.lineTo(a - 10, b + 4); g.lineTo(a - 3, b - 2); g.closePath(); } else { g.moveTo(a, b - 10); g.lineTo(a + 9, b + 7); g.lineTo(a - 9, b + 7); g.closePath(); } g.fill(); g.stroke(); } }       // your army in green, its tanks (boxes) and helicopter (triangle) in yellow, its jets in blue
   camera.getWorldDirection(_dmD); g.translate(192, 192); g.rotate(Math.atan2(_dmD.x, -_dmD.z)); g.fillStyle = '#ffe040'; g.strokeStyle = '#000'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -15); g.lineTo(10, 12); g.lineTo(0, 6); g.lineTo(-10, 12); g.closePath(); g.fill(); g.stroke(); g.restore();
-  g.fillStyle = 'rgba(10,10,14,0.95)'; g.fillRect(0, 384, 384, 128); const cnt = dmCount(), my = me?.team ?? 0, ve = me?.veh, hp = me && !me.out ? Math.ceil(me.hp) : 0, s = Math.ceil(F.left), h = dmHeld(); g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-  g.fillStyle = '#3a1414'; g.fillRect(12, 394, 230, 26); g.fillStyle = hp > 25 ? '#3ad05a' : '#f04a3a'; g.fillRect(12, 394, 230 * hp / DM_HP, 26); g.fillStyle = '#fff'; g.font = 'bold 21px sans-serif'; g.fillText(me && !me.out ? `HP ${hp}` : 'OUT', 20, 414); g.textAlign = 'right'; g.fillStyle = '#ffd25a'; g.font = 'bold 26px sans-serif'; g.fillText(`${cnt[my]} v ${cnt[1 - my]}`, 374, 416); g.textAlign = 'left';
+  g.fillStyle = 'rgba(10,10,14,0.95)'; g.fillRect(0, 384, 384, 128); const my = me?.team ?? 0, ve = me?.veh, hp = me && !me.out ? Math.ceil(me.hp) : 0, h = dmHeld(); g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  g.fillStyle = '#3a1414'; g.fillRect(12, 394, 230, 26); g.fillStyle = hp > 25 ? '#3ad05a' : '#f04a3a'; g.fillRect(12, 394, 230 * hp / DM_HP, 26); g.fillStyle = '#fff'; g.font = 'bold 21px sans-serif'; g.fillText(me && !me.out ? `HP ${hp}` : 'OUT', 20, 414); g.textAlign = 'right'; g.fillStyle = '#ffd25a'; g.font = 'bold 26px sans-serif'; g.fillText(`${dm.sc[my]} v ${dm.sc[1 - my]}`, 374, 416); g.textAlign = 'left';
   if (ve) { g.fillStyle = '#ffd25a'; g.font = 'bold 24px sans-serif'; g.fillText(`${ve.K.name} ${Math.ceil(ve.hp / ve.K.hp * 100)}%`, 12, 450, 230); g.textAlign = 'right'; g.fillStyle = '#fff'; g.fillText(ve.kind === 'tank' ? (ve.cd > 0 ? 'LOADING' : 'READY') : ve.re > 0 ? `LOADING ${Math.ceil(ve.re)}` : `${ve.clip} missiles`, 374, 450); g.textAlign = 'left'; } else {
   g.fillStyle = h ? dmCss(DM_RARE[DM_GUNS[h.id][1]][1]) : '#aaa'; g.font = 'bold 24px sans-serif'; g.fillText(h ? dmGunName(h.id) : 'NO GUN: open a chest', 12, 450, 250); if (h) { g.textAlign = 'right'; g.fillStyle = '#fff'; g.fillText(dm.reloadT > 0 ? 'RELOAD' : h.ammo <= 0 ? 'EMPTY' : `${h.ammo}/${GUNS[h.id].mag}`, 374, 450); g.textAlign = 'left'; } }
-  g.fillStyle = '#d8c890'; g.font = '21px sans-serif'; g.fillText(dm.phase === 'ready' ? `Starts in ${Math.ceil(-dm.clock)}` : dm.phase === 'won' ? 'Match over' : !F.left ? 'Fog everywhere' : F.moving ? `Fog moving ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `Fog moves in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 12, 480); g.textAlign = 'right'; g.fillStyle = '#ddd'; g.fillText(`kills ${me ? me.kills : 0}`, 374, 480); g.textAlign = 'left';
+  g.fillStyle = '#d8c890'; g.font = '21px sans-serif'; g.fillText(dm.phase === 'ready' ? `Starts in ${Math.ceil(-dm.clock)}` : dm.phase === 'won' ? 'Match over' : me?.out ? `BACK IN ${Math.max(0, Math.ceil(me.backT))}` : `First to ${DM_WIN} elims`, 12, 480); g.textAlign = 'right'; g.fillStyle = '#ddd'; g.fillText(`elims ${me ? me.kills : 0}`, 374, 480); g.textAlign = 'left';
   g.fillStyle = '#8a8a92'; g.font = '16px sans-serif'; g.fillText(renderer.xr.isPresenting ? (dm.leaveT > 0 ? 'leaving...' : ve ? 'A: get out · hold X: lobby' : 'hold X: lobby · A: other gun · B: drop mag') : ve ? 'E: get out · P: lobby' : 'P: lobby · Q: other gun · R: reload · E: open/take', 12, 503, 362); tex.needsUpdate = true;
 }
 
@@ -15076,7 +15074,7 @@ function dmWalk0(dt, inVR) {
     if (dm.phase === 'fight') { let x = 0, z = 0; if (inVR) { const L = controllers.left?.userData.source?.gamepad; x = L?.axes[2] || 0; z = L?.axes[3] || 0; } else { x = (keysDown.KeyD ? 1 : 0) - (keysDown.KeyA ? 1 : 0); z = (keysDown.KeyS ? 1 : 0) - (keysDown.KeyW ? 1 : 0); } const m = Math.hypot(x, z); if (m > 0.2) { camera.getWorldDirection(_dmD); _dmD.y = 0; _dmD.normalize(); const s = 6.5 * dt / Math.max(1, m); rig.position.x += (_dmD.x * -z - _dmD.z * x) * s; rig.position.z += (_dmD.z * -z + _dmD.x * x) * s; } } }
   camera.getWorldPosition(headPos); dmFollow(); updatePlayer(dt); if (!float) { camera.getWorldPosition(headPos); _dmP.copy(headPos); if (dmPushOut(_dmP, rig.position.y)) { rig.position.x += _dmP.x - headPos.x; rig.position.z += _dmP.z - headPos.z; } }
   if (!inVR) { camera.getWorldPosition(headPos); body.vel.y -= GRAVITY * dt; rig.position.y += body.vel.y * dt; const g = groundAt(headPos.x, headPos.z, rig.position.y); if (!float && rig.position.y <= g + 0.02 && keysDown.Space) body.vel.y = 8.6; if (rig.position.y <= g) { rig.position.y = g; if (body.vel.y < 0) body.vel.y = 0; } else if (!float && body.vel.y <= 0 && rig.position.y - g < 0.32) rig.position.y = g; }
-  camera.getWorldPosition(headPos); if (float && dm.phase === 'fight' && rig.position.y <= groundAt(headPos.x, headPos.z, rig.position.y) + 0.03) { me.glide = false; body.vel.set(0, 0, 0); play(stepBuf, 1, 0.6); if (!dmHeld()) showMessage('Get in a tank or the helicopter,\nor find an army chest with a gun', 2.5, '#60d0ff'); }
+  camera.getWorldPosition(headPos); dm.hangT = float && dm.phase === 'fight' && Math.abs(rig.position.y - (dm.hangY ?? 1e9)) < 0.02 ? (dm.hangT || 0) + dt : 0; dm.hangY = rig.position.y; if (float && dm.phase === 'fight' && (dm.hangT > 0.4 || rig.position.y <= groundAt(headPos.x, headPos.z, rig.position.y) + 0.03)) { me.glide = false; body.vel.set(0, 0, 0); play(stepBuf, 1, 0.6); if (!dmHeld()) showMessage('Get in a tank, the helicopter or a jet,\nor find an army chest with a gun', 2.5, '#60d0ff'); }
 }
 // the edge of the map: however you got there (walking, arm swinging, leaning, floating, jumping out of a helicopter), your head stays inside
 function dmKeepIn() {
@@ -15097,19 +15095,19 @@ function updateDeathmatch(dt) {
     if (f.veh) { if (f.me) f.gun = dmHeld()?.id || ''; continue; }
     if (f.me) { if (!f.out) { f.moving = dmFlat(f.pos, headPos) > 0.01 ? 1 : 0; f.pos.set(headPos.x, rig.position.y, headPos.z); f.top = headPos.y + 0.12; camera.getWorldDirection(_dmD); f.yaw = Math.atan2(_dmD.x, _dmD.z); f.gun = dmHeld()?.id || ''; } }
     else if (f.bot) f.top = f.pos.y + PB_TOP;
-    else { const p = net.peers.get(f.id); if (p?.pose && !f.out) { f.moving = p.cur.h.distanceToSquared(f.pos) > 1e-4 ? 1 : 0; f.pos.set(p.cur.h.x, p.cur.feet, p.cur.h.z); f.yaw = p.cur.yaw; f.top = f.pos.y + PB_TOP; f.glide = !!p.pose.gl; } }
+    else { const p = net.peers.get(f.id); if (p?.pose && !f.out && !(f.hold > performance.now() && Math.hypot(p.cur.h.x - f.pos.x, p.cur.h.z - f.pos.z) > 12)) { f.hold = 0; f.moving = p.cur.h.distanceToSquared(f.pos) > 1e-4 ? 1 : 0; f.pos.set(p.cur.h.x, p.cur.feet, p.cur.h.z); f.yaw = p.cur.yaw; f.top = f.pos.y + PB_TOP; f.glide = !!p.pose.gl; } }
   }
   dmVehTick(dt, t); dmFireTick();
   // the round
   const b4 = Math.ceil(-dm.clock); if (dm.phase !== 'off') dm.clock += dt; const now = Math.ceil(-dm.clock);
   if (dm.phase === 'ready' && now !== b4 && now <= 5 && now > 0) { play(clickBuf, 1, 0.6); showMessage(String(now), 0.9, '#ffd040'); }
-  if (dm.phase !== 'off') { const was = dm.F; dm.F = dmFogNow(dm.phase === 'ready' ? 0 : dm.clock); if (dm.phase === 'fight' && dm.F.moving && !was.moving) { showMessage('THE FOG IS CLOSING IN\nGet inside the white circle on your map', 3, '#d8c890'); play(alarmBuf, 0.7, 0.7); } }
+  dmBackTick(dt);
   if (dmHost()) {
     if (dm.phase === 'off') { if (dm.ready) dmNewRound(); }
     else if (dm.phase === 'ready') { if (dm.clock >= 0) dmGo(); }
     else if (dm.phase === 'fight') {
       dmBudget = 2; const n = dm.f.length, odd = frameNo % 2; for (let i = 0; i < n; i++) { const f = dm.f[odd ? i : n - 1 - i]; if (f.bot && !f.out && !f.veh) dmBot(f, dt); }
-      for (const f of dm.f) { if (f.out) continue; if (!f.bot && !f.me && !net.peers.has(f.id)) { dmDie(f, null); continue; } if (!f.glide && dmOut(f.pos, dm.F)) { f.fogT = (f.fogT || 0) + dt; if (f.fogT >= 1) { f.fogT -= 1; dmHurt(f, dm.F.dps, null); } } }
+      for (const f of dm.f) { if (!f.bot && !f.me && !net.peers.has(f.id)) { f.name = DM_NAMES[dm.f.indexOf(f) % DM_NAMES.length]; dmDie(f, null); f.bot = true; } }       // they left: a bot takes over
       dmCheckEnd();
     } else if (dm.phase === 'won') { dm.endT -= dt; if (dm.endT <= 0) dmNewRound(); }
     if (dmNetOn()) { dm.sendT -= dt; if (dm.sendT <= 0) { dm.sendT = 0.2; netSend(dmState()); } }
@@ -15122,7 +15120,7 @@ function updateDeathmatch(dt) {
     const it = dm.near; if (it && it.t > 0.6 && Math.hypot(it.x - headPos.x, it.z - headPos.z) < 0.95 && (it.kind === 'med' ? me.hp < DM_HP : !dm.slots[0] || !dm.slots[1])) dmTake(it);
   }
   const h = dmHeld(); if (dm.reloadT > 0 && h) { const RT = GUNS[h.id].reload, f0 = 1 - dm.reloadT / RT; dm.reloadT -= dt; if (dm.gun) reloadSounds(dm.gun[inVR ? 0 : 1], f0, Math.min(1, 1 - dm.reloadT / RT)); if (dm.reloadT <= 0) h.ammo = GUNS[h.id].mag; }
-  if (inVR && R) { const tr = !!R.buttons[0]?.pressed, a = !!R.buttons[4]?.pressed; if (alive && tr && (me.veh ? me.veh.kind === 'heli' || !dm.trig : h && (!dm.trig || GUNS[h.id].auto)) && !(me.veh && dm.sitT > 0.8)) dmShoot(); dm.trig = tr; if (alive && (R.buttons[5]?.pressed || L?.buttons[5]?.pressed)) dmReload(); if (a && !dm.aBtn) { if (alive) { if (me.veh) dmGetOut(); else dmSwap(); } else dmAgain(); } dm.aBtn = a;
+  if (inVR && R) { const tr = !!R.buttons[0]?.pressed, a = !!R.buttons[4]?.pressed; if (alive && tr && (me.veh ? me.veh.kind !== 'tank' || !dm.trig : h && (!dm.trig || GUNS[h.id].auto)) && !(me.veh && dm.sitT > 0.8)) dmShoot(); dm.trig = tr; if (alive && (R.buttons[5]?.pressed || L?.buttons[5]?.pressed)) dmReload(); if (a && !dm.aBtn) { if (alive) { if (me.veh) dmGetOut(); else dmSwap(); } else dmAgain(); } dm.aBtn = a;
     if (L?.buttons[4]?.pressed) { dm.leaveT += dt; if (dm.leaveT > 1.5) { dm.leaveT = 0; play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; } } else dm.leaveT = 0; }
   else if (alive && deskFireHeld && (me.veh || h && GUNS[h.id].auto)) dmShoot();
   if (dm.gun && h) { const [a, b] = dm.gun, rf = dm.reloadT > 0 ? 1 - dm.reloadT / GUNS[h.id].reload : -1; a.visible = inVR && !me?.veh; b.visible = !inVR && !me?.veh; updateGunParts(inVR ? a : b, dt, h.ammo, rf, true); }
@@ -15137,9 +15135,9 @@ function updateDeathmatch(dt) {
   dmDraw(dt, t); dmDrawLoot(dt, t);
   if (dmNetOn()) { dm.shotT -= dt; if (dm.shotT <= 0 && dm.shots.length) { dm.shotT = 0.1; netSend({ t: 'ev', k: 'dm', a: 'sh', s: dm.shots }); dm.shots = []; } } else dm.shots.length = 0;
   wristHud.visible = false; if (dmPanel.mesh.parent !== paws.left) paws.left.add(dmPanel.mesh); dmPanel.mesh.visible = inVR && !dm.hold; dmPanel.c.style.display = inVR ? 'none' : 'block'; dm.hudT -= dt; if (dm.hudT <= 0) { dm.hudT = 0.2; dmDrawPanel(); }
-  desktopHud.textContent = me && !me.out && me.veh ? (me.veh.kind === 'tank' ? 'TANK: WASD drive · look to aim · click shoot · right-click zoom · E get out · P lobby' : 'HELICOPTER: WASD fly · Space up · Shift down · click missiles · E jump out · P lobby') : me && !me.out ? 'WASD move · Shift run · Space jump · click shoot · right-click zoom · E get in / open chest / take gun · Q other gun · R reload · P lobby' : 'You are out: walk around and watch · Enter = new match · P = lobby';
+  desktopHud.textContent = me && !me.out && me.veh ? (me.veh.kind === 'tank' ? 'TANK: WASD drive · look to aim · click shoot · right-click zoom · E get out · P lobby' : me.veh.kind === 'jet' ? 'JET: W take off and faster · S slower · flies where you look · click missiles · E jump out · P lobby' : 'HELICOPTER: WASD fly · Space up · Shift down · click missiles · E jump out · P lobby') : me && !me.out ? 'WASD move · Shift run · Space jump · click shoot · right-click zoom · E get in / open chest / take gun · Q other gun · R reload · P lobby' : `You come back in ${Math.max(0, Math.ceil(me?.backT || 0))} · walk around and watch · P = lobby`;
 }
-function dmAgain() { if (!dm.me?.out && dm.phase !== 'won') return; if (dmHost() && !dmOthers() && dm.phase !== 'ready') dmNewRound(); else if (dmOthers()) showMessage('Other players are still fighting.\nThe next match starts by itself', 2.5, '#ffd040'); }
+function dmAgain() { if (dm.phase !== 'won') return; if (dmHost() && !dmOthers() && dm.phase !== 'ready') dmNewRound(); else if (dmOthers()) showMessage('The next round starts by itself', 2.5, '#ffd040'); }
 function dmKey(code) {
   if (code === 'KeyP') { play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; } if (code === 'Enter') { dmAgain(); return; }
   if (!dm.me || dm.me.out || dm.phase !== 'fight') return; if (code === 'KeyR') dmReload(); if (code === 'KeyQ') dmSwap(); if (code === 'Digit1' && dm.cur) dmSwap(); if (code === 'Digit2' && !dm.cur) dmSwap();
@@ -15173,14 +15171,14 @@ function leaveDeathmatch() {
 }
 
 // ----- online -----
-function dmState() { return { t: 'state', k: 'dm', ph: dm.phase, c: dmR2(dm.clock), sd: dm.seed, rd: dm.round, w: dm.winner ?? -1, v: dmVehRows(), f: dm.f.map(f => [f.id, f.team, f.bot ? 1 : 0, Math.ceil(f.hp), dmR2(f.pos.x), dmR2(f.pos.y), dmR2(f.pos.z), dmR2(f.yaw), f.gun ? DM_IDS.indexOf(f.gun) : -1, f.kills, f.by, (f.fur ? 1 : 0) | (f.glide ? 2 : 0), f.bot ? DM_NAMES.indexOf(f.name) : 0]) }; }
+function dmState() { return { t: 'state', k: 'dm', ph: dm.phase, c: dmR2(dm.clock), sd: dm.seed, rd: dm.round, w: dm.winner ?? -1, sc: dm.sc, v: dmVehRows(), f: dm.f.map(f => [f.id, f.team, f.bot ? 1 : 0, Math.ceil(f.hp), dmR2(f.pos.x), dmR2(f.pos.y), dmR2(f.pos.z), dmR2(f.yaw), f.gun ? DM_IDS.indexOf(f.gun) : -1, f.kills, f.by, (f.fur ? 1 : 0) | (f.glide ? 2 : 0), f.bot ? DM_NAMES.indexOf(f.name) : 0]) }; }
 function dmApply(m) {
   if (dmHost() || !Array.isArray(m.f)) return; const num = (v) => Number.isFinite(+v) ? +v : 0, rows = m.f.slice(0, DM_MAX).filter(Array.isArray), ph = ['ready', 'fight', 'won'].includes(m.ph) ? m.ph : 'off', was = dm.phase; if (ph === 'off') return;
   const fresh = num(m.rd) !== dm.round || num(m.sd) !== dm.seed || was === 'off' || dm.f.length !== rows.length || rows.some((r, i) => num(r[0]) !== dm.f[i].id);
   if (fresh) { const again = num(m.sd) === dm.seed && was === 'ready'; dmFreeAll(); dm.round = num(m.rd); dm.seed = num(m.sd) | 0; dm.phase = ph; dm.clock = num(m.c);
     for (const r of rows) { const f = dmFighter(num(r[0]), Math.abs(num(r[1]) | 0) % DM_TEAMS, !!r[2]); f.name = DM_NAMES[Math.abs(num(r[12]) | 0) % DM_NAMES.length]; f.me = !f.bot && f.id === net.id; f.fur = r[11] & 1; f.glide = !!(r[11] & 2); f.hp = num(r[3]); f.out = f.hp <= 0; f.squad = (dm.f.length / 6) | 0; f.pos.set(num(r[4]), num(r[5]), num(r[6])); f.yaw = num(r[7]); dm.f.push(f); if (f.me && !(f.out && ph !== 'ready')) dm.me = f; } if (!again || !dm.me) dmStarted(); if (again) return; }
-  dmVehApply(m.v); const drift = num(m.c) - dm.clock; if (Math.abs(drift) > 0.4) dm.clock = num(m.c);
-  rows.forEach((r, i) => { const f = dm.f[i], hp = num(r[3]); f.net = [num(r[4]), num(r[5]), num(r[6]), num(r[7])]; f.kills = num(r[9]); if (f.bot) { f.gun = DM_IDS[num(r[8])] || ''; f.glide = !!(r[11] & 2); } if (f.out) return;
+  if (Array.isArray(m.sc)) dm.sc = [num(m.sc[0]), num(m.sc[1])]; dmVehApply(m.v); const drift = num(m.c) - dm.clock; if (Math.abs(drift) > 0.4) dm.clock = num(m.c);
+  rows.forEach((r, i) => { const f = dm.f[i], hp = num(r[3]); f.net = [num(r[4]), num(r[5]), num(r[6]), num(r[7])]; f.kills = num(r[9]); if (r[2] && !f.bot && !f.me) { f.bot = true; f.name = DM_NAMES[Math.abs(num(r[12]) | 0) % DM_NAMES.length]; } if (f.out && hp > 0 && ph === 'fight') { dmComeBack(f, num(r[4]), num(r[6])); f.net = [num(r[4]), num(r[5]), num(r[6]), num(r[7])]; if (f.me) f.safe = 0; } if (f.bot) { f.gun = DM_IDS[num(r[8])] || ''; f.glide = !!(r[11] & 2); } if (f.out) return;
     const by = dm.f.find(o => o.id === num(r[10])) || null, d = f.hp - hp; f.hp = hp; if (hp <= 0) { dmDie(f, by); return; } if (d > 0) { if (f.me) dmOuch(d, by); else if (by && performance.now() > f.gushHold) dmGush(f, new THREE.Vector3(f.pos.x, f.top - 0.35, f.pos.z), new THREE.Vector3(f.pos.x - by.pos.x, 0, f.pos.z - by.pos.z).normalize(), d); } });
   if (!fresh && was !== ph) { if (ph === 'fight') { dmGo(); dm.clock = num(m.c); } else if (ph === 'won') dmWin(num(m.w)); }
 }
@@ -15189,7 +15187,7 @@ function dmNet(m) {
   if (m.t === 'welcome') { dm.ready = m.mode === 'deathmatch'; if (!dm.ready) return; if (m.host === m.id) { if (dm.me) dm.me.id = net.id; } else { dmFreeAll(); dm.phase = 'off'; dm.round = -1; } return; }
   if (m.t === 'join' && dmHost() && dm.phase === 'ready') {     // someone came in during the countdown: they take a bot's place in the army with fewer real players
     const n = [0, 1].map(t => dm.f.filter(f => !f.bot && f.team === t).length), bots = dm.f.filter(f => f.bot), b = bots.find(f => f.team === (n[1] < n[0] ? 1 : 0)) || bots[0]; if (b) { b.pos.x = DMX + dmSide(b.team) * 137; b.pos.z = DMZ + 12 - (n[b.team] % 5) * 2.4; dmFreeModel(b); b.bot = false; b.id = m.id; netSend(dmState()); } return; }
-  if (m.t === 'host') { if (dmHost()) for (const f of dm.f) { f.path = []; f.goal = null; f.ammo = f.gun ? GUNS[f.gun].mag : 0; if (dm.phase === 'won') dm.endT = 6; } return; }
+  if (m.t === 'host') { if (dmHost()) for (const f of dm.f) { f.backT = Math.min(DM_BACK, f.backT ?? DM_BACK); f.path = []; f.goal = null; f.ammo = f.gun ? GUNS[f.gun].mag : 0; if (dm.phase === 'won') dm.endT = 6; } return; }
   if (m.k !== 'dm') return; const ok = Number.isFinite; if (m.t === 'state') { if (m.from === net.host) dmApply(m); return; }
   if (m.a === 'sh' && Array.isArray(m.s)) { for (const s of m.s.slice(0, 60)) { if (!Array.isArray(s) || !DM_GUNS[s[1]] || !s.slice(2, 8).every(ok)) continue; const f = dm.f.find(f => f.id === s[0]); if (f && (f.id === m.from || (f.bot && m.from === net.host))) dmShotSeen(s[1], new THREE.Vector3(s[2], s[3], s[4]), new THREE.Vector3(s[5], s[6], s[7])); } return; }
   if (m.rd !== dm.round || dm.phase === 'off') return; const by = dm.f.find(f => f.id === m.from), host = m.from === net.host; if (!host && (!by || (by.out && m.a !== 'drop'))) return;
@@ -15199,7 +15197,7 @@ function dmNet(m) {
   else if (m.a === 'drop' && Array.isArray(m.l)) for (const q of m.l.slice(0, 3)) { if (Array.isArray(q) && ok(q[0]) && (q[1] === 'med' || DM_GUNS[q[2]]) && q.slice(3, 6).every(ok) && dm.items.size < 400) dmPutItem(q[0], q[1] === 'med' ? 'med' : 'gun', q[2], q[3], q[4], q[5], null); }
   else if (m.a === 'hit' && dmHost() && by && DM_GUNS[m.g]) { const v = dm.f.find(f => f.id === m.v), n = Math.max(0, Math.min(GUNS[m.g].pellets, m.n | 0)), hd = Math.max(0, Math.min(n, m.hd | 0)); if (v && v.team !== by.team && !v.out && !v.veh && n) { if (!v.me) dmGush(v, new THREE.Vector3(v.pos.x, v.top - 0.35, v.pos.z), new THREE.Vector3(v.pos.x - by.pos.x, 0, v.pos.z - by.pos.z).normalize(), DM_GUNS[m.g][0] * (n + hd)); dmHurt(v, DM_GUNS[m.g][0] * (n + hd), by, hd > 0); } }
 }
-queueMicrotask(() => Object.assign(window.__game, { dm, dmSideP, dmFeedAt, dmAmmoOf, dmFallen, dmMakeGun, dmBladeN: () => dmBlade.count, dmV, dmShots, dmSit, dmUnsit, dmGetIn, dmGetOut, dmTrigger, dmHurtVeh, dmBang, dmFire, dmCount, dmTankPath, startDeathmatch, dmNewRound, updateDeathmatch, dmChests, dmStairs, dmHouses, dmTrees, dmPlaces: DM_PLACES, dmLand, dmGround, dmRay, dmHit, dmPath, dmBoxesNear, dmNavOf: () => dmNav, dmOpen, dmGive, dmShoot, dmHurt, dmGush, dmGo, dmState, dmLeft, DM_GUNS, DMX, DMZ, dmRoot, setLook(y, p) { yaw = y; pitch = p; } }));   // deathmatch test hooks
+queueMicrotask(() => Object.assign(window.__game, { dm, dmSideP, dmFeedAt, dmAmmoOf, dmFallen, dmMakeGun, dmBladeN: () => dmBlade.count, dmV, dmShots, dmComeBack, dmVehBack, dmBackSpot, dmLockOf, dmVehDie, dmSit, dmUnsit, dmGetIn, dmGetOut, dmTrigger, dmHurtVeh, dmBang, dmFire, dmCount, dmTankPath, startDeathmatch, dmNewRound, updateDeathmatch, dmChests, dmStairs, dmHouses, dmTrees, dmPlaces: DM_PLACES, dmLand, dmGround, dmRay, dmHit, dmPath, dmBoxesNear, dmNavOf: () => dmNav, dmOpen, dmGive, dmShoot, dmHurt, dmGush, dmGo, dmState, dmLeft, DM_GUNS, DMX, DMZ, dmRoot, setLook(y, p) { yaw = y; pitch = p; } }));   // deathmatch test hooks
 
 
 // ----- fire ("make the fire more realistic"): each fire is a clump of flame tongues that lick, tear off and burn out at the tips, with embers flying
@@ -15395,11 +15393,11 @@ function dmAmmoTick(dt, inVR, alive) {
 }
 
 // ----- tanks and helicopters (Andrew: "on each team add 2 working tanks and 1 working helicopter that shoots missiles") -----
-// 6 vehicles, always in the same order: tank, tank, helicopter for the dark camo team, then the same for the light camo team. Whoever drives one moves it
+// 12 vehicles, always in the same order: tank, tank, helicopter, jet, jet, jet for the dark camo team, then the same for the light camo team. Whoever drives one moves it
 // (the host moves the bots' ones) and everybody sees it; damage is always decided by the host. In a vehicle: push the way you want to go, look
 // where you want to shoot.
-const DM_VK = { tank: { name: 'TANK', hp: 300, half: [1.62, 2.85], y: [0, 2.2], shot: 'shell', cd: 2.6, clip: 1, small: 0.06, eye: [0, 3.05, -0.35] }, heli: { name: 'HELICOPTER', hp: 170, half: [0.95, 2.6], y: [0.1, 2.4], shot: 'missile', cd: 0.55, clip: 6, reload: 6, small: 0.35, eye: [0, 1.62, 1.0] } };
-const DM_SHOT = { shell: { speed: 130, dmg: 62, r: 5, veh: 100, life: 2.2 }, missile: { speed: 48, dmg: 58, r: 5, veh: 75, life: 4.5 } };
+const DM_VK = { tank: { name: 'TANK', hp: 300, half: [1.62, 2.85], y: [0, 2.2], shot: 'shell', cd: 2.6, clip: 1, small: 0.06, eye: [0, 3.05, -0.35] }, heli: { name: 'HELICOPTER', hp: 170, half: [0.95, 2.6], y: [0.1, 2.4], shot: 'missile', cd: 0.55, clip: 6, reload: 6, small: 0.35, eye: [0, 1.62, 1.0] }, jet: { name: 'FIGHTER JET', hp: 130, half: [1.9, 4.6], y: [0.5, 2.4], shot: 'jmissile', cd: 0.6, clip: 4, reload: 5, small: 0.4, eye: [0, 2.27, 2.1] } }, DM_VN = 6;
+const DM_SHOT = { shell: { speed: 130, dmg: 62, r: 5, veh: 100, near: 100, life: 2.2 }, missile: { speed: 48, dmg: 58, r: 5, veh: 999, near: 75, life: 4.5 }, jmissile: { speed: 92, dmg: 58, r: 5, veh: 999, near: 75, life: 3.2 } };
 const dmV = [], dmShots = [], dmAng = (a) => Math.atan2(Math.sin(a), Math.cos(a)), dmTurn = (a, b, s) => a + Math.max(-s, Math.min(s, dmAng(b - a))), dmSide = (team) => team ? 1 : -1;
 let dmTankNav = null, dmAimM = null, dmVTag = null, dmPuffIM, dmPuffC, dmMissIM, dmScorch, dmDots, dmScorchN = 0, dmPuffN = 0;
 const dmPuffs = Array.from({ length: 320 }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), t: 1, life: 1, s0: 1, s1: 1, a: 0, add: 0, c: new THREE.Color(), rot: 0 }));
@@ -15451,9 +15449,10 @@ function dmBuildVehicles() {
   const link = (H) => (g, w, h) => { g.fillStyle = H ? '#202020' : '#1d1b18'; g.fillRect(0, 0, w, h); for (let k = 0; k < 4; k++) { const y = k * h / 4; g.fillStyle = H ? '#d0d0d0' : '#4c463e'; g.fillRect(2, y + 3, w - 4, h / 4 - 7); g.fillStyle = H ? '#ffffff' : '#6e665a'; g.fillRect(6, y + 9, w - 12, 5); g.fillStyle = H ? '#404040' : '#15130f'; g.fillRect(w * 0.42, y, w * 0.16, h / 4); } for (let i = 0; i < 700; i++) { g.fillStyle = H ? 'rgba(0,0,0,0.2)' : `rgba(${90 + Math.random() * 30},70,46,0.3)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } };
   const linkT = canvasTex(128, 128, link(false)), linkN = normalFrom(128, link(true), null, 3), trackG = dmTrackGeo(), discT = canvasTex(256, 256, (g, w) => { g.clearRect(0, 0, w, w); const q = g.createRadialGradient(128, 128, 6, 128, 128, 127); q.addColorStop(0, 'rgba(24,24,22,0.5)'); q.addColorStop(0.9, 'rgba(24,24,22,0.2)'); q.addColorStop(0.97, 'rgba(150,140,90,0.3)'); q.addColorStop(1, 'rgba(24,24,22,0)'); g.fillStyle = q; g.fillRect(0, 0, w, w); }), disc = new THREE.MeshBasicMaterial({ map: discT, transparent: true, depthWrite: false, side: THREE.DoubleSide });
   const headOf = (team) => pbMerge([[new THREE.SphereGeometry(0.2, 14, 10).scale(0.95, 0.85, 1).translate(0, 0, 0.03), 0x7a5a40], [new THREE.SphereGeometry(0.11, 10, 8).translate(0, -0.05, 0.19), 0xb89a7a], ...[-1, 1].map(x => [new THREE.SphereGeometry(0.045, 8, 6).scale(1, 1, 0.5).translate(x * 0.085, 0.07, 0.195), 0x111111]), [dmHelm(16), DM_TEAM[team].cloth], [new THREE.CylinderGeometry(0.13, 0.2, 0.34, 12).translate(0, -0.3, 0), 0x44442f]]); const headM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-  for (const team of [0, 1]) { const vm = vms[team], headG = headOf(team), paint = 0xffffff, dark = 0xb4b2ac, mark = team ? 0x8a8676 : 0xffffff, TP = dmTankParts(paint, dark, mark), HP = dmHeliParts(paint, dark, mark);
-    for (const kind of ['tank', 'tank', 'heli']) { const n = dmV.length % 3, g = new THREE.Group(), v = { i: dmV.length, kind, K: DM_VK[kind], team, pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, tur: 0, gun: 0, hp: 1, dead: false, f: null, vel: new THREE.Vector3(), sp: 0, cd: 0, clip: 1, re: 0, spin: 0, spun: 0, net: null, g, home: [dmSide(team) * DM_BASE[n][0], DM_BASE[n][1]], smokeT: 0, path: [], pathT: 0, stuck: 0, last: new THREE.Vector3() }; g.rotation.order = 'YXZ'; const add = (geo, mat, to = g) => { const m = new THREE.Mesh(geo, mat); to.add(m); return m; };
+  for (const team of [0, 1]) { const vm = vms[team], headG = headOf(team), paint = 0xffffff, dark = 0xb4b2ac, mark = team ? 0x8a8676 : 0xffffff, TP = dmTankParts(paint, dark, mark), HP = dmHeliParts(paint, dark, mark), JP = dmJetParts(paint, dark, mark);
+    for (const kind of ['tank', 'tank', 'heli', 'jet', 'jet', 'jet']) { const n = dmV.length % DM_VN, g = new THREE.Group(), v = { i: dmV.length, kind, K: DM_VK[kind], team, pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, tur: 0, gun: 0, hp: 1, dead: false, f: null, vel: new THREE.Vector3(), sp: 0, cd: 0, clip: 1, re: 0, spin: 0, spun: 0, net: null, g, home: [dmSide(team) * DM_BASE[n][0], DM_BASE[n][1]], smokeT: 0, path: [], pathT: 0, stuck: 0, last: new THREE.Vector3() }; g.rotation.order = 'YXZ'; const add = (geo, mat, to = g) => { const m = new THREE.Mesh(geo, mat); to.add(m); return m; };
       if (kind === 'tank') { v.body = [add(TP[0], vm)]; v.tm = new THREE.MeshStandardMaterial({ map: linkT.clone(), normalMap: linkN.clone(), roughness: 0.75, metalness: 0.45, side: THREE.DoubleSide }); for (const t of [v.tm.map, v.tm.normalMap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; } add(trackG, v.tm); v.turret = new THREE.Group(); v.turret.position.set(0, 1.42, -0.1); g.add(v.turret); v.body.push(add(TP[1], vm, v.turret)); v.barrel = new THREE.Group(); v.barrel.position.set(0, 0.36, 1.2); v.turret.add(v.barrel); v.body.push(add(TP[2], vm, v.barrel)); v.head = add(headG, headM, v.turret); v.head.position.set(0, 0.95, -0.35); }
+      else if (kind === 'jet') { v.body = [add(JP[0], vm)]; v.glass = add(JP[1], glass); v.gear = add(JP[2], headM); v.flame = add(new THREE.ConeGeometry(0.34, 3.4, 14, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -1.7), new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })); v.flame.position.set(0, 1.36, -4.72); v.head = add(headG, headM); v.head.position.set(0, 2.12, 1.95); }
       else { v.body = [add(HP[0], vm)]; v.glass = add(HP[1], glass); v.rotor = add(HP[2], vm); v.rotor.position.set(0, 3.12, -0.4); v.disc = add(new THREE.CircleGeometry(4.6, 32).rotateX(-Math.PI / 2).translate(0, 3.14, -0.4), disc); v.tail = add(HP[3], vm); v.tail.position.set(0.16, 2.35, -6.0); v.body.push(v.rotor, v.tail); v.head = add(headG, headM); v.head.position.set(0, 1.42, 0.75); }
       v.vm = vm; v.burnt = burnt; dmRoot.add(g); dmV.push(v); } }
   // smoke, fire and dust: one batch of soft round clouds
@@ -15481,10 +15480,13 @@ function dmBuildVehicles() {
   const seen = new Uint8Array(DM_NW * DM_NW), q = [dmNI(DMX + dmV[0].home[0], DMZ + dmV[0].home[1])]; seen[q[0]] = 1; for (let h = 0; h < q.length; h++) for (const d of [1, -1, DM_NW, -DM_NW]) { const n = q[h] + d; if (n >= 0 && n < seen.length && !seen[n] && !dmTankNav[n]) { seen[n] = 1; q.push(n); } } for (let i = 0; i < seen.length; i++) if (!seen[i]) dmTankNav[i] = 1; dm.tankCells = q.length;
 }
 const dmTankWall = (b) => { const g = dmLand((b[0] + b[1]) / 2, (b[2] + b[3]) / 2); return b[4] > g + 0.72 && b[5] < g + 1.9; };
-function dmTankPath(fx, fz, tx, tz) { const was = dmNav; dmNav = dmTankNav; try { return dmPath(fx, fz, tx, tz); } finally { dmNav = was; } }
+function dmTankPath(fx, fz, tx, tz) { const was = dmNav, w = dmWalls; dmNav = dmTankNav; dmWalls = null; try { return dmPath(fx, fz, tx, tz); } finally { dmNav = was; dmWalls = w; } }
 function dmVehReset() {                    // everything whole again, back at its own base
   dmShots.length = 0; for (const p of dmPuffs) p.t = p.life = 1; if (dmScorch) { dmScorch.count = 0; dmScorchN = 0; } dm.vWait = 0;
-  for (const v of dmV) { v.pos.set(DMX + v.home[0], 0, DMZ + v.home[1]); v.pos.y = dmLand(v.pos.x, v.pos.z); v.yaw = v.tur = v.team ? -Math.PI / 2 : Math.PI / 2; v.gun = v.pitch = v.roll = 0; v.hp = v.K.hp; v.dead = false; v.f = null; v.vel.set(0, 0, 0); v.sp = v.cd = v.re = v.spun = 0; v.clip = v.K.clip; v.net = null; v.path = []; v.last.copy(v.pos); v.want = null; v.fall = 0; for (const m of v.body) m.material = v.vm; if (v.disc) { v.disc.visible = false; v.glass.visible = v.rotor.visible = true; } }
+  for (const v of dmV) dmVehBack(v);
+}
+function dmVehBack(v) {                    // one vehicle, good as new on its own spot
+  { v.pos.set(DMX + v.home[0], 0, DMZ + v.home[1]); v.pos.y = dmLand(v.pos.x, v.pos.z); v.yaw = v.tur = v.team ? -Math.PI / 2 : Math.PI / 2; v.gun = v.pitch = v.roll = 0; v.hp = v.K.hp; v.dead = false; v.f = null; v.vel.set(0, 0, 0); v.sp = v.cd = v.re = v.spun = 0; v.clip = v.K.clip; v.net = null; v.path = []; v.last.copy(v.pos); if (v.want) v.want.want = null; v.want = null; v.fall = 0; v.air = false; v.offT = 0; v.deadT = DM_VBACK; v.target = v.angry = null; v.stuck = v.away = 0; for (const m of v.body) m.material = v.vm; if (v.disc) { v.disc.visible = false; v.rotor.visible = true; } if (v.glass) v.glass.visible = true; }
 }
 
 // ----- getting in and out (the host says yes) -----
@@ -15492,15 +15494,15 @@ function dmSit(f, v) {
   if (v.f && v.f !== f) dmUnsit(v.f, true); if (f.veh && f.veh !== v) dmUnsit(f, false); if (v.f === f) return; v.f = f; f.veh = v; f.glide = false; v.path = []; v.target = null; f.path.length = 0; f.stairs = null; v.vel.set(0, 0, 0);
   if (f.me) { camera.getWorldPosition(headPos); dm.head0 = headPos.clone().sub(rig.position).applyAxisAngle(_pbUpV, -rig.rotation.y); dm.sitT = 1.2; body.vel.set(0, 0, 0); deskZoom = false; dm.trig = true; deskFireHeld = false; play(clackBuf, 1, 0.6); const vr = renderer.xr.isPresenting;
     if (!vr) { yaw = v.yaw + Math.PI; pitch = -0.05; } else { camera.getWorldDirection(_dmD); rig.rotation.y += dmAng(v.yaw - Math.atan2(_dmD.x, _dmD.z)); }
-    showMessage(v.kind === 'tank' ? `YOU DRIVE THE TANK\n${vr ? 'Left stick drives · Trigger shoots\nLook where you want to shoot · A gets out' : 'W A S D drives · Click shoots\nLook where you want to shoot · E gets out'}` : `YOU FLY THE HELICOPTER\n${vr ? 'Left stick flies · Right stick goes up and down\nTrigger shoots missiles · A jumps out' : 'W A S D flies · Space up · Shift down\nClick shoots missiles · E jumps out'}`, 6, '#ffd040'); }
+    showMessage(v.kind === 'jet' ? `YOU FLY THE FIGHTER JET\n${vr ? 'Left stick forward to take off, back to slow down\nIt flies where you look · Trigger shoots missiles\nA jumps out' : 'W takes off and speeds up · S slows down\nIt flies where you look · Click shoots missiles\nE jumps out'}` : v.kind === 'tank' ? `YOU DRIVE THE TANK\n${vr ? 'Left stick drives · Trigger shoots\nLook where you want to shoot · A gets out' : 'W A S D drives · Click shoots\nLook where you want to shoot · E gets out'}` : `YOU FLY THE HELICOPTER\n${vr ? 'Left stick flies · Right stick goes up and down\nTrigger shoots missiles · A jumps out' : 'W A S D flies · Space up · Shift down\nClick shoots missiles · E jumps out'}`, 6, '#ffd040'); }
 }
 function dmUnsit(f, thrown) {              // out you go: next to it, or on a parachute when it's up in the air
-  const v = f.veh; if (!v) return; f.veh = null; if (v.f === f) v.f = null; const high = v.pos.y - dmLand(v.pos.x, v.pos.z), air = v.kind === 'heli' && high > 3.5, s = thrown ? -2.6 : 2.6, c = dmOpenSpot(v.pos.x - Math.cos(v.yaw) * s, v.pos.z + Math.sin(v.yaw) * s, 8);
+  const v = f.veh; if (!v) return; f.veh = null; if (v.f === f) v.f = null; const high = v.pos.y - dmLand(v.pos.x, v.pos.z), air = v.kind !== 'tank' && high > 3.5, s = thrown ? -2.6 : 2.6, c = dmOpenSpot(v.pos.x - Math.cos(v.yaw) * s, v.pos.z + Math.sin(v.yaw) * s, 8);
   if (!air && c >= 0) { f.pos.set(dmNX(c), 0, dmNZ(c)); f.pos.y = dmLand(f.pos.x, f.pos.z); } else f.pos.set(v.pos.x + 1.5, Math.max(v.pos.y, dmLand(v.pos.x, v.pos.z)), v.pos.z); f.top = f.pos.y + PB_TOP; if (air) { f.glide = true; f.land = null; } f.goal = null; f.path.length = 0; f.want = null;
   if (f.me) { dm.outT = performance.now() + 1200; camera.getWorldPosition(headPos); rig.position.x += f.pos.x - headPos.x; rig.position.z += f.pos.z - headPos.z; rig.position.y = f.pos.y; body.vel.set(0, 0, 0); dmAimM.visible = false; dm.boxAt.x = 1e9; dm.trig = true; deskFireHeld = false; play(clackBuf, 0.9, 0.8); if (air) showMessage('YOU JUMPED OUT', 1.5, '#ffd040'); }
 }
 const dmCanSit = (f, v) => v && f && !v.dead && !f.out && !f.glide && !f.veh && v.team === f.team && (!v.f || v.f.bot) && dmFlat(f.pos, v.pos) < 8 && Math.abs(f.pos.y - v.pos.y) < 4;
-function dmVehNear() { const me = dm.me; if (!me || me.out || me.glide || me.veh || dm.phase !== 'fight') return null; let b = null, bd = 4.2; for (const v of dmV) if (dmCanSit(me, v)) { const d = dmFlat(headPos, v.pos); if (d < bd) { bd = d; b = v; } } return b; }
+function dmVehNear() { const me = dm.me; if (!me || me.out || me.glide || me.veh || dm.phase !== 'fight') return null; let b = null, bd = 2.4; for (const v of dmV) if (dmCanSit(me, v)) { const x = headPos.x - v.pos.x, z = headPos.z - v.pos.z, c = Math.cos(v.yaw), s = Math.sin(v.yaw), d = Math.hypot(Math.max(0, Math.abs(x * c - z * s) - v.K.half[0]), Math.max(0, Math.abs(x * s + z * c) - v.K.half[1])); if (d < bd) { bd = d; b = v; } } return b; }
 function dmGetIn(v) { if (!dmCanSit(dm.me, v)) return; if (dmHost()) dmSit(dm.me, v); else netSend({ t: 'ev', k: 'dm', a: 'vin', i: v.i, rd: dm.round }); }
 function dmGetOut() { if (!dm.me?.veh) return; dmUnsit(dm.me, false); if (!dmHost()) netSend({ t: 'ev', k: 'dm', a: 'vout', rd: dm.round }); }
 
@@ -15510,7 +15512,7 @@ const dmTankB = noiseBuffer(2, (t, w, brown) => (brown * 3.4 * (0.6 + 0.4 * Math
 function dmPuff(p, v, c, s0, s1, a, life, add = 0, wait = 0) { const q = dmPuffs[dmPuffN = (dmPuffN + 1) % dmPuffs.length]; q.p.copy(p); q.v.copy(v); q.c.set(c); q.s0 = s0; q.s1 = s1; q.a = a; q.life = life; q.t = -wait; q.add = add; q.rot = Math.random() * 6.28; }
 const _vA = new THREE.Vector3(), _vB = new THREE.Vector3(), _vC = new THREE.Vector3(), _vQ = new THREE.Quaternion(), _vO = new THREE.Vector3(), _vD = new THREE.Vector3(), _vM = new THREE.Matrix4();
 function dmBang(p, big = 1) {              // flash, fireball, dirt, smoke, a black mark, and a boom that comes later from far away
-  const d = p.distanceTo(headPos), R = () => Math.random() - 0.5, up = Math.max(0, p.y - dmLand(p.x, p.z)); if (d < 220) {
+  dm.bangP = (dm.bangP || new THREE.Vector3()).copy(p); dm.bangT = performance.now(); const d = p.distanceTo(headPos), R = () => Math.random() - 0.5, up = Math.max(0, p.y - dmLand(p.x, p.z)); if (d < 220) {
     if (up < 1.5) for (let k = 0; k < 9; k++) dmPuff(p, _vA.set(R() * 9, 5 + Math.random() * 8, R() * 9), 0x3a3228, 0.35, 1.5, 0.85, 0.7 + Math.random() * 0.5);
     dmPuff(p, _vA.set(0, 0, 0), 0xffd9a0, 3 * big, 7 * big, 1, 0.14, 1); const warm = () => Math.random() * 0xffffff | 0;       // the colour only picks a different piece of noise
     for (let k = 0; k < 11 * big; k++) dmPuff(_vB.copy(p).add(_vA.set(R(), Math.random() * 0.7, R()).multiplyScalar(1.7 * big)), _vA.set(R() * 6, 2 + Math.random() * 5.5, R() * 6).multiplyScalar(big), warm(), 1.3 * big, 4.2 * big, 1, 0.55 + Math.random() * 0.6, 1);
@@ -15528,14 +15530,14 @@ function dmVehRay(team, o, d, len) {       // the first enemy vehicle on a line
 function dmVehClang(v, at) { if (at.distanceToSquared(headPos) < 2500) { bleedSparks(at, _vC.copy(at).sub(v.pos).normalize()); playAt(dmClangB, at.clone(), 0.8, 0.8 + Math.random() * 0.5); } }
 function dmHurtVeh(v, dmg, by) { if (v.dead || dm.phase !== 'fight' || !dmHost()) return; v.hp = Math.max(0, v.hp - dmg); if (v.f?.bot && by) v.angry = by; if (v.hp <= 0) dmVehDie(v, by); }
 function dmVehDie(v, by) {
-  if (v.dead) return; v.dead = true; v.hp = 0; const f = v.f, at = _vO.copy(v.pos).clone(); at.y += 1; dmBang(at, 1.5); if (f) { dmUnsit(f, true); if (f.me) showMessage(`YOUR ${v.K.name} BLEW UP!`, 2, '#ff8a6a'); if (dmHost()) dmHurt(f, 22, by, false); } if (by?.me) { showMessage(`YOU BLEW UP A ${v.K.name}!`, 2.4, '#8aff9a'); play(chimeBuf, 0.7, 1.4); }
-  for (const m of v.body) m.material = v.burnt; if (v.disc) v.disc.visible = v.glass.visible = false; v.fall = 0;
+  if (v.dead) return; v.dead = true; v.hp = 0; const f = v.f, at = _vO.copy(v.pos).clone(); at.y += 1; dmBang(at, 1.5); if (f) { dmUnsit(f, true); if (f.me) showMessage(`YOUR ${v.K.name} BLEW UP!`, 2, '#ff8a6a'); if (dmHost()) { f.safe = 0; dmHurt(f, 999, by, false); } } if (by?.me) { showMessage(`YOU BLEW UP A ${v.K.name}!`, 2.4, '#8aff9a'); play(chimeBuf, 0.7, 1.4); }
+  for (const m of v.body) m.material = v.burnt; if (v.disc) v.disc.visible = false; if (v.glass) v.glass.visible = false; v.fall = 0; v.air = false; v.deadT = DM_VBACK;
 }
 // ----- shells and missiles: everybody watches them fly, the host decides what they hit -----
 function dmFire(v, dir, lock) {
   const S = v.K.shot, from = dmMuzzle(v, new THREE.Vector3()); v.cd = v.K.cd; if (--v.clip <= 0) { v.clip = v.K.clip; if (v.K.reload) v.re = v.cd = v.K.reload; } if (dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'vfire', i: v.i, p: [dmR2(from.x), dmR2(from.y), dmR2(from.z)], d: [dir.x, dir.y, dir.z].map(q => Math.round(q * 1e4) / 1e4), l: lock ?? -1, rd: dm.round }); dmShotFly(v, S, from, dir, lock ?? -1);
 }
-function dmMuzzle(v, out) { if (v.kind === 'tank') { const c = Math.cos(v.gun), tx = v.pos.x, tz = v.pos.z; return out.set(tx + Math.sin(v.tur) * (1.1 + 3.3 * c), v.pos.y + 1.78 + 3.3 * Math.sin(v.gun), tz + Math.cos(v.tur) * (1.1 + 3.3 * c)); } const s = v.clip % 2 ? 1 : -1; return out.set(v.pos.x + Math.cos(v.yaw) * 1.62 * s + Math.sin(v.yaw) * 0.5, v.pos.y + 0.72, v.pos.z - Math.sin(v.yaw) * 1.62 * s + Math.cos(v.yaw) * 0.5); }
+function dmMuzzle(v, out) { if (v.kind === 'tank') { const c = Math.cos(v.gun), tx = v.pos.x, tz = v.pos.z; return out.set(tx + Math.sin(v.tur) * (1.1 + 3.3 * c), v.pos.y + 1.78 + 3.3 * Math.sin(v.gun), tz + Math.cos(v.tur) * (1.1 + 3.3 * c)); } const s = v.clip % 2 ? 1 : -1; if (v.kind === 'jet') return out.set(v.pos.x + Math.cos(v.yaw) * 2.2 * s + Math.sin(v.yaw) * 1.5, v.pos.y + 1.05 + Math.sin(v.gun) * 1.5, v.pos.z - Math.sin(v.yaw) * 2.2 * s + Math.cos(v.yaw) * 1.5); return out.set(v.pos.x + Math.cos(v.yaw) * 1.62 * s + Math.sin(v.yaw) * 0.5, v.pos.y + 0.72, v.pos.z - Math.sin(v.yaw) * 1.62 * s + Math.cos(v.yaw) * 0.5); }
 function dmShotFly(v, kind, from, dir, lock) {
   if (dmShots.length > 38) dmShots.shift(); dmShots.push({ v, by: v.f, team: v.team, kind, S: DM_SHOT[kind], p: from.clone(), d: dir.clone().normalize(), t: 0, lock, tr: 0 }); const near = from.distanceTo(headPos);
   if (kind === 'shell') { v.kick = 1; if (near < 200) { dmPuff(from, _vA.copy(dir).multiplyScalar(4), 0xffc070, 0.8, 2.6, 0.95, 0.1, 1); for (let k = 0; k < 6; k++) dmPuff(from, _vA.copy(dir).multiplyScalar(2 + k * 1.6).add(_vB.set(Math.random() - 0.5, Math.random() * 0.5, Math.random() - 0.5)), 0x8a847a, 0.4, 2, 0.4, 0.9 + Math.random() * 0.7); } dmWar.due.push([near / 343, Math.min(1.8, 16 / (7 + near)), 1.5, dmBoomB]); }
@@ -15543,18 +15545,18 @@ function dmShotFly(v, kind, from, dir, lock) {
 }
 function dmTickShots(dt) {
   let n = 0; for (let i = dmShots.length - 1; i >= 0; i--) { const s = dmShots[i], S = s.S; s.t += dt;
-    if (s.lock >= 0 && s.kind === 'missile') { const f = s.lock < 10 ? null : dm.f[s.lock - 10], V = s.lock < 10 ? dmV[s.lock] : f?.veh, to = V && !V.dead ? _vA.set(V.pos.x, V.pos.y + 1, V.pos.z) : f && !f.out ? _vA.set(f.pos.x, f.pos.y + 0.35, f.pos.z) : null; if (to) { to.sub(s.p); const l = to.length(); to.divideScalar(l || 1); if (to.dot(s.d) > 0.3) s.d.lerp(to, Math.min(1, dt * 2.6)).normalize(); } }
-    const len = S.speed * Math.min(1, s.kind === 'missile' ? 0.45 + s.t * 1.4 : 1) * dt; let hit = dmRay(s.p, s.d, len) ? dmHit.t : -1, veh = null; const lim = hit >= 0 ? hit : len, a = dmVehRay(s.team, s.p, s.d, lim); if (a) { hit = a.t; veh = a.v; }
-    if (s.by) for (const f of dm.f) { if (f.out || f.veh || f.team === s.team) continue; const rx = f.pos.x - s.p.x, ry = f.pos.y + 0.4 - s.p.y, rz = f.pos.z - s.p.z, al = Math.max(0, Math.min(len, rx * s.d.x + ry * s.d.y + rz * s.d.z)); if ((rx - s.d.x * al) ** 2 + (ry - s.d.y * al) ** 2 + (rz - s.d.z * al) ** 2 < 0.25 && (hit < 0 || al < hit)) { hit = al; veh = null; } }
-    if (hit >= 0 || s.t > S.life) { s.p.addScaledVector(s.d, Math.max(0, hit < 0 ? len : hit - 0.12)); dmShots.splice(i, 1); dmBang(s.p, s.kind === 'shell' ? 1.05 : 0.9); if (dmHost()) dmBlast(s, veh); continue; }
-    s.p.addScaledVector(s.d, len); if (s.kind === 'missile') { s.tr += len; while (s.tr > 0.8) { s.tr -= 0.8; dmPuff(_vB.copy(s.p).addScaledVector(s.d, -0.5 - s.tr), _vA.set(0, 0.25, 0), 0xa8a49a, 0.22, 1.3, 0.42, 1.3); } dmPuff(_vB.copy(s.p).addScaledVector(s.d, -0.55), _vA.set(0, 0, 0), 0xffb050, 0.5, 0.3, 0.9, 0.05, 1); }
+    if (s.lock >= 0 && s.kind !== 'shell') { const f = s.lock < 100 ? null : dm.f[s.lock - 100], V = s.lock < 100 ? dmV[s.lock] : f?.veh, to = V && !V.dead ? _vA.set(V.pos.x, V.pos.y + 1, V.pos.z) : f && !f.out ? _vA.set(f.pos.x, f.pos.y + 0.35, f.pos.z) : null; if (to) { to.sub(s.p); const l = to.length(); to.divideScalar(l || 1); if (to.dot(s.d) > 0.3) s.d.lerp(to, Math.min(1, dt * (s.kind === 'jmissile' ? 4.5 : 2.6))).normalize(); } }
+    const len = S.speed * Math.min(1, s.kind === 'missile' ? 0.45 + s.t * 1.4 : s.kind === 'jmissile' ? 0.7 + s.t : 1) * dt; let hit = dmRay(s.p, s.d, len) ? dmHit.t : -1, veh = null, who = null; const lim = hit >= 0 ? hit : len, a = dmVehRay(s.team, s.p, s.d, lim); if (a) { hit = a.t; veh = a.v; }
+    if (s.by) for (const f of dm.f) { if (f.out || f.veh || f.team === s.team) continue; const rx = f.pos.x - s.p.x, ry = f.pos.y + 0.4 - s.p.y, rz = f.pos.z - s.p.z, al = Math.max(0, Math.min(len, rx * s.d.x + ry * s.d.y + rz * s.d.z)); if ((rx - s.d.x * al) ** 2 + (ry - s.d.y * al) ** 2 + (rz - s.d.z * al) ** 2 < 0.25 && (hit < 0 || al < hit)) { hit = al; veh = null; who = f; } }
+    if (hit >= 0 || s.t > S.life) { s.p.addScaledVector(s.d, Math.max(0, hit < 0 ? len : hit - 0.12)); dmShots.splice(i, 1); dmBang(s.p, s.kind === 'shell' ? 1.05 : 0.9); if (dmHost()) dmBlast(s, veh, who); continue; }
+    s.p.addScaledVector(s.d, len); if (s.kind !== 'shell') { s.tr += len; while (s.tr > 0.8) { s.tr -= 0.8; dmPuff(_vB.copy(s.p).addScaledVector(s.d, -0.5 - s.tr), _vA.set(0, 0.25, 0), 0xa8a49a, 0.22, 1.3, 0.42, 1.3); } dmPuff(_vB.copy(s.p).addScaledVector(s.d, -0.55), _vA.set(0, 0, 0), 0xffb050, 0.5, 0.3, 0.9, 0.05, 1); }
     pbPut(dmMissIM, n++, s.p, _vQ.setFromUnitVectors(_pbZ, s.d), s.kind === 'shell' ? _vC.set(1, 1, 2.2) : _vC.set(1, 1, 1), s.kind === 'shell' ? 0xffc080 : 0xffffff); }
   pbFlush(dmMissIM, n);
 }
-function dmBlast(s, direct) {              // host: who gets hurt
-  const by = s.by, S = s.S; if (direct) dmHurtVeh(direct, S.veh, by); for (const v of dmV) if (v !== direct && !v.dead && v.team !== s.team) { const d = Math.hypot(v.pos.x - s.p.x, v.pos.y + 1 - s.p.y, v.pos.z - s.p.z); if (d < S.r + 1) dmHurtVeh(v, S.veh * 0.45 * (1 - d / (S.r + 2)), by); }
+function dmBlast(s, direct, who) {              // host: who gets hurt
+  const by = s.by, S = s.S; if (direct) dmHurtVeh(direct, S.veh, by); for (const v of dmV) if (v !== direct && !v.dead && v.team !== s.team) { const d = Math.hypot(v.pos.x - s.p.x, v.pos.y + 1 - s.p.y, v.pos.z - s.p.z); if (d < S.r + 1) dmHurtVeh(v, S.near * 0.45 * (1 - d / (S.r + 2)), by); }
   for (const f of dm.f) { if (f.out || f.veh || f.team === s.team) continue; const x = f.pos.x - s.p.x, y = f.pos.y + 0.4 - s.p.y, z = f.pos.z - s.p.z, d = Math.hypot(x, y, z); if (d > S.r) continue; if (d > 1.2 && !dmSees(s.p.x - s.d.x * 0.3, s.p.y + 0.35, s.p.z - s.d.z * 0.3, f.pos.x, f.pos.y + 0.55, f.pos.z)) continue;
-    const dmg = S.dmg * (1 - 0.8 * d / S.r) * (f.bot ? 1 : 0.8); if (!f.me) { dmGush(f, new THREE.Vector3(f.pos.x, f.top - 0.35, f.pos.z), new THREE.Vector3(x, 0.2, z).normalize(), dmg); f.gushHold = performance.now() + 500; } dmHurt(f, dmg, by, false); }
+    const dmg = f === who || (s.kind !== 'shell' && d < 1.5) ? 999 : S.dmg * (1 - 0.8 * d / S.r) * (f.bot ? 1 : 0.8); if (!f.me) { dmGush(f, new THREE.Vector3(f.pos.x, f.top - 0.35, f.pos.z), new THREE.Vector3(x, 0.2, z).normalize(), Math.min(60, dmg)); f.gushHold = performance.now() + 500; } dmHurt(f, dmg, by, false); }
 }
 
 // ----- driving -----
@@ -15582,14 +15584,14 @@ function dmDriveMe(v, dt) {                // you: the camera sits in the hatch 
   if (inVR) { x = L?.axes[2] || 0; z = L?.axes[3] || 0; if (Math.hypot(x, z) < 0.18) x = z = 0; const q = R?.axes[3] || 0, turn = R?.axes[2] || 0; up = Math.abs(q) > 0.25 && Math.abs(q) > Math.abs(turn) ? -q : 0; if (Math.abs(turn) > 0.7 && Math.abs(turn) > Math.abs(q)) { if (snapReady) { snapReady = false; rig.rotation.y -= Math.sign(turn) * Math.PI / 6; } } else if (Math.abs(turn) < 0.3) snapReady = true; }
   else { x = (keysDown.KeyD ? 1 : 0) - (keysDown.KeyA ? 1 : 0); z = (keysDown.KeyS ? 1 : 0) - (keysDown.KeyW ? 1 : 0); up = (keysDown.Space ? 1 : 0) - (keysDown.ShiftLeft || keysDown.ShiftRight ? 1 : 0); rig.rotation.y = yaw; camera.rotation.set(pitch, 0, 0, 'YXZ'); }
   rig.updateMatrixWorld(true); camera.getWorldDirection(_vD); const look = _vB.copy(_vD), fl = Math.hypot(look.x, look.z) || 1, fx = look.x / fl, fz = look.z / fl, wx = -fz * x - fx * z, wz = fx * x - fz * z, w = Math.max(1, Math.hypot(wx, wz)), ok = dm.phase === 'fight';
-  if (v.kind === 'tank') dmTankMove(v, dt, ok ? wx / w : 0, ok ? wz / w : 0, 9.5); else dmHeliMove(v, dt, ok ? wx / w : 0, ok ? wz / w : 0, ok ? up : 0, Math.atan2(fx, fz));
-  const E = v.K.eye, s = Math.sin(v.yaw), c = Math.cos(v.yaw), h = _vA.copy(dm.head0).applyAxisAngle(_pbUpV, rig.rotation.y); rig.position.set(v.pos.x + s * E[2], v.pos.y + E[1], v.pos.z + c * E[2]).sub(h); rig.updateMatrixWorld(true); placePaws(); updateFpBody(dt); camera.getWorldPosition(headPos); dmFollow();
+  if (v.kind === 'tank') dmTankMove(v, dt, ok ? wx / w : 0, ok ? wz / w : 0, 9.5); else if (v.kind === 'jet') { const a = Math.asin(Math.max(-1, Math.min(1, look.y))); dmJetMove(v, dt, Math.atan2(fx, fz), ok ? Math.max(-0.55, Math.min(0.75, Math.abs(a) < 0.05 ? 0 : a)) : 0, ok ? Math.max(-1, Math.min(1, -z)) : 0); } else dmHeliMove(v, dt, ok ? wx / w : 0, ok ? wz / w : 0, ok ? up : 0, Math.atan2(fx, fz));
+  const E = v.K.eye, s = Math.sin(v.yaw), c = Math.cos(v.yaw), h = _vA.copy(dm.head0).applyAxisAngle(_pbUpV, rig.rotation.y); if (v.kind === 'jet') rig.position.copy(_vC.set(...E).applyEuler(_dmE.set(v.pitch, v.yaw, v.roll, 'YXZ'))).add(v.pos).sub(h); else rig.position.set(v.pos.x + s * E[2], v.pos.y + E[1], v.pos.z + c * E[2]).sub(h); rig.updateMatrixWorld(true); placePaws(); updateFpBody(dt); camera.getWorldPosition(headPos); dmFollow();
   // what you look at: that's where the gun turns to
   camera.getWorldDirection(_vD); _vO.copy(headPos); let t = dmRay(_vO, _vD, 220) ? dmHit.t : 220; const a = dmVehRay(v.team, _vO, _vD, t); if (a) t = a.t; const fh = dmRayHit(me, _vO, _vD, t); if (fh) t = fh.t; const A = (dm.aim ||= new THREE.Vector3()).copy(_vO).addScaledVector(_vD, Math.max(6, t)); if (v.kind === 'tank') dmTankAim(v, dt, A);
   dmAimM.visible = ok; dmAimM.position.copy(A); dmAimM.scale.setScalar(Math.max(6, t) * (dmLockOf(v, _vD) >= 0 ? 0.085 : 0.055)); dmAimM.material.color.set(v.cd > 0 ? 0x8a8a8a : fh || a || dmLockOf(v, _vD) >= 0 ? 0xff5040 : 0xffffff);
 }
 function dmLockOf(v, dir) {                // missiles steer to the enemy closest to where you look
-  if (v.kind !== 'heli') return -1; let best = 0.985, id = -1; const at = (x, y, z, i, m) => { _vC.set(x, y, z).sub(v.pos); _vC.y -= 1.6; const l = _vC.length(); if (l > 130 || l < 5) return; const q = _vC.dot(dir) / l + m; if (q > best) { best = q; id = i; } }; for (const o of dmV) if (!o.dead && o.team !== v.team && o.f) at(o.pos.x, o.pos.y + 1, o.pos.z, o.i, 0.004); dm.f.forEach((f, i) => { if (!f.out && !f.veh && f.team !== v.team) at(f.pos.x, f.pos.y + 0.4, f.pos.z, 10 + i, 0); }); return id;
+  if (v.kind === 'tank') return -1; let best = 0.985, id = -1; const at = (x, y, z, i, m) => { _vC.set(x, y, z).sub(v.pos); _vC.y -= 1.6; const l = _vC.length(); if (l > (v.kind === 'jet' ? 190 : 130) || l < 5) return; const q = _vC.dot(dir) / l + m; if (q > best) { best = q; id = i; } }; for (const o of dmV) if (!o.dead && o.team !== v.team && o.f) at(o.pos.x, o.pos.y + 1, o.pos.z, o.i, 0.004); dm.f.forEach((f, i) => { if (!f.out && !f.veh && f.team !== v.team) at(f.pos.x, f.pos.y + 0.4, f.pos.z, 100 + i, 0); }); return id;
 }
 function dmTrigger() {                     // you pull the trigger
   const v = dm.me?.veh; if (!v || v.cd > 0 || dm.phase !== 'fight' || dm.sitT > 0.8) return; if (v.kind === 'tank') dmFire(v, dmGunDir(v, _vD)); else { camera.getWorldDirection(_vD); const lock = dmLockOf(v, _vD); dmMuzzle(v, _vO); dmFire(v, _vD.copy(dm.aim).sub(_vO).normalize().clone(), lock); }
@@ -15599,8 +15601,9 @@ function dmTrigger() {                     // you pull the trigger
 function dmBotLook(v, range, h) { let best = null, bd = range; const c = []; for (const f of dm.f) if (!f.out && f.team !== v.team && !f.glide) { const d = dmFlat(f.pos, v.pos) * (f.veh ? 0.65 : 1) * (f === v.angry ? 0.6 : 1); if (d < range) c.push([d, f]); } c.sort((a, b) => a[0] - b[0]); for (const [d, f] of c.slice(0, 5)) if (d < bd && dmSees(v.pos.x, v.pos.y + h, v.pos.z, f.pos.x, f.pos.y + (f.veh ? 1.6 : 0.55), f.pos.z)) { best = f; bd = d; break; } return best; }
 function dmNearFoe(v) { let b = null, bd = 1e9; for (const f of dm.f) if (!f.out && f.team !== v.team) { const d = dmFlat(f.pos, v.pos); if (d < bd) { bd = d; b = f; } } return b; }
 function dmBotDrive(v, f, dt) {
-  const F = dm.F, lost = dmOut(v.pos, F, 6); v.lookT = (v.lookT || 0) - dt; if (v.lookT <= 0) { v.lookT = 0.5 + Math.random() * 0.3; const t = dmBotLook(v, v.kind === 'tank' ? 85 : 95, v.kind === 'tank' ? 2.4 : 0.6); if (t !== v.target) { v.target = t; v.seenT = 0; } v.angry = null; }
+  const F = dm.F, lost = dmOut(v.pos, F, 6); v.lookT = (v.lookT || 0) - dt; if (v.lookT <= 0) { v.lookT = 0.5 + Math.random() * 0.3; const t = dmBotLook(v, v.kind === 'tank' ? 85 : v.kind === 'jet' ? 130 : 95, v.kind === 'tank' ? 2.4 : 0.6); if (t !== v.target) { v.target = t; v.seenT = 0; } v.angry = null; }
   const T = v.target && !v.target.out ? v.target : null; if (T) v.seenT = (v.seenT || 0) + dt;
+  if (v.kind === 'jet') { dmBotJet(v, T, dt); return; }
   if (v.kind === 'tank') { let wx = 0, wz = 0;
     if (!T || lost || dmFlat(T.pos, v.pos) > 60) { v.pathT -= dt; if (!v.path.length && v.pathT <= 0 && dmBudget > 0) { dmBudget--; v.pathT = 1.5; const safe = F.moving || F.left < 18 ? F.next : F, foe = dmNearFoe(v); let gx = foe ? foe.pos.x : F.x, gz = foe ? foe.pos.z : F.z; if (lost || dmOut({ x: gx, z: gz }, safe, 2)) { gx = safe.x; gz = safe.z; } v.path = dmTankPath(v.pos.x, v.pos.z, gx, gz); }
       while (v.path.length && Math.hypot(v.path[0][0] - v.pos.x, v.path[0][1] - v.pos.z) < 1.8) v.path.shift(); if (v.path.length) { wx = v.path[0][0] - v.pos.x; wz = v.path[0][1] - v.pos.z; const l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l; } } else v.path.length = 0;
@@ -15610,8 +15613,8 @@ function dmBotDrive(v, f, dt) {
   else { const g = T || dmNearFoe(v), cx = lost || !g ? F.x : g.pos.x, cz = lost || !g ? F.z : g.pos.z, dx = v.pos.x - cx, dz = v.pos.z - cz, d = Math.hypot(dx, dz) || 1, want = Math.min(32, Math.max(8, F.r * 0.6)), dir = v.i % 2 ? 1 : -1; let wx = -dx / d * Math.max(-1, Math.min(1, (d - want) / 12)) - dz / d * 0.45 * dir, wz = -dz / d * Math.max(-1, Math.min(1, (d - want) / 12)) + dx / d * 0.45 * dir; const m = Math.max(1, Math.hypot(wx, wz)), y = dmLand(v.pos.x, v.pos.z) + 19 + Math.sin(dm.clock * 0.3 + v.i) * 4;
     dmHeliMove(v, dt, wx / m * 0.75, wz / m * 0.75, Math.max(-1, Math.min(1, (y - v.pos.y) / 4)), Math.atan2(-dx, -dz)); if (T && v.cd <= 0 && v.seenT > 1.2 && v.pos.y > dmLand(v.pos.x, v.pos.z) + 8) { dmMuzzle(v, _vO); const e = T.bot ? 3 : 5.5; _vD.set(T.pos.x + (Math.random() - 0.5) * e, T.pos.y + (T.veh ? 1 : 0.2), T.pos.z + (Math.random() - 0.5) * e).sub(_vO).normalize(); if (_vD.x * Math.sin(v.yaw) + _vD.z * Math.cos(v.yaw) > 0.5) { dmFire(v, _vD.clone(), T.veh ? T.veh.i : -1); v.cd = Math.max(v.cd, 2.2 + Math.random() * 1.6); } } }
 }
-function dmCrew() {                        // host, once a second: a bot goes and mans every empty vehicle (your side's first tank and helicopter wait for you a while)
-  for (const v of dmV) { if (v.want && (v.f || v.dead || v.want.out || v.want.veh || !v.want.bot)) { if (v.want.want === v) v.want.want = null; v.want = null; } if (v.f || v.dead || v.want || dmOut(v.pos, dm.F)) continue; if (dm.clock < 50 && v.i % 3 !== 1 && dm.f.some(f => !f.bot && !f.out && f.team === v.team)) continue;
+function dmCrew() {                        // host, once a second: a bot goes and mans every empty vehicle (your side's first tank and helicopter wait for you a while, and one jet always waits for a real player)
+  for (const v of dmV) { if (v.want && (v.f || v.dead || v.want.out || v.want.veh || !v.want.bot)) { if (v.want.want === v) v.want.want = null; v.want = null; } if (v.f || v.dead || v.want || dmOut(v.pos, dm.F)) continue; { const n = v.i % DM_VN; if ((n === 3 || (dm.clock < 50 && (n === 0 || n === 2))) && dm.f.some(f => !f.bot && !f.veh && f.team === v.team)) continue; }
     let b = null, bd = 90; for (const f of dm.f) if (f.bot && !f.out && !f.glide && !f.veh && !f.want && !f.sees && f.team === v.team && !f.stairs) { const d = dmFlat(f.pos, v.pos); if (d < bd) { bd = d; b = f; } } if (b) { v.want = b; b.want = v; b.goal = null; b.path.length = 0; } }
 }
 
@@ -15626,7 +15629,8 @@ function dmVehTick(dt, t) {
     else if (v.f?.me) { if (v.f.me && dm.vMoved !== frameNo) dmDriveMe(v, dt); }
     else if (host && v.f?.bot) { if (fight) dmBotDrive(v, v.f, dt); }
     else { const P = v.f && !v.f.bot ? net.peers.get(v.f.id)?.pose?.vh : null, N = P && P[0] === v.i ? P.slice(1) : host ? null : v.net;
-      if (N && N.every(Number.isFinite)) { const k = Math.min(1, dt * 8); v.pos.x += (N[0] - v.pos.x) * k; v.pos.y += (N[1] - v.pos.y) * k; v.pos.z += (N[2] - v.pos.z) * k; v.yaw += dmAng(N[3] - v.yaw) * k; v.tur += dmAng(N[4] - v.tur) * k; v.gun += (N[5] - v.gun) * k; if (v.kind === 'tank') { const y = v.pos.y; dmLevel(v, dt); v.pos.y = y; } else v.spun += ((v.f ? 1 : 0) - v.spun) * Math.min(1, dt); }
+      if (N && N.every(Number.isFinite)) { const k = Math.min(1, dt * 8); v.pos.x += (N[0] - v.pos.x) * k; v.pos.y += (N[1] - v.pos.y) * k; v.pos.z += (N[2] - v.pos.z) * k; v.yaw += dmAng(N[3] - v.yaw) * k; v.tur += dmAng(N[4] - v.tur) * k; v.gun += (N[5] - v.gun) * k; if (v.kind === 'tank') { const y = v.pos.y; dmLevel(v, dt); v.pos.y = y; } else { v.spun += ((v.f ? 1 : 0) - v.spun) * Math.min(1, dt); if (v.kind === 'jet') { v.pitch = -v.gun; v.roll = v.tur; v.air = v.pos.y > dmLand(v.pos.x, v.pos.z) + 2; } } }
+      else if (host && v.kind === 'jet') dmJetLost(v, dt);
       else if (host && v.kind === 'heli') { const g = dmGround(v.pos.x, v.pos.z, v.pos.y + 0.5); v.spun = Math.max(0, v.spun - dt * 0.3); if (v.pos.y > g + 0.05) { v.fall += 7 * dt; v.pos.y -= v.fall * dt; v.yaw += dt * v.fall * 0.2; if (v.pos.y <= g) { v.pos.y = g; if (v.fall > 5) dmVehDie(v, null); v.fall = 0; } } else { v.fall = 0; v.pitch *= 0.9; v.roll *= 0.9; } }
       else if (v.kind === 'tank') { v.sp *= 1 - Math.min(1, dt * 3); dmLevel(v, dt); } }
     const go = (v.pos.x - ox) * Math.sin(v.yaw) + (v.pos.z - oz) * Math.cos(v.yaw); v.now = dt > 0 ? Math.abs(go) / dt : 0;
@@ -15634,30 +15638,93 @@ function dmVehTick(dt, t) {
     if (host && fight && v.kind === 'tank' && !v.dead && v.f && v.now > 2.5) for (const e of dm.f) if (!e.out && !e.veh && !e.glide && e.team !== v.team) { const dx = e.pos.x - v.pos.x, dz = e.pos.z - v.pos.z; if (dx * dx + dz * dz > 14 || Math.abs(e.pos.y - v.pos.y) > 1.2) continue; const c = Math.cos(v.yaw), s = Math.sin(v.yaw); if (Math.abs(dx * c - dz * s) < 1.75 && Math.abs(dx * s + dz * c) < 3.1) { if (!e.me) dmGush(e, new THREE.Vector3(e.pos.x, e.pos.y + 0.4, e.pos.z), new THREE.Vector3(dx, 0.4, dz).normalize(), 50); dmHurt(e, 60, v.f, false); } }       // run over
     // the model
     const g = v.g; g.position.copy(v.pos); g.rotation.set(v.pitch, v.yaw, v.roll); v.head.visible = !!v.f && !v.f.me && !v.dead; if (v.kind === 'tank') { v.kick = Math.max(0, (v.kick || 0) - dt * 2.2); v.turret.rotation.y = dmAng(v.tur - v.yaw); v.barrel.rotation.x = -v.gun; v.barrel.position.z = 1.2 - 0.4 * v.kick * v.kick; for (const m of [v.tm.map, v.tm.normalMap]) m.offset.y = (m.offset.y + go * 1.6) % 1; if (v.now > 1.5 && Math.random() < dt * 14 && v.pos.distanceToSquared(headPos) < 6400) dmPuff(_vB.set(v.pos.x - Math.sin(v.yaw) * 2.8 + (Math.random() - 0.5) * 2.6, v.pos.y + 0.2, v.pos.z - Math.cos(v.yaw) * 2.8), _vA.set(0, 0.7, 0), 0x6a6050, 0.5, 2, 0.22, 1.2); }
+    else if (v.kind === 'jet') dmJetDraw(v, dt);
     else { v.spin += dt * v.spun * 26; v.rotor.rotation.y = v.spin; v.tail.rotation.x = v.spin * 1.7; v.disc.visible = !v.dead && v.spun > 0.55; v.rotor.visible = !v.dead; const h = v.pos.y - dmLand(v.pos.x, v.pos.z); if (v.spun > 0.7 && h < 9 && Math.random() < dt * 16 && v.pos.distanceToSquared(headPos) < 6400) { const a = Math.random() * 6.283; dmPuff(_vB.set(v.pos.x + Math.cos(a) * 3, v.pos.y - h + 0.3, v.pos.z + Math.sin(a) * 3), _vA.set(Math.cos(a) * 7, 0.6, Math.sin(a) * 7), 0x8a8070, 0.8, 3, 0.2, 1); } }
     if (!v.dead && v.hp < v.K.hp * 0.45 && (v.smokeT -= dt) <= 0) { v.smokeT = 0.2; dmPuff(_vB.set(v.pos.x - Math.sin(v.yaw), v.pos.y + 1.9, v.pos.z - Math.cos(v.yaw)), _vA.set(0.4, 1.8, 0.2), 0x35322e, 0.5, 2.4, 0.45, 1.8); } }
   dmTickShots(dt);
   let n = 0; for (const p of dmPuffs) { if (p.t >= p.life) continue; p.t += dt; if (p.t < 0) continue; const k = Math.min(1, p.t / p.life); p.v.multiplyScalar(1 - Math.min(1, dt * 1.6)); if (p.add ? p.s1 < 0.1 : p.c.r < 0.06 && p.s1 < 1.6) p.v.y -= 11 * dt; p.p.addScaledVector(p.v, dt); const e = dmPuffIM.instanceMatrix.array, o = n * 16; e[o] = p.s0 + (p.s1 - p.s0) * Math.sqrt(k); e[o + 1] = p.rot + k * 0.6; e[o + 12] = p.p.x; e[o + 13] = p.p.y; e[o + 14] = p.p.z; e[o + 15] = 1; dmPuffC.setXYZW(n, p.c.r * 1, p.c.g * 1, p.c.b * 1, p.a * (1 - k) * (p.add ? 1 : Math.min(1, k * 3.5)) + p.add * 2); n++; } dmPuffIM.count = n; dmPuffIM.instanceMatrix.needsUpdate = true; dmPuffC.needsUpdate = true;
   // "get in" sign
   const near = dm.nearV = dmVehNear(); dmVTag.mesh.visible = !!near; if (near) { const key = near.i + '|' + (near.f ? 1 : 0) + renderer.xr.isPresenting; if (dmVTag.key !== key) { dmVTag.key = key; const { g, tex } = dmVTag; g.clearRect(0, 0, 512, 128); g.fillStyle = 'rgba(0,0,0,0.75)'; g.beginPath(); g.roundRect(4, 4, 504, 120, 20); g.fill(); g.textAlign = 'center'; g.fillStyle = '#ffd25a'; g.font = 'bold 46px sans-serif'; g.fillText(near.K.name, 256, 54); g.fillStyle = '#fff'; g.font = '32px sans-serif'; g.fillText(renderer.xr.isPresenting ? 'Squeeze the grip to get in' : 'Press E to get in', 256, 100); tex.needsUpdate = true; }
-    const q = _vA.copy(headPos).sub(near.pos).setY(0).normalize(); dmVTag.mesh.position.set(near.pos.x + q.x * 1.9, near.pos.y + 1.55, near.pos.z + q.z * 1.9); dmVTag.mesh.quaternion.copy(camera.getWorldQuaternion(_vQ)); }
+    const q = _vA.copy(headPos).sub(near.pos).setY(0).normalize(); dmVTag.mesh.position.set(headPos.x - q.x * 1.6, near.pos.y + 1.55, headPos.z - q.z * 1.6); dmVTag.mesh.quaternion.copy(camera.getWorldQuaternion(_vQ)); }
   dmEngines();
 }
 // engine noise: one loop for the nearest running tank and one for the nearest helicopter
-const dmEng = { tank: null, heli: null };
-function dmEngStart() { dmEngStop(); for (const k of ['tank', 'heli']) { const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = k === 'tank' ? dmTankB : dmHeliB; s.loop = true; g.gain.value = 0; s.connect(g).connect(listener.getInput()); s.start(); dmEng[k] = { s, g }; } }
-function dmEngStop() { for (const k of ['tank', 'heli']) { try { dmEng[k]?.s.stop(); } catch (e) { /* already stopped */ } dmEng[k] = null; } }
-function dmEngines() { for (const k of ['tank', 'heli']) { const e = dmEng[k]; if (!e) continue; let vol = 0, rate = 1; for (const v of dmV) if (v.kind === k && !v.dead && (v.f || v.spun > 0.1)) { const d = v.pos.distanceTo(headPos), q = (k === 'tank' ? 5 : 9) / ((k === 'tank' ? 7 : 11) + d) * (k === 'tank' ? 0.7 : 0.9 * v.spun); if (q > vol) { vol = q; rate = k === 'tank' ? 0.75 + v.now * 0.07 : 0.6 + 0.45 * v.spun; } } e.g.gain.setTargetAtTime(vol, actx.currentTime, 0.12); e.s.playbackRate.setTargetAtTime(rate, actx.currentTime, 0.2); } }
+const dmEng = { tank: null, heli: null, jet: null };
+function dmEngStart() { dmEngStop(); for (const k of ['tank', 'heli', 'jet']) { const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = k === 'tank' ? dmTankB : k === 'jet' ? dmJetB : dmHeliB; s.loop = true; g.gain.value = 0; s.connect(g).connect(listener.getInput()); s.start(); dmEng[k] = { s, g }; } }
+function dmEngStop() { for (const k of ['tank', 'heli', 'jet']) { try { dmEng[k]?.s.stop(); } catch (e) { /* already stopped */ } dmEng[k] = null; } }
+function dmEngines() { for (const k of ['tank', 'heli', 'jet']) { const e = dmEng[k]; if (!e) continue; let vol = 0, rate = 1; for (const v of dmV) if (v.kind === k && !v.dead && (v.f || v.spun > 0.1)) { const d = v.pos.distanceTo(headPos), q = (k === 'tank' ? 5 : k === 'jet' ? (v.f?.me ? 6 : 14) : 9) / ((k === 'tank' ? 7 : 11) + d) * (k === 'tank' ? 0.7 : 0.9 * v.spun); if (q > vol) { vol = q; rate = k === 'tank' ? 0.75 + v.now * 0.07 : k === 'jet' ? 0.5 + 0.35 * v.spun + v.now * 0.012 : 0.6 + 0.45 * v.spun; } } e.g.gain.setTargetAtTime(vol, actx.currentTime, 0.12); e.s.playbackRate.setTargetAtTime(rate, actx.currentTime, 0.2); } }
 const dmVehRows = () => dmV.map(v => [v.f ? v.f.id : -1, Math.ceil(v.hp), dmR2(v.pos.x), dmR2(v.pos.y), dmR2(v.pos.z), dmR2(v.yaw), dmR2(v.tur), dmR2(v.gun)]), dmVehPose = () => { const v = dm.me?.veh; return v ? { vh: [v.i, dmR2(v.pos.x), dmR2(v.pos.y), dmR2(v.pos.z), dmR2(v.yaw), dmR2(v.tur), dmR2(v.gun)] } : {}; };
 function dmVehApply(rows) {                // what the host says about the vehicles
-  if (!Array.isArray(rows) || rows.length !== dmV.length) return; rows.forEach((r, i) => { if (!Array.isArray(r) || !r.slice(0, 8).every(Number.isFinite)) return; const v = dmV[i], f = r[0] < 0 ? null : dm.f.find(f => f.id === r[0]) || null; v.net = r.slice(2, 8); if (r[1] <= 0) { if (!v.dead) dmVehDie(v, null); return; } v.hp = r[1];
+  if (!Array.isArray(rows) || rows.length !== dmV.length) return; rows.forEach((r, i) => { if (!Array.isArray(r) || !r.slice(0, 8).every(Number.isFinite)) return; const v = dmV[i], f = r[0] < 0 ? null : dm.f.find(f => f.id === r[0]) || null; v.net = r.slice(2, 8); if (r[1] <= 0) { if (!v.dead) dmVehDie(v, null); return; } if (v.dead) { dmVehBack(v); v.net = r.slice(2, 8); } v.hp = r[1];
     if (f === v.f) return; if (f?.me) { if (performance.now() > (dm.outT || 0) && !f.out) dmSit(f, v); return; } if (v.f?.me && dm.sitT > 0) return; if (v.f) { const o = v.f; if (o.me) dmUnsit(o, true); else { o.veh = null; v.f = null; } } if (f) { if (f.veh) f.veh.f = null; v.f = f; f.veh = v; } });
 }
 function dmVehEvent(m, by, host) {         // from other players
   const ok = Number.isFinite, v = dmV[m.i]; if (m.a === 'vin') { if (dmHost() && by && v && dmCanSit(by, v)) { dmSit(by, v); netSend(dmState()); } }
   else if (m.a === 'vout') { if (dmHost() && by?.veh) { by.veh.f = null; by.veh = null; } }
-  else if (m.a === 'vfire' && v && !v.dead && Array.isArray(m.p) && Array.isArray(m.d) && m.p.length === 3 && m.d.length === 3 && m.p.every(ok) && m.d.every(ok) && ok(m.l)) { if (host ? v.f && !v.f.bot && v.f.id !== m.from : v.f !== by) return; const from = new THREE.Vector3(...m.p), d = new THREE.Vector3(...m.d); if (d.lengthSq() < 0.5 || from.distanceTo(v.pos) > 14 || (dmHost() && v.cd > v.K.cd * 0.5)) return; v.cd = v.K.cd * 0.85; dmShotFly(v, v.K.shot, from, d, m.l | 0); }
+  else if (m.a === 'vfire' && v && !v.dead && Array.isArray(m.p) && Array.isArray(m.d) && m.p.length === 3 && m.d.length === 3 && m.p.every(ok) && m.d.every(ok) && ok(m.l)) { if (host ? v.f && !v.f.bot && v.f.id !== m.from : v.f !== by) return; const from = new THREE.Vector3(...m.p), d = new THREE.Vector3(...m.d); if (d.lengthSq() < 0.5 || from.distanceTo(v.pos) > (v.kind === 'jet' ? 45 : 14) || (dmHost() && v.cd > v.K.cd * 0.5)) return; v.cd = v.K.cd * 0.85; dmShotFly(v, v.K.shot, from, d, m.l | 0); }
   else if (m.a === 'hitv' && dmHost() && by && v && v.team !== by.team && DM_GUNS[m.g]) dmHurtVeh(v, DM_GUNS[m.g][0] * Math.max(0, Math.min(GUNS[m.g].pellets, m.n | 0)) * v.K.small, by);
+}
+
+// ----- fighter jets (Andrew: "add 3 fighter jets on each side that shoot missiles") -----
+// The nose follows where you look, by itself: it keeps off the ground and the roofs and turns back at the edge of the map. Straight up first, then away.
+const dmJetB = noiseBuffer(2, (t, w, brown) => (w * 0.2 + brown * 3.2) * (0.85 + 0.15 * Math.sin(t * 6.2832 * 9)) * Math.min(1, t * 30, (2 - t) * 30));
+function dmJetParts(paint, dark, mark) {
+  const O = 0x24231f, R = [[5.35, 0.02, 1.2, 1.24], [4.9, 0.17, 1.06, 1.4], [4.0, 0.4, 0.86, 1.66], [2.9, 0.56, 0.78, 1.84], [1.5, 0.78, 0.74, 1.95], [-0.4, 0.96, 0.74, 1.98], [-2.2, 0.92, 0.8, 1.92], [-3.5, 0.74, 0.92, 1.8], [-4.2, 0.62, 0.98, 1.74]], N = 20, P = [], U = [], I = [];
+  R.forEach(([z, w, a, b], i) => { for (let k = 0; k <= N; k++) { const t = k / N * 6.2832, c = Math.cos(t), s = Math.sin(t); P.push(Math.sign(c) * Math.abs(c) ** 0.8 * w, (a + b) / 2 + Math.sign(s) * Math.abs(s) ** 0.8 * (b - a) / 2, z); U.push(z * 0.4, k / N * 2); if (i && k) { const q = i * (N + 1) + k; I.push(q - 1, q - N - 2, q, q, q - N - 2, q - N - 1); } } });
+  const hull = new THREE.BufferGeometry(); hull.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); hull.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); hull.setIndex(I); hull.computeVertexNormals();
+  { const n = hull.attributes.normal; let out = 0; for (let i = 0; i < n.count; i++) out += n.getX(i) * hull.attributes.position.getX(i); if (out < 0) { for (let i = 0; i < I.length; i += 3) [I[i], I[i + 1]] = [I[i + 1], I[i]]; hull.setIndex(I); hull.computeVertexNormals(); } }      // skin facing out
+  const flat = (pts, y, th) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p => new THREE.Vector2(...p))), { depth: th, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.03, bevelSegments: 1 }).rotateX(Math.PI / 2).translate(0, y, 0), H = [[hull, paint], [dmCy(0.5, 0.42, 0.62, 18).rotateX(Math.PI / 2).translate(0, 1.36, -4.42), O], [dmCy(0.36, 0.36, 0.03, 16).rotateX(Math.PI / 2).translate(0, 1.36, -4.74), 0x0a0908], [dmCy(0.012, 0.02, 0.7, 6).rotateX(Math.PI / 2).translate(0, 1.22, 5.6), O]], G = [];
+  for (const s of [-1, 1]) {
+    H.push([flat([[0.7, 1.7], [1.3, 0.7], [3.55, -1.5], [3.55, -2.35], [0.7, -2.7]].map(([x, z]) => [x * s, z]), 1.34, 0.07), paint], [flat([[0.55, -2.9], [2.05, -4.05], [2.05, -4.65], [0.55, -4.35]].map(([x, z]) => [x * s, z]), 1.36, 0.05), paint], [flat([[0.4, 3.3], [0.75, 1.7], [0.75, 0.9], [0.4, 0.9]].map(([x, z]) => [x * s, z]), 1.6, 0.05), dark]);
+    H.push([dmProfile([[-2.5, 1.75], [-3.7, 3.25], [-4.35, 3.25], [-4.1, 1.7]], 0.12, s * 0.66), paint], [dmBx(0.012, 0.3, 0.34, s * 0.735, 2.75, -3.8), mark], [dmBx(0.34, 0.72, 2.6, s * 0.95, 1.22, 0.2), dark], [dmBx(0.26, 0.6, 0.04, s * 0.95, 1.24, 1.51), 0x080807], [dmBx(0.5, 0.012, 0.5, s * 2.5, 1.4, -1.5), mark]);
+    for (const x of [1.75, 2.65]) H.push([dmBx(0.05, 0.16, 0.6, s * x, 1.2, -0.9), O], [dmCy(0.07, 0.07, 1.5, 10).rotateX(Math.PI / 2).translate(s * x, 1.08, -0.75), 0x8a8a80], [dmCy(0.008, 0.07, 0.26, 10).rotateX(Math.PI / 2).translate(s * x, 1.08, 0.13), 0x8a3a28], [dmBx(0.36, 0.012, 0.2, s * x, 1.08, -1.4), O], [dmBx(0.012, 0.36, 0.2, s * x, 1.08, -1.4), O]);
+    H.push([dmCy(0.06, 0.06, 1.3, 8).rotateX(Math.PI / 2).translate(s * 3.6, 1.32, -1.8), dark]); G.push([dmCy(0.05, 0.05, 0.75, 8).translate(s * 0.95, 0.6, -1.2), 0x8a8a84], [dmCy(0.27, 0.27, 0.16, 14).rotateZ(Math.PI / 2).translate(s * 1.02, 0.27, -1.2), 0x15140f]);
+  }
+  G.push([dmCy(0.04, 0.04, 0.75, 8).translate(0, 0.6, 3.2), 0x8a8a84], [dmCy(0.2, 0.2, 0.13, 14).rotateZ(Math.PI / 2).translate(0, 0.2, 3.2), 0x15140f]);
+  H.push([dmBx(0.62, 0.05, 1.5, 0, 1.86, 2.25), O], [dmBx(0.6, 0.2, 0.18, 0, 1.92, 2.98, -0.5), O], [dmBx(0.4, 0.42, 0.1, 0, 2.02, 1.5, -0.2), 0x3a372e], [new THREE.TorusGeometry(0.44, 0.022, 6, 16, Math.PI).translate(0, 1.88, 2.92), dark], [new THREE.TorusGeometry(0.46, 0.022, 6, 16, Math.PI).translate(0, 1.88, 1.5), dark]);
+  const can = new THREE.SphereGeometry(1, 22, 12, 0, 6.2832, 0, 1.5708).scale(0.47, 0.62, 1.5).translate(0, 1.84, 2.2);
+  return [dmJoin(H), can, dmJoin(G)];
+}
+function dmJetTop(x, z, s, c) { let t = -1e9; for (const d of [0, 9, 20, 33]) for (const e of d ? [0] : [0, 2.4, -2.4]) t = Math.max(t, dmGround(x + s * d + c * e, z + c * d - s * e, 500)); return t; }       // the highest thing under and ahead of it
+function dmJetMove(v, dt, face, climb, thr) {
+  v.spun = Math.min(1, v.spun + dt * 0.55); const land = dmLand(v.pos.x, v.pos.z);
+  if (!v.air) { v.sp = 0; v.thr = 0; v.pos.y += (land - v.pos.y) * Math.min(1, dt * 8); v.gun *= 1 - Math.min(1, dt * 4); v.tur = 0; if (v.spun > 0.55 && thr > 0.1) { v.air = true; v.offT = 0; v.sp = 3; playAt(dmLaunchB, v.pos.clone(), 2, 0.6); } v.pitch = -v.gun; v.roll = 0; return; }
+  v.offT = (v.offT || 0) + dt; v.thr = thr; v.sp += (31 + thr * 12 - v.sp) * Math.min(1, dt * 0.95); const x = v.pos.x - DMX, z = v.pos.z - DMZ, r = Math.hypot(x, z) || 1, s = Math.sin(v.yaw), c = Math.cos(v.yaw), k = Math.max(0, Math.min(1, (r - 112) / 34)), out = (s * x + c * z) / r;
+  if (k > 0 && out > -0.25) face = dmTurn(face, Math.atan2(-x, -z), k * 3.2);       // the edge: it swings round by itself
+  const was = v.yaw; v.yaw = dmTurn(v.yaw, face, dt * (1.15 + k * 1.5)); const w = dt > 0 ? dmAng(v.yaw - was) / dt : 0, top = dmJetTop(v.pos.x, v.pos.z, s, c), low = v.pos.y - top - 7; if (low < 0) climb = Math.max(climb, Math.min(0.95, 0.12 - low * 0.13)); const hi = v.pos.y - land - 46; if (hi > 0) climb = Math.min(climb, -hi * 0.08);
+  v.gun += Math.max(-dt * 1.5, Math.min(dt * 1.5, climb - v.gun)); v.tur += (-w * 0.72 - v.tur) * Math.min(1, dt * 4); const S = Math.sin(v.yaw), C = Math.cos(v.yaw), f = v.sp * Math.cos(v.gun) * dt; v.pos.x += S * f; v.pos.z += C * f; v.pos.y += v.sp * Math.sin(v.gun) * dt + Math.max(0, 1.8 - v.offT) * 8 * dt;
+  const need = dmGround(v.pos.x, v.pos.z, 500) + 2.6; if (v.offT > 1.4 && v.pos.y < need) { v.pos.y += (need - v.pos.y) * Math.min(1, dt * 9); v.gun = Math.max(v.gun, 0.1); } if (v.pos.y > land + 52) v.pos.y = land + 52; dmJetEdge(v); v.pitch = -v.gun; v.roll = v.tur; v.vel.set(S * v.sp, 0, C * v.sp);
+}
+function dmJetEdge(v) { const x = v.pos.x - DMX, z = v.pos.z - DMZ, r = Math.hypot(x, z), m = DM_R - 5; if (r > m) { v.pos.x = DMX + x * m / r; v.pos.z = DMZ + z * m / r; } }
+function dmJetLost(v, dt) {                // nobody flies it any more: down it goes
+  v.spun = Math.max(0, v.spun - dt * 0.4); if (!v.air) return; v.fall += 9 * dt; v.sp *= 1 - Math.min(1, dt * 0.2); v.pos.x += Math.sin(v.yaw) * v.sp * dt; v.pos.z += Math.cos(v.yaw) * v.sp * dt; v.pos.y -= v.fall * dt; v.gun = Math.max(-0.7, v.gun - dt * 0.35); v.tur += dt * 0.7; v.pitch = -v.gun; v.roll = v.tur; dmJetEdge(v); const g = dmGround(v.pos.x, v.pos.z, v.pos.y + 3); if (v.pos.y <= g + 0.6) { v.pos.y = g; dmVehDie(v, null); }
+}
+function dmBotJet(v, T, dt) {              // attack runs: at the target, fire, over it, away, and round again
+  const g = T || dmNearFoe(v), tx = g ? g.pos.x : DMX, tz = g ? g.pos.z : DMZ, d = Math.hypot(tx - v.pos.x, tz - v.pos.z); if (d < 26) v.away = 3 + Math.random() * 1.6; v.away = (v.away || 0) - dt;
+  const face = v.away > 0 ? v.yaw + (v.i % 2 ? 0.12 : -0.12) : Math.atan2(tx - v.pos.x, tz - v.pos.z), y = dmLand(v.pos.x, v.pos.z) + 22 + (v.i % 6 - 3) * 6 + Math.sin(dm.clock * 0.25 + v.i * 2) * 4; dmJetMove(v, dt, face, Math.max(-0.45, Math.min(0.45, (y - v.pos.y) * 0.05)), v.away > 0 ? 0.7 : 0.25);
+  if (!T || v.cd > 0 || !v.air || v.offT < 2.5 || v.seenT < 0.5 || d < 18 || d > 120) return; dmMuzzle(v, _vO); const e = T.bot ? 3.4 : 6; _vD.set(T.pos.x + (Math.random() - 0.5) * e, T.pos.y + (T.veh ? 1 : 0.2), T.pos.z + (Math.random() - 0.5) * e).sub(_vO).normalize(); if (_vD.x * Math.sin(v.yaw) + _vD.z * Math.cos(v.yaw) < 0.72) return;
+  dmFire(v, _vD.clone(), T.veh && T.bot ? T.veh.i : -1); v.cd = Math.max(v.cd, 3.4 + Math.random() * 2.4);
+}
+function dmJetDraw(v, dt) {
+  const on = v.dead ? 0 : v.spun, h = v.pos.y - dmLand(v.pos.x, v.pos.z); v.gear.visible = !v.dead && h < 5; const q = v.air || h > 3 ? 1 : 0.3; v.flame.visible = on > 0.3; v.flame.scale.set(1, 1, on * q * (0.85 + Math.random() * 0.3)); v.flame.material.opacity = 0.75 * on;
+  if (on > 0.5 && h > 3 && v.pos.distanceToSquared(headPos) < 30000 && (v.trT = (v.trT || 0) - dt) <= 0) { v.trT = 0.09; dmPuff(_vB.set(v.pos.x - Math.sin(v.yaw) * 6, v.pos.y + 1.3, v.pos.z - Math.cos(v.yaw) * 6), _vA.set(0, 0.2, 0), 0x6a6862, 0.5, 1.7, 0.16, 0.9); }
+}
+
+// ----- coming back (Andrew: "once you die you respawn with a 10 second timer, first team to round up 55 elims win and a new round starts") -----
+const DM_WIN = 55, DM_BACK = 10, DM_VBACK = 10, DM_SAFE = 3, DM_REFILL = 75;
+function dmBackSpot(f) { const s = dmSide(f.team); for (let k = 0; k < 20; k++) { const x = DMX + s * (f.bot ? 112 + Math.random() * 40 : 137), z = DMZ + (f.bot ? (Math.random() - 0.5) * 110 : (Math.random() - 0.5) * 16), c = dmOpenSpot(x, z, 6); if (c >= 0 && Math.hypot(dmNX(c) - DMX, dmNZ(c) - DMZ) < DM_R - 6 && !dmV.some(v => Math.abs(v.pos.x - dmNX(c)) < 4 && Math.abs(v.pos.z - dmNZ(c)) < 5)) return [dmNX(c), dmNZ(c)]; } const c = dmOpenSpot(DMX + s * 128, DMZ, 14); return [dmNX(c), dmNZ(c)]; }
+function dmComeBack(f, x, z) {             // alive again, at your army's side of the map, with a pistol
+  if (f.model) dmFreeModel(f); f.out = false; f.hp = DM_HP; f.glide = false; f.goneT = 0; f.killer = null; f.by = 0; f.safe = performance.now() + DM_SAFE * 1000; f.hold = dmHost() && !f.bot && !f.me ? performance.now() + 3000 : 0; f.pos.set(x, dmLand(x, z), z); f.top = f.pos.y + PB_TOP; f.yaw = Math.atan2(DMX - x, DMZ - z); f.net = null; f.veh = null; f.want = null; f.path.length = 0; f.goal = null; f.goalT = 0; f.chest = -1; f.item = null; f.stairs = null; f.target = null; f.sees = false; f.angry = null; f.seeT = 0; f.fall = 0; f.fogT = 0; f.gun = 'pistol'; f.ammo = GUNS.pistol.mag; f.reloadT = 0; f.fireCd = 1;
+  if (!f.me) return; body.vel.set(0, 0, 0); camera.getWorldPosition(headPos); rig.position.x += x - headPos.x; rig.position.z += z - headPos.z; rig.position.y = f.pos.y; if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(DMX, 0, DMZ)); else { yaw = Math.atan2(x - DMX, z - DMZ); pitch = 0; } dm.boxAt.x = dm.lodAt.x = dm.sunAt.x = dm.grassAt.x = 1e9; redVeil.material.opacity = 0; dm.slots = [null, null]; dm.cur = 0; dm.hold = false; dm.trig = true; deskFireHeld = false; dmGive('pistol'); rig.updateMatrixWorld(true); camera.getWorldPosition(headPos); play(chimeBuf, 1, 0.9); showMessage('YOU ARE BACK!\nGrab a tank, a jet or a better gun', 2.2, '#8aff9a');
+}
+function dmBackTick(dt) {                  // everybody counts, the host decides
+  if (dm.phase !== 'fight') return; const host = dmHost();
+  for (const f of dm.f) { if (!f.out) continue; const b4 = Math.ceil(f.backT); f.backT -= dt; const n = Math.ceil(f.backT); if (f.me && n !== b4 && n > 0 && n < DM_BACK - 2) { showMessage(`YOU COME BACK IN\n${n}`, 1.1, '#ffd040'); if (n < 4) play(clickBuf, 0.8, 0.8); } if (host && f.backT <= 0) dmComeBack(f, ...dmBackSpot(f)); }
+  if (host) for (const v of dmV) if (v.dead && (v.deadT = (v.deadT ?? DM_VBACK) - dt) <= 0) dmVehBack(v);
+  for (const c of dmChests) if (c.open > 0 && (c.shut = (c.shut ?? DM_REFILL) - dt) <= 0) { c.shut = DM_REFILL; c.open = 0; c.n = (c.n || 0) + 1; c.claim = null; dm.opened.delete(c.i); }       // chests fill up again
+}
+function dmBits(f, at) {                   // blown to pieces
+  if (!GORE || at.distanceToSquared(headPos) > 6400) return; bleedBig = 1.4; for (let k = 0; k < 4; k++) bleed(at, _vC.set(Math.random() - 0.5, 0.6 + Math.random() * 0.6, Math.random() - 0.5), 60, 7, 2.2); bleedBig = 1; for (let k = 0; k < 5; k++) dmSplash(at, new THREE.Vector3(Math.random() - 0.5, 0.5 + Math.random() * 0.5, Math.random() - 0.5).multiplyScalar(5), 0.2, 1.5, 0.45); for (let k = 0; k < 4; k++) dmBloodSpot(at.x + (Math.random() - 0.5) * 4, at.z + (Math.random() - 0.5) * 4, f.pos.y, 1 + Math.random()); playAt(splatBuf, at.clone(), 1.6, 0.7);
 }
 
 // ---------- Main loop ----------
