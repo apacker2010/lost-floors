@@ -8,3 +8,6 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /
+    envVars:
+      - key: LIVE_PASSWORD        # Render asks you to make one up. Type the same one under LIVE STREAM SETUP on the game page to go live on YouTube or Twitch.
+        sync: false

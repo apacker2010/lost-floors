@@ -18,7 +18,11 @@ Let go of it anywhere and it floats there and keeps filming. Let go of it at you
 Videos stay on the device. Leave VR and they are on the page under YOUR VIDEOS: WATCH, SAVE (to Downloads) or DELETE.
 Computer: U takes the camera out or puts it away, Y record, I view, J shape, [ zoom, ] my voice, \\ stream, ; quality.
 
-**Streaming:** touch STREAM to get a code. On a computer open https://apacker2010.github.io/lost-floors/watch.html and type it. Add that window to OBS to go live on Twitch, YouTube or TikTok. This needs the server in `server/` to be running (it only introduces the two; the video goes straight from the headset to the computer, so the two learn each other's internet address). Only give the code to people you trust. Other players' voice chat is not recorded or streamed.
+**Going live:** touch STREAM and pick YOUTUBE, TWITCH or COMPUTER (on a computer: \\ and then Y, I or [).
+- **YOUTUBE / TWITCH** go live straight from the headset. Set it up once: on the game page open LIVE STREAM SETUP, paste your stream key and the server password. The video goes to the server in `server/`, which passes it on with ffmpeg. It needs `LIVE_PASSWORD` set on the server (Render asks for it; without it going live is off), and one person can be live at a time. It uses about 1.4 GB of server data an hour (2 GB at 1080). Stream keys are kept in your browser and are never saved or logged on the server.
+- **COMPUTER** shows a code. Open https://apacker2010.github.io/lost-floors/watch.html on a computer, type it, and add that window to OBS to go live anywhere. The server only introduces the two; the video goes straight from the headset to the computer, so it uses almost no server data and the two learn each other's internet address. Only give the code to people you trust.
+
+Other players' voice chat is not recorded or streamed.
 
 ## Sandbox
 Walk through the blue SANDBOX door in the lobby. Slap a button on the spawner wall to make crates, Backrooms walls, planks, barrels, balls, monsters or gopher dummies. Grip to grab, let go to throw, A/X while holding deletes. Turn FREEZE on to make things stay exactly where you let go, so you can build towers and bridges and climb them. Builds save automatically on this headset.

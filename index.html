@@ -21,11 +21,15 @@
   #fade { position: fixed; inset: 0; background: #600; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .3s; }
   #vrbtn { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 10; padding: 18px 44px; font-size: 22px;
     font-weight: bold; border: 2px solid #e8d77a; border-radius: 12px; background: #2a2508; color: #e8d77a; cursor: pointer; }
-  #clips { display: none; position: fixed; left: 12px; top: 12px; z-index: 11; max-width: 420px; max-height: 60vh; overflow: auto; padding: 12px 14px; border: 1px solid #5a5230; border-radius: 12px; background: #14120aee; font-size: 14px; }
-  #clips.away { display: none !important; }
-  #clips b { color: #e8d77a; } #clips p { margin: 8px 0 0; color: #8f896a; font-size: 12px; }
-  #clips .clip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } #clips .clip span { flex: 1 1 170px; }
-  #clips button { padding: 8px 10px; font-weight: bold; color: #e8d77a; background: #2a2508; border: 1px solid #e8d77a; border-radius: 7px; cursor: pointer; }
+  #camside { position: fixed; left: 12px; top: 12px; z-index: 11; width: min(400px, calc(100vw - 180px)); max-height: 70vh; overflow: auto; font-size: 14px; }
+  #camside.away { display: none; }
+  #clips, #livebox { margin-bottom: 8px; padding: 12px 14px; border: 1px solid #5a5230; border-radius: 12px; background: #14120aee; }
+  #clips { display: none; }
+  #clips b, #livebox summary { color: #e8d77a; font-weight: bold; } #livebox summary { cursor: pointer; }
+  #camside p { margin: 6px 0; color: #a59e7c; font-size: 12px; line-height: 1.4; } #livebox label { display: block; margin-top: 10px; }
+  #livebox input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; font-size: 15px; color: #fff; background: #000; border: 1px solid #e8d77a; border-radius: 7px; }
+  #clips .clip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } #clips .clip span { flex: 1 1 130px; }
+  #camside button { padding: 8px 10px; font-weight: bold; color: #e8d77a; background: #2a2508; border: 1px solid #e8d77a; border-radius: 7px; cursor: pointer; }
   #clips video { width: 100%; border-radius: 8px; }
   #xrinfo { position: fixed; left: 0; right: 0; bottom: 4px; z-index: 10; text-align: center; font-size: 12px; color: #8f896a; pointer-events: none; }
 </style>
@@ -14163,11 +14167,11 @@ const CAM_ZOOMS = [['1x', 60], ['WIDE', 90], ['2x', 32]];
 const recCam = {
   where: 'stand', view: 0, zoom: 0, tall: false, hd: false, mic: false, side: null, pose: null, poseInit: false,     // where: stand | hand | world | chest | desk
   group: null, body: null, screen: null, strip: null, tally: [], rt: null, packRT: null, pbos: [], due: 0, drawKey: '', wasTouching: { left: false, right: false }, cd: 0, lastState: '',
-  rec: null, busy: false, stream: null, pip: null, monster: null, monsterId: -1, standPos: new THREE.Vector3(),
+  rec: null, busy: false, stream: null, live: null, menu: false, pip: null, monster: null, monsterId: -1, standPos: new THREE.Vector3(),
 };
 const camSize = () => { const a = recCam.hd ? 1920 : 1280, b = recCam.hd ? 1080 : 720; return recCam.tall ? [b, a] : [a, b]; };
 const camOut = () => recCam.where !== 'stand';
-const camLive = () => !!recCam.rec || !!recCam.stream?.peers.size;
+const camLive = () => !!recCam.rec || !!recCam.live?.enc || !!recCam.stream?.peers.size;
 // on your chest the lens would only see your hands, so it films through your eyes there
 const camView = () => { const v = CAM_VIEWS[recCam.view][0]; return recCam.where === 'chest' && (v === 'cam' || v === 'selfie') ? 'eyes' : v; };
 const vcam = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 80); scene.add(vcam);
@@ -14215,18 +14219,20 @@ function buildRecCam() {
   g.traverse(o => { if (o.isMesh && o !== recCam.screen && o !== recCam.strip) o.castShadow = false; });
   camToStand();
 }
-function camToStand() { recCam.where = 'stand'; recCam.auto = false; recCam.side = null; recCam.group.position.copy(recCam.standPos); recCam.group.quaternion.copy(recCam.standQ); recCam.body.scale.setScalar(1); }
+function camToStand() { recCam.menu = false; recCam.where = 'stand'; recCam.auto = false; recCam.side = null; recCam.group.position.copy(recCam.standPos); recCam.group.quaternion.copy(recCam.standQ); recCam.body.scale.setScalar(1); }
 const camClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function drawCamStrip() {
-  const r = recCam.rec, st = recCam.stream, secs = r ? Math.floor((performance.now() - r.t0) / 1000) : 0;
-  const status = recCam.busy ? 'SAVING...' : r ? `● REC ${camClock(secs)}` : st ? (st.code ? `CODE ${st.code}${st.peers.size ? '  ● LIVE' : ''}` : 'CONNECTING...') : recCam.where === 'stand' ? 'GRAB ME WITH GRIP' : 'READY';
-  const key = [status, st?.code, st?.peers.size, recCam.view, recCam.zoom, recCam.tall, recCam.hd, recCam.mic, recCam.where].join('|'); if (key === recCam.drawKey) return; recCam.drawKey = key;
+  const r = recCam.rec, st = recCam.stream, L = recCam.live, secs = r ? Math.floor((performance.now() - r.t0) / 1000) : 0;
+  const status = recCam.busy ? 'SAVING...' : recCam.menu ? 'STREAM TO WHERE?' : L ? (L.on ? `● ${L.name} ${camClock((performance.now() - L.t0) / 1000)}${r ? '  ● REC' : ''}` : `${L.name}: STARTING...`) : r ? `● REC ${camClock(secs)}` : st ? (st.code ? `CODE ${st.code}${st.peers.size ? '  ● LIVE' : ''}` : 'CONNECTING...') : recCam.where === 'stand' ? 'GRAB ME WITH GRIP' : 'READY';
+  const key = [status, st?.code, st?.peers.size, recCam.view, recCam.zoom, recCam.tall, recCam.hd, recCam.mic, recCam.where, recCam.menu].join('|'); if (key === recCam.drawKey) return; recCam.drawKey = key;
   const c = recCam.strip.userData.canvas, g = c.getContext('2d'); g.fillStyle = '#0b0c0f'; g.fillRect(0, 0, 1024, 448);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 66px sans-serif'; g.fillStyle = r ? '#ff4a4a' : st?.code ? '#7aff9a' : '#e8d77a';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 66px sans-serif'; g.fillStyle = r || L?.on ? '#ff4a4a' : st?.code ? '#7aff9a' : '#e8d77a';
   g.fillText(r && st?.code ? `${status}   ${st.code}` : status, 512, 58, 1000);
-  const label = { rec: r ? ['STOP', 'saves it'] : ['RECORD', ''], view: ['VIEW', CAM_VIEWS[recCam.view][1]], zoom: ['ZOOM', CAM_ZOOMS[recCam.zoom][0]], shape: ['SHAPE', recCam.tall ? 'TALL' : 'WIDE'], mic: ['MY VOICE', recCam.mic ? 'ON' : 'OFF'], stream: ['STREAM', st ? 'ON' : 'OFF'], hd: ['QUALITY', recCam.hd ? '1080' : '720'], away: ['PUT', 'AWAY'] };
-  const col = { rec: r ? '#e02828' : '#8c1a1a', mic: recCam.mic ? '#1f6a35' : '#2b2f37', stream: st ? '#1f6a35' : '#2b2f37', away: '#4a3a16' };
+  const label = { rec: r ? ['STOP', 'saves it'] : ['RECORD', ''], view: ['VIEW', CAM_VIEWS[recCam.view][1]], zoom: ['ZOOM', CAM_ZOOMS[recCam.zoom][0]], shape: ['SHAPE', recCam.tall ? 'TALL' : 'WIDE'], mic: ['MY VOICE', recCam.mic ? 'ON' : 'OFF'], stream: ['STREAM', st || L ? 'STOP' : 'GO LIVE'], hd: ['QUALITY', recCam.hd ? '1080' : '720'], away: ['PUT', 'AWAY'] };
+  const col = { rec: r ? '#e02828' : '#8c1a1a', mic: recCam.mic ? '#1f6a35' : '#2b2f37', stream: st || L ? '#e02828' : '#2b2f37', away: '#4a3a16' };
+  if (recCam.menu) Object.assign(label, { rec: ['YOUTUBE', ''], view: ['TWITCH', ''], zoom: ['COMPUTER', 'with OBS'], shape: ['BACK', ''] }) && Object.assign(col, { rec: '#c4141c', view: '#7a3fe0', zoom: '#2b2f37', shape: '#4a3a16' });
   CAM_BTNS.forEach(([id], i) => {
+    if (recCam.menu && i > 3) return;
     const x = (i % 4) * 256, y = 112 + Math.floor(i / 4) * 168;
     g.fillStyle = col[id] || '#2b2f37'; g.beginPath(); g.roundRect(x + 8, y + 7, 240, 154, 22); g.fill();
     const [a, b] = label[id]; g.fillStyle = '#fff'; g.font = `bold ${b ? 44 : 52}px sans-serif`; g.fillText(a, x + 128, y + (b ? 56 : 84), 224);
@@ -14237,15 +14243,19 @@ function drawCamStrip() {
 function camPress(id) {
   if (recCam.busy) return;
   play(clickBuf, 0.9, 1.1);
-  const locked = () => { if (!camLive()) return false; showMessage(recCam.rec ? 'Stop recording first' : 'Stop streaming first', 1.8, '#ffd040'); return true; };
+  if (recCam.menu) {     // STREAM was pressed: the top row picks where to
+    const pick = { rec: 'youtube', view: 'twitch', zoom: 'computer', shape: 'back' }[id]; if (!pick) return; recCam.menu = false;
+    if (LIVE_SITES[pick]) camLiveStart(pick); else if (pick === 'computer') camStreamStart(); return;
+  }
+  const locked = () => { if (!camLive() && !recCam.live) return false; showMessage(recCam.rec ? 'Stop recording first' : 'Stop streaming first', 1.8, '#ffd040'); return true; };
   if (id === 'rec') { if (recCam.rec) camStop(); else camStart(); }
   if (id === 'view') { recCam.view = (recCam.view + 1) % CAM_VIEWS.length; recCam.poseInit = false; }
   if (id === 'zoom') recCam.zoom = (recCam.zoom + 1) % CAM_ZOOMS.length;
   if (id === 'shape' && !locked()) recCam.tall = !recCam.tall;
   if (id === 'hd' && !locked()) recCam.hd = !recCam.hd;
   if (id === 'mic') camMic(!recCam.mic);
-  if (id === 'stream') { if (recCam.stream) camStreamStop(); else camStreamStart(); }
-  if (id === 'away') { if (recCam.rec) camStop(); if (recCam.stream) camStreamStop(); camToStand(); showMessage('Camera put away.\nIt\'s in the lobby and in every mode', 2.5, '#e8d77a'); }
+  if (id === 'stream') { if (recCam.live) camLiveStop(); else if (recCam.stream) camStreamStop(); else recCam.menu = true; }
+  if (id === 'away') { if (recCam.rec) camStop(); if (recCam.live) camLiveStop(); if (recCam.stream) camStreamStop(); camToStand(); showMessage('Camera put away.\nIt\'s in the lobby and in every mode', 2.5, '#e8d77a'); }
 }
 // grip near the camera takes it; the mode you're in only gets the grip when this says no
 const _cmA = new THREE.Vector3(), _cmB = new THREE.Vector3(), _cmQ = new THREE.Quaternion(), _cmQ2 = new THREE.Quaternion(), _cmE = new THREE.Euler();
@@ -14282,7 +14292,7 @@ function camDeskToggle() {   // computer: put it down where you stand, looking w
 const CAM_KEYS = { KeyY: 'rec', KeyI: 'view', KeyJ: 'shape', BracketLeft: 'zoom', BracketRight: 'mic', Backslash: 'stream', Semicolon: 'hd' };
 addEventListener('keydown', (e) => {
   if (e.repeat || state === 'menu' || e.target?.tagName === 'INPUT') return;
-  if (e.code === 'KeyU') camDeskToggle(); else if (CAM_KEYS[e.code] && camOut()) camPress(CAM_KEYS[e.code]);
+  if (e.code === 'KeyU') camDeskToggle(); else if (CAM_KEYS[e.code] && camOut()) { const menu = recCam.menu; camPress(CAM_KEYS[e.code]); if (recCam.menu && !menu) showMessage('GO LIVE\nY YouTube · I Twitch · [ computer · J back', 5, '#e8d77a'); }
 });
 
 // where the filming happens from: cam position + turn, smoothed so the video doesn't shake
@@ -14438,10 +14448,7 @@ function camPoll() {
 function camFrame(f, at) {
   const r = recCam.rec, st = recCam.stream;
   if (st?.peers.size && st.writer && st.writer.desiredSize > 0) st.writer.write(f.clone()).catch(() => {});
-  if (r && r.video.state === 'configured' && at >= r.t0) {
-    if (r.video.encodeQueueSize > 6) r.skipped++;          // the encoder is behind: skip this one instead of filling up memory
-    else { r.video.encode(f, { keyFrame: at - r.lastKey > 2000 }); if (at - r.lastKey > 2000) r.lastKey = at; r.frames++; }
-  }
+  camFeed(r, f, at); camFeed(recCam.live?.enc, f, at);
   f.close();
 }
 
@@ -14462,47 +14469,81 @@ async function camMic(on) {
 
 // --- recording into an .mp4 ---
 const camClipDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('clips', { create: true });
-async function camCodec(w, h, bitrate) {
+async function camCodec(w, h, bitrate, h264Only) {
   const hd = Math.min(w, h) > 720;
   for (const [codec, mux] of [[hd ? 'avc1.640028' : 'avc1.64001f', 'avc'], [hd ? 'avc1.4d0028' : 'avc1.4d001f', 'avc'], [hd ? 'avc1.42e028' : 'avc1.42e01f', 'avc'], [hd ? 'vp09.00.40.08' : 'vp09.00.31.08', 'vp9']]) {
+    if (h264Only && mux !== 'avc') continue;
     const cfg = { codec, width: w, height: h, bitrate, framerate: CAM_FPS, latencyMode: 'realtime' };
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return [cfg, mux]; } catch {}
   }
   return null;
 }
+const camSoundSrc = `
+let enc, reader, out = [], first = null, at, last = 0;
+const send = (more) => { const m = { out, first, ...more }; if (at !== undefined) { m.at = at; at = undefined; } postMessage(m, out.map(c => c.data.buffer)); out = []; last = performance.now(); };
+onmessage = async ({ data: m }) => {
+  if (m.stop) { try { await reader.cancel(); await enc.flush(); } catch {} send({ done: true }); return; }
+  enc = new AudioEncoder({ error: (e) => send({ error: e.message }), output: (c, meta) => {
+    const data = new Uint8Array(c.byteLength); c.copyTo(data); out.push({ data, type: c.type, ts: c.timestamp, dur: c.duration || 0, meta }); if (performance.now() - last > 200) send(); } });
+  enc.configure(m.cfg); reader = m.stream.getReader();
+  for (;;) { const { value: a, done } = await reader.read(); if (done) break;
+    if (first === null) { first = a.timestamp; at = performance.timeOrigin + performance.now() - a.duration / 1000; }
+    if (enc.state === 'configured' && a.numberOfChannels === m.cfg.numberOfChannels) enc.encode(a); a.close(); }
+};`;
+// turns the camera's frames and the game's sound into an mp4 that comes out piece by piece (a file, or a live stream)
+async function camEncoder({ bitrate, live, onData, fail }) {
+  const no = live ? 'This browser can\'t go live' : 'This browser can\'t record';
+  if (typeof VideoEncoder === 'undefined') throw new Error(no);
+  const [w, h] = camSize(), found = await camCodec(w, h, bitrate, live); if (!found) throw new Error(no);
+  const { Muxer, StreamTarget } = await import('mp4-muxer');
+  let ac = null, amux = null; const track = camAudioDest().stream.getAudioTracks()[0], rate = actx.sampleRate;
+  if (typeof MediaStreamTrackProcessor !== 'undefined' && typeof AudioEncoder !== 'undefined') for (const [codec, m] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
+    const cfg = { codec, sampleRate: rate, numberOfChannels: 2, bitrate: 160000 }; try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) { ac = cfg; amux = m; break; } } catch {}
+  }
+  if (live && !ac) throw new Error(no);                    // YouTube and Twitch want sound
+  const r = { t0: 0, frames: 0, skipped: 0, lastKey: -1e9 };
+  r.mux = new Muxer({
+    target: new StreamTarget({ onData: (data, position) => onData(data.slice(), position), ...(live ? {} : { chunked: true, chunkSize: 2 ** 21 }) }),
+    video: { codec: found[1], width: w, height: h, frameRate: CAM_FPS }, ...(ac ? { audio: { codec: amux, numberOfChannels: 2, sampleRate: rate } } : {}), fastStart: live ? 'fragmented' : false, firstTimestampBehavior: 'cross-track-offset',
+  });
+  r.video = new VideoEncoder({ output: (c, m) => { if (!r.closed) r.mux.addVideoChunk(c, m, Math.max(0, c.timestamp - r.t0 * 1000)); }, error: fail }); r.video.configure(found[0]);
+  r.t0 = performance.now();
+  if (ac) {     // sound is packed on its own thread, so a busy game never makes it fall behind
+    r.track = track.clone(); const stream = new MediaStreamTrackProcessor({ track: r.track, maxBufferSize: 600 }).readable;
+    const url = URL.createObjectURL(new Blob([camSoundSrc], { type: 'application/javascript' })); r.sound = new Worker(url); URL.revokeObjectURL(url);
+    let off = 0; r.soundDone = new Promise((ok) => {
+      r.sound.onmessage = ({ data: m }) => {
+        if (m.at !== undefined) off = Math.max(0, (m.at - performance.timeOrigin - r.t0) * 1000);
+        if (!r.closed) try { for (const c of m.out || []) r.mux.addAudioChunkRaw(c.data, c.type, Math.max(0, c.ts - m.first + off), c.dur, c.meta); } catch (e) { fail(e); }
+        if (m.error && live) fail(new Error(m.error)); if (m.done) ok();
+      };
+      r.sound.onerror = (e) => { if (live) fail(new Error(e.message)); ok(); };
+    });
+    r.sound.postMessage({ stream, cfg: ac }, [stream]);
+  }
+  r.close = async (flush) => {
+    if (r.sound) { if (flush) { r.sound.postMessage({ stop: true }); await Promise.race([r.soundDone, new Promise(ok => setTimeout(ok, 3000))]); } r.closed = true; r.sound.terminate(); r.track.stop(); }
+    if (flush && r.video.state === 'configured') await r.video.flush().catch(() => {}); r.closed = true; if (r.video.state !== 'closed') r.video.close();
+  };
+  return r;
+}
+function camFeed(r, f, at) {
+  if (!r || r.video.state !== 'configured' || at < r.t0) return;
+  if (r.video.encodeQueueSize > 6 || r.slow?.()) { r.skipped++; return; }          // the encoder or the internet is behind: skip this one instead of filling up memory
+  const key = at - r.lastKey > 1950; r.video.encode(f, { keyFrame: key }); if (key) r.lastKey = at; r.frames++;
+}
 async function camStart() {
   const C = recCam; if (C.rec || C.busy) return; C.busy = true;
-  let out = null;
+  let out = null, r = null;
   try {
-    if (typeof VideoEncoder === 'undefined') throw new Error('This browser can\'t record');
-    const [w, h] = camSize(), bitrate = C.hd ? 14e6 : 8e6;
-    const found = await camCodec(w, h, bitrate); if (!found) throw new Error('This browser can\'t record');
     const est = await navigator.storage?.estimate?.().catch(() => null); if (est?.quota && est.quota - est.usage < 200e6) throw new Error('Storage is full.\nDelete old videos first');
     navigator.storage?.persist?.().catch(() => {});
-    const { Muxer, StreamTarget } = await import('mp4-muxer');
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0'), name = `lost-floors-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.mp4`;
     const file = await (await camClipDir()).getFileHandle(name, { create: true }), disk = await file.createWritable();
-    out = { name, disk };
-    const r = { name, disk, t0: 0, frames: 0, skipped: 0, lastKey: -1e9, chain: Promise.resolve(), err: null, bytes: 0 };
-    const fail = (e) => { if (!r.err) { r.err = e; if (C.rec === r) { showMessage('Recording stopped:\n' + (e.name === 'QuotaExceededError' ? 'storage is full' : 'the video encoder failed'), 4, '#f99'); camStop(); } } };
-    // sound
-    let ac = null, amux = null; const track = camAudioDest().stream.getAudioTracks()[0], rate = actx.sampleRate;
-    if (typeof MediaStreamTrackProcessor !== 'undefined' && typeof AudioEncoder !== 'undefined') for (const [codec, m] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
-      const cfg = { codec, sampleRate: rate, numberOfChannels: 2, bitrate: 160000 }; try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) { ac = cfg; amux = m; break; } } catch {}
-    }
-    r.mux = new Muxer({
-      target: new StreamTarget({ onData: (data, position) => { const copy = data.slice(); r.bytes += copy.length; r.chain = r.chain.then(() => disk.write({ type: 'write', position, data: copy })).catch(fail); }, chunked: true, chunkSize: 2 ** 21 }),
-      video: { codec: found[1], width: w, height: h, frameRate: CAM_FPS }, ...(ac ? { audio: { codec: amux, numberOfChannels: 2, sampleRate: rate } } : {}), fastStart: false, firstTimestampBehavior: 'cross-track-offset',
-    });
-    r.video = new VideoEncoder({ output: (c, m) => r.mux.addVideoChunk(c, m, Math.max(0, c.timestamp - r.t0 * 1000)), error: fail }); r.video.configure(found[0]);
-    r.t0 = performance.now();
-    if (ac) {
-      let first = null, off = 0;
-      r.audio = new AudioEncoder({ output: (c, m) => r.mux.addAudioChunk(c, m, Math.max(0, c.timestamp - first + off)), error: () => {} }); r.audio.configure(ac);
-      r.track = track.clone(); r.reader = new MediaStreamTrackProcessor({ track: r.track, maxBufferSize: 600 }).readable.getReader();
-      (async () => { for (;;) { const { value: a, done } = await r.reader.read(); if (done) break; if (first === null) { first = a.timestamp; off = Math.max(0, (performance.now() - r.t0) * 1000 - a.duration); } if (r.audio.state === 'configured' && a.numberOfChannels === 2) r.audio.encode(a); a.close(); } })().catch(() => {});
-    }
-    C.rec = r; play(chimeBuf, 0.5, 1.4); showMessage('● RECORDING', 1.2, '#ff5050');
+    out = { name, disk }; const w = { chain: Promise.resolve(), err: null };
+    const fail = (e) => { if (!w.err) { w.err = e; if (r && C.rec === r) { showMessage('Recording stopped:\n' + (e.name === 'QuotaExceededError' ? 'storage is full' : 'the video encoder failed'), 4, '#f99'); camStop(); } } };
+    r = await camEncoder({ bitrate: C.hd ? 14e6 : 8e6, onData: (data, position) => { w.chain = w.chain.then(() => disk.write({ type: 'write', position, data })).catch(fail); }, fail });
+    C.rec = Object.assign(r, { name, disk, w }); play(chimeBuf, 0.5, 1.4); showMessage('● RECORDING', 1.2, '#ff5050');
   } catch (e) {
     if (out) { await out.disk.abort().catch(() => {}); await (await camClipDir()).removeEntry(out.name).catch(() => {}); }
     showMessage('Can\'t record:\n' + (e.message || e.name), 4, '#f99'); console.warn('camera', e);
@@ -14512,19 +14553,72 @@ async function camStart() {
 async function camStop() {
   const C = recCam, r = C.rec; if (!r) return; C.rec = null; C.busy = true; const secs = (performance.now() - r.t0) / 1000;
   try {
-    await r.reader?.cancel().catch(() => {}); r.track?.stop();
-    if (r.video.state === 'configured') await r.video.flush().catch(() => {}); if (r.audio?.state === 'configured') await r.audio.flush().catch(() => {});
-    if (r.video.state !== 'closed') r.video.close(); if (r.audio && r.audio.state !== 'closed') r.audio.close();
+    await r.close(true);
     if (!r.frames) throw new Error('nothing was filmed');
-    r.mux.finalize(); await r.chain; if (r.err?.name === 'QuotaExceededError') throw r.err; await r.disk.close();
+    r.mux.finalize(); await r.w.chain; if (r.w.err?.name === 'QuotaExceededError') throw r.w.err; await r.disk.close();
     const meta = camMeta(); meta[r.name] = Math.round(secs); try { localStorage.setItem('lostfloors.clips', JSON.stringify(meta)); } catch {}
     play(chimeBuf, 0.5, 0.9); showMessage(`Video saved (${camClock(secs)})\n${renderer.xr.isPresenting ? 'Leave VR to find it under YOUR VIDEOS' : 'Press Esc: it\'s under YOUR VIDEOS'}`, 4, '#7aff9a');
   } catch (e) { await r.disk.abort().catch(() => {}); await (await camClipDir()).removeEntry(r.name).catch(() => {}); showMessage('That video could not be saved:\n' + (e.message || e.name), 4, '#f99'); console.warn('camera', e); }
   C.last = { frames: r.frames, skipped: r.skipped, secs }; C.busy = false; camClips();
 }
+
+// --- live on YouTube or Twitch, straight from the headset: the video goes to the game server, which passes it on ---
+const LIVE_SITES = { youtube: 'YOUTUBE', twitch: 'TWITCH' };
+const liveCfg = (() => { try { return JSON.parse(localStorage.getItem('lostfloors.live')) || {}; } catch { return {}; } })();
+const LIVE_WHY = { off: 'Going live isn\'t set up\non the game server yet', pass: 'The server password is wrong.\nCheck LIVE STREAM SETUP', key: 'That stream key looks wrong.\nCheck LIVE STREAM SETUP', full: 'Someone else is live already.\nTry again later', refused: 'didn\'t accept the stream.\nCheck your stream key', stopped: 'ended the stream' };
+function camLiveStart(site) {
+  const C = recCam; if (C.live || C.busy) return; const name = LIVE_SITES[site];
+  if (!liveCfg[site]) { showMessage(`Add your ${name} stream key first.\nLeave VR: LIVE STREAM SETUP\nis on the game page`, 5, '#ffd040'); return; }
+  const L = C.live = { site, name, ws: null, ready: false, on: false, enc: null, t0: 0 }; showMessage(`Going live on ${name}...`, 3, '#ffd040');
+  camSocket(L, () => C.live === L, { t: 'live-start', site, key: liveCfg[site], pass: liveCfg.pass || '' }, async (m) => {
+    if (m.t === 'live-ready') {
+      L.ready = true; const bad = () => { if (C.live === L) camLiveStop('The video encoder failed'); };
+      try {
+        const enc = await camEncoder({ bitrate: C.hd ? 4.5e6 : 3e6, live: true, fail: bad, onData: (data) => { for (let i = 0; i < data.length && L.ws?.readyState === 1; i += 32768) L.ws.send(data.subarray(i, i + 32768)); } });
+        if (C.live !== L) { enc.close(); return; } enc.slow = () => L.ws.bufferedAmount > 2e6; L.enc = enc;
+      } catch (e) { camLiveStop(e.message || e.name); }
+    }
+    if (m.t === 'live-on' && !L.on) { L.on = true; L.t0 = performance.now(); play(chimeBuf, 0.5, 1.4); showMessage(`● YOU ARE LIVE ON ${name}`, 4, '#ff5050'); }
+    if (m.t === 'live-end') camLiveStop((['refused', 'stopped'].includes(m.why) ? `${name} ` : '') + (LIVE_WHY[m.why] || 'The stream ended'));
+  }, (why) => camLiveStop(why === 'server' ? 'The stream server isn\'t running.\nYou can still RECORD' : 'The stream lost its connection'));
+}
+function camLiveStop(why) {
+  const L = recCam.live; if (!L) return; recCam.live = null; L.enc?.close(); L.ws?.close(); play(chimeBuf, 0.4, 0.8);
+  showMessage(why || `Your ${L.name} stream has ended`, 5, why ? '#f99' : '#e8d77a');
+}
+// connect to the game server; the free one naps when nobody uses it, so keep trying for a minute
+function camSocket(st, alive, hello, onMessage, onLost) {
+  let tries = 0; const began = performance.now();
+  const gone = () => {
+    if (!alive()) return; if (st.ready) { onLost('lost'); return; }
+    if (performance.now() - began > 60000) { onLost('server'); return; }
+    if (tries === 1) showMessage('Waking up the stream server.\nThis can take a minute', 4, '#ffd040'); setTimeout(connect, 5000);
+  };
+  const connect = () => {
+    if (!alive()) return; tries++; let ws; try { ws = new WebSocket(NET_URL); } catch { return gone(); } st.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify(hello));
+    ws.onmessage = (e) => { if (typeof e.data !== 'string' || !alive()) return; let m; try { m = JSON.parse(e.data); } catch { return; } Promise.resolve(onMessage(m)).catch(err => console.warn('stream', err)); };
+    ws.onclose = gone; ws.onerror = () => {};
+  };
+  connect();
+}
 const camMeta = () => { try { return JSON.parse(localStorage.getItem('lostfloors.clips')) || {}; } catch { return {}; } };
 // the list of your videos on the page (outside VR): watch, save as a file, delete
-const clipBox = document.createElement('div'); clipBox.id = 'clips'; document.body.append(clipBox);
+const camSide = document.createElement('div'); camSide.id = 'camside';
+const clipBox = document.createElement('div'); clipBox.id = 'clips';
+const liveBox = document.createElement('details'); liveBox.id = 'livebox';
+liveBox.innerHTML = `<summary>LIVE STREAM SETUP</summary>
+  <p>Paste your stream key once. Then the camera's STREAM button can put you live. A stream key is like a password: never show it to anyone.</p>
+  <label>YouTube stream key <input type="password" name="youtube" autocomplete="off" spellcheck="false"></label><p>In YouTube Studio: Create, then Go live, then Stream. YouTube's rule: you must be 16 or older.</p>
+  <label>Twitch stream key <input type="password" name="twitch" autocomplete="off" spellcheck="false"></label><p>On Twitch: Creator Dashboard, then Settings, then Stream.</p>
+  <label>Game server password <input type="password" name="pass" autocomplete="off" spellcheck="false"></label><p>The LIVE_PASSWORD you picked on Render.</p>
+  <button type="button">SAVE</button> <span role="status"></span>`;
+for (const i of liveBox.querySelectorAll('input')) i.value = liveCfg[i.name] || '';
+liveBox.querySelector('button').addEventListener('click', () => {
+  for (const i of liveBox.querySelectorAll('input')) liveCfg[i.name] = i.name === 'pass' ? i.value.trim() : i.value.replace(/\s/g, '');
+  let ok = true; try { localStorage.setItem('lostfloors.live', JSON.stringify(liveCfg)); } catch { ok = false; } liveBox.querySelector('span').textContent = ok ? 'Saved on this device' : 'Could not save';
+});
+camSide.append(liveBox, clipBox); document.body.append(camSide); camSide.addEventListener('keydown', (e) => e.stopPropagation());
 async function camClips() {
   if (!navigator.storage?.getDirectory) return; const list = [], meta = camMeta();
   try { for await (const [name, h] of (await camClipDir()).entries()) if (name.endsWith('.mp4') && name !== recCam.rec?.name) { const f = await h.getFile(); if (f.size) list.push({ name, f }); } } catch { return; }
@@ -14541,10 +14635,10 @@ async function camClips() {
   }
   clipBox.append(el('p', 'SAVE puts the video in your Downloads. On Quest: Files app, then Downloads.'));
 }
-renderer.xr.addEventListener('sessionstart', () => { clipBox.classList.add('away'); recCam.lastState = ''; });
-renderer.xr.addEventListener('sessionend', () => { clipBox.classList.remove('away'); if (recCam.where === 'hand' || recCam.where === 'chest') recCam.where = 'world'; if (recCam.rec) camStop(); });
-document.addEventListener('pointerlockchange', () => clipBox.classList.toggle('away', !!document.pointerLockElement));
-clipBox.addEventListener('mousedown', (e) => e.stopPropagation());
+renderer.xr.addEventListener('sessionstart', () => { camSide.classList.add('away'); recCam.lastState = ''; });
+renderer.xr.addEventListener('sessionend', () => { camSide.classList.remove('away'); if (recCam.where === 'hand' || recCam.where === 'chest') recCam.where = 'world'; if (recCam.rec) camStop(); if (recCam.live) camLiveStop(); });
+document.addEventListener('pointerlockchange', () => camSide.classList.toggle('away', !!document.pointerLockElement));
+camSide.addEventListener('mousedown', (e) => e.stopPropagation());
 camClips();
 
 // --- streaming: the picture goes straight to a computer that typed the code (watch.html), and OBS there sends it to Twitch, YouTube or TikTok ---
@@ -14554,20 +14648,10 @@ function camStreamStart() {
   const C = recCam;
   if (typeof RTCPeerConnection === 'undefined' || typeof MediaStreamTrackGenerator === 'undefined') { showMessage('This browser can\'t stream', 3, '#f99'); return; }
   const st = C.stream = { ws: null, code: '', peers: new Map(), track: new MediaStreamTrackGenerator({ kind: 'video' }), writer: null }; st.writer = st.track.writable.getWriter(); st.track.contentHint = 'motion';
-  let tries = 0; const began = performance.now();
-  const connect = () => {
-    if (C.stream !== st) return; tries++; let ws; try { ws = new WebSocket(NET_URL); } catch { return gone(); } st.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'cam-host' }));
-    ws.onmessage = (e) => { if (typeof e.data === 'string') { let m; try { m = JSON.parse(e.data); } catch { return; } camSignal(st, m).catch(err => console.warn('stream', err)); } };
-    ws.onclose = gone; ws.onerror = () => {};
-  };
-  const gone = () => {
-    if (C.stream !== st) return;
-    if (!st.code && performance.now() - began < 60000) { if (tries === 1) showMessage('Waking up the stream server.\nThis can take a minute', 4, '#ffd040'); setTimeout(connect, 5000); return; }   // the free server naps when nobody uses it
-    if (!st.code) { showMessage('The stream server isn\'t running.\nYou can still RECORD', 4, '#f99'); camStreamStop(); return; }
-    if (!st.peers.size) { showMessage('Stream connection lost', 3, '#f99'); camStreamStop(); }        // someone already watching keeps watching without the server
-  };
-  connect();
+  camSocket(st, () => C.stream === st, { t: 'cam-host' }, (m) => { if (m.t === 'cam-code') st.ready = true; return camSignal(st, m); }, (why) => {
+    if (why === 'server') { showMessage('The stream server isn\'t running.\nYou can still RECORD', 4, '#f99'); camStreamStop(); }
+    else if (!st.peers.size) { showMessage('Stream connection lost', 3, '#f99'); camStreamStop(); }        // someone already watching keeps watching without the server
+  });
 }
 function camStreamStop() {
   const st = recCam.stream; if (!st) return; recCam.stream = null;
@@ -14589,12 +14673,12 @@ async function camSignal(st, m) {
     const par = vt.sender.getParameters(); if (par.encodings?.length) { par.encodings[0].maxBitrate = recCam.hd ? 12e6 : 7e6; par.degradationPreference = 'maintain-resolution'; await vt.sender.setParameters(par).catch(() => {}); }
     return;
   }
-  const pc = st.peers.get(m.from); 
+  const pc = st.peers.get(m.from);
   if (m.t === 'cam-sig' && pc) { if (m.sdp) await pc.setRemoteDescription(m.sdp); if (m.ice) await pc.addIceCandidate(m.ice).catch(() => {}); }
   if (m.t === 'cam-gone') { st.peers.get(m.from)?.close(); st.peers.delete(m.from); }
 }
 buildRecCam();
-Object.defineProperty(recCam, 'api', { value: { camPress, camGrip, camGripEnd, camUpdate, camRender, camStart, camStop, camStreamStart, camStreamStop, camClips, camClipDir, camView, vcam } });   // for tests
+Object.defineProperty(recCam, 'api', { value: { camPress, camGrip, camGripEnd, camUpdate, camRender, camStart, camStop, camStreamStart, camStreamStop, camLiveStart, camLiveStop, camClips, camClipDir, camView, vcam } });   // for tests
 
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
