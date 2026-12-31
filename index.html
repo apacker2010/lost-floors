@@ -4538,14 +4538,27 @@ function drawMapPreview(g, id, x, y, w, h) {
   if (id === 'hedge') { g.fillStyle = '#f0f0d8'; g.beginPath(); g.arc(x + w * 0.75, y + 22, 12, 0, 7); g.fill(); g.fillStyle = '#ffb050'; for (let k = 0; k < 3; k++) { const t = k / 3; g.beginPath(); g.arc(x + (vx - fw / 2 - x) * t + 6, y + h * (0.35 + t * 0.06), 5 - k, 0, 7); g.fill(); } }
   if (id === 'hospital') { g.fillStyle = '#9aa0a4'; g.fillRect(x + 10, y + h * 0.68, w * 0.3, 16); g.fillStyle = '#f4f6f2'; g.fillRect(x + 12, y + h * 0.63, w * 0.28, 12); g.fillStyle = '#fff'; g.fillRect(vx - 20, y + 10, 40, 8); }
 }
-function drawVoteCard(i) {
-  const c = hunt.cards[i], info = MAPS[i], g = c.g, w = 256, h = 320;
+// real pictures taken inside each map (maps/<id>.jpg); the drawn preview above shows until one has loaded, or if it can't
+const mapPics = {};
+function loadMapPics() {
+  for (const m of MAPS) {
+    if (mapPics[m.id]) continue;
+    const im = mapPics[m.id] = new Image();
+    im.onload = () => { if (hunt.cards.length) drawVoteCard(MAPS.indexOf(m)); };
+    im.onerror = () => { delete mapPics[m.id]; };      // try again next time the Den opens
+    im.src = `maps/${m.id}.jpg`;
+  }
+}
+function drawVoteCard(i) {      // name on top, picture of the place under it, then the votes
+  const c = hunt.cards[i], info = MAPS[i], g = c.g, w = 512, h = 640, pic = mapPics[info.id];
   g.fillStyle = '#121010'; g.fillRect(0, 0, w, h);
-  drawMapPreview(g, info.id, 12, 12, w - 24, 170);
-  g.textAlign = 'center'; g.fillStyle = info.color; g.font = 'bold 28px sans-serif'; g.fillText(info.name, w / 2, 222);
-  g.fillStyle = '#bbb'; g.font = '17px sans-serif'; g.fillText(info.sub, w / 2, 250);
-  g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif'; g.fillText(`${hunt.votes[i]} vote${hunt.votes[i] === 1 ? '' : 's'}`, w / 2, 298);
-  if (hunt.myVote === i) { g.strokeStyle = '#ff3030'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10); }
+  g.textAlign = 'center'; g.fillStyle = info.color; g.font = 'bold 54px sans-serif'; g.fillText(info.name, w / 2, 76, w - 40);
+  if (pic?.complete && pic.naturalWidth) g.drawImage(pic, 20, 108, w - 40, 354);
+  else drawMapPreview(g, info.id, 20, 108, w - 40, 354);
+  g.strokeStyle = info.color; g.lineWidth = 4; g.strokeRect(20, 108, w - 40, 354);
+  g.fillStyle = '#bbb'; g.font = '32px sans-serif'; g.fillText(info.sub, w / 2, 512, w - 40);
+  g.fillStyle = '#fff'; g.font = 'bold 60px sans-serif'; g.fillText(`${hunt.votes[i]} vote${hunt.votes[i] === 1 ? '' : 's'}`, w / 2, 594);
+  if (hunt.myVote === i) { g.strokeStyle = '#ff3030'; g.lineWidth = 18; g.strokeRect(9, 9, w - 18, h - 18); }
   c.tex.needsUpdate = true;
 }
 function drawVoteTitle() {
@@ -4563,8 +4576,8 @@ function buildVoteBoard(cx, cz, parent = scene) {
   const tm = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.45), new THREE.MeshBasicMaterial({ map: ttex, fog: false })); tm.position.set(0, 2.3, 0); board.add(tm);
   hunt.title = { c: tc, g: tc.getContext('2d'), tex: ttex };
   hunt.cards = MAPS.map((m, i) => {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 320; const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.0), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+    const c = document.createElement('canvas'); c.width = 512; c.height = 640; const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.0), new THREE.MeshBasicMaterial({ map: tex, fog: false, toneMapped: false }));
     mesh.position.set((i - 1.5) * 0.9, 1.25, 0.01); mesh.userData.vote = i; board.add(mesh);
     return { c, g: c.getContext('2d'), tex, mesh, x: (i - 1.5) * 0.9 };
   });
@@ -4579,7 +4592,7 @@ function huntVoteStart() {
   state = 'vote'; resetBody();
   hunt.votes = [0, 0, 0, 0]; hunt.myVote = -1; hunt.voteT = 25; hunt.botVotesLeft = HUNT_GOPHERS; hunt.botVoteT = 3; hunt.winner = -1; hunt.goT = 0; hunt.titleSec = -1;
   if (!denBuilt) buildDen();
-  removeVoteBoard(); buildVoteBoard(DCX, DZ1 - 0.07, den); hunt.board.scale.setScalar(1.45);   // big boards on the back wall
+  loadMapPics(); removeVoteBoard(); buildVoteBoard(DCX, DZ1 - 0.07, den); hunt.board.scale.setScalar(1.45);   // big boards on the back wall
   lobby.visible = false; level.visible = false; gym.visible = false; sandbox.visible = false; den.visible = true;
   poolLights.forEach((l, i) => { l.position.copy(denLights[i]); l.intensity = i === 3 ? 16 : 26; l.distance = 0; l.color.set(i === 3 ? 0xffc8a0 : 0xff3018); });
   scene.fog.color.set(0x0a0202); scene.fog.density = 0.03; ambient.intensity = 0.3; flashlightOn = false;
@@ -4591,8 +4604,9 @@ function huntVoteStart() {
 }
 function castVote(i) {
   if (state !== 'vote' || hunt.winner >= 0 || i < 0 || i > 3 || hunt.myVote === i) return;
-  if (hunt.myVote >= 0) { hunt.votes[hunt.myVote]--; drawVoteCard(hunt.myVote); }
-  hunt.myVote = i; hunt.votes[i]++; drawVoteCard(i); play(chimeBuf, 0.5, 1.4);
+  const old = hunt.myVote; hunt.myVote = i; hunt.votes[i]++; drawVoteCard(i);
+  if (old >= 0) { hunt.votes[old]--; drawVoteCard(old); }      // after myVote moves on, so the old card loses its red frame
+  play(chimeBuf, 0.5, 1.4);
 }
 function voteKey(code) { const m = /^Digit([1-9])$/.exec(code); if (!m) return; const n = Number(m[1]); if (n <= 4) castVote(n - 1); else pickMonster(n - 5); }
 const voteRay = new THREE.Raycaster();
