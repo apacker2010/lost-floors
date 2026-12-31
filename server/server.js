@@ -7,6 +7,7 @@
 // There is no typed chat.
 import { WebSocketServer } from 'ws';
 import http from 'node:http';
+import { randomInt } from 'node:crypto';
 
 const PORT = process.env.PORT || 8080;
 const ROOM_SIZE = { gun1v1: 2, gun2v2: 4, gun3v3: 6, gun4v4: 8, chess: 2, golf: 4, solo: 1 }, DEFAULT_ROOM = 20;      // each Gun Game team size is its own server, a chess table seats 2, a golf group is 4, 'solo' is a game against bots; everything else holds 20 (paintball too)
@@ -22,6 +23,29 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({ ok: true, game: 'lost-floors', players: [...rooms.values()].reduce((a, r) => a + r.players.size, 0), modes: counts }));
 });
 const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
+
+// Recording camera streams: the headset gets a code, and a computer that types the code is introduced to it.
+// Only the "how to reach me" messages pass through here; the video goes straight from the headset to the computer.
+const cams = new Map();           // code -> { host: client, watchers: Map(id -> client) }
+const CAM_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', CAM_WATCHERS = 4;
+function camLeave(c) {
+  const m = c.cam; if (!m) return; c.cam = null;
+  if (m.host === c) { cams.delete(m.code); for (const w of m.watchers.values()) { w.cam = null; send(w.ws, { t: 'cam-end' }); } }
+  else { m.watchers.delete(c.id); send(m.host.ws, { t: 'cam-gone', from: c.id }); }
+}
+function camMessage(c, m) {
+  if (m.t === 'cam-host') {
+    camLeave(c); leaveRoom(c); let code; do { code = Array.from({ length: 6 }, () => CAM_LETTERS[randomInt(CAM_LETTERS.length)]).join(''); } while (cams.has(code));
+    c.cam = { code, host: c, watchers: new Map() }; cams.set(code, c.cam); send(c.ws, { t: 'cam-code', code });
+  } else if (m.t === 'cam-watch') {
+    if (++c.camTries > 10) { c.ws.close(); return; }           // no guessing codes
+    camLeave(c); const k = cams.get(String(m.code || '').toUpperCase().trim());
+    if (!k || k.watchers.size >= CAM_WATCHERS) { send(c.ws, { t: 'cam-none', full: !!k }); return; }
+    c.cam = k; k.watchers.set(c.id, c); send(k.host.ws, { t: 'cam-join', id: c.id });
+  } else if (m.t === 'cam-sig' && c.cam) {
+    const k = c.cam, to = k.host === c ? k.watchers.get(m.to) : k.host; if (to) send(to.ws, { t: 'cam-sig', from: c.id, sdp: m.sdp, ice: m.ice });
+  }
+}
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg)); };
 const cleanCode = (s) => /^\d{4,6}$/.test(String(s || '')) ? String(s) : '';   // private rooms: 4-6 digit codes
@@ -45,7 +69,7 @@ function joinMode(c, mode, code = '') {
 }
 
 wss.on('connection', (ws) => {
-  const c = { id: nextId++, ws, name: 'Gopher', look: 0, room: null, mode: null, alive: true, msgs: 0 };
+  const c = { id: nextId++, ws, name: 'Gopher', look: 0, room: null, mode: null, alive: true, msgs: 0, cam: null, camTries: 0 };
   ws.on('pong', () => { c.alive = true; });
   ws.on('message', (data, isBinary) => {
     if (++c.msgs > 120) return;                       // simple flood limit (reset every second)
@@ -60,6 +84,7 @@ wss.on('connection', (ws) => {
       return;
     }
     let m; try { m = JSON.parse(data); } catch { return; }
+    if (typeof m?.t === 'string' && m.t.startsWith('cam-')) { camMessage(c, m); return; }
     if (m.t === 'hello') { c.name = cleanName(m.name); c.look = Number(m.look) | 0; if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
     if (m.t === 'mode') { if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
     if (!c.room) return;
@@ -70,7 +95,7 @@ wss.on('connection', (ws) => {
       for (const p of c.room.players.values()) if (p !== c) send(p.ws, s);
     }
   });
-  ws.on('close', () => leaveRoom(c));
+  ws.on('close', () => { leaveRoom(c); camLeave(c); });
   ws.on('error', () => {});
   ws.client = c;
 });

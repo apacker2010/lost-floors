@@ -8,6 +8,18 @@ Add `?gore=off` to the link to turn blood off.
 
 The whole game is in `index.html`.
 
+## Recording camera
+A camera stands in the lobby, between the CHESS and GOLF doors. Grab it with grip. In every other mode a small one hangs on your chest: grab that. Touch its buttons with your other hand:
+- **RECORD** starts and stops a video with the game's sound (up to 10 minutes each).
+- **VIEW**: CAMERA (what the lens sees), SELFIE (keeps your face in the picture), MY EYES (a calmer version of your view), FOLLOW ME (from behind you).
+- **ZOOM**, **SHAPE** (WIDE for YouTube, TALL for TikTok and Shorts), **QUALITY** (720 or 1080), **MY VOICE** (adds your microphone, off at first), **STREAM**, **PUT AWAY**.
+
+Let go of it anywhere and it floats there and keeps filming. Let go of it at your chest and it hangs there and films through your eyes.
+Videos stay on the device. Leave VR and they are on the page under YOUR VIDEOS: WATCH, SAVE (to Downloads) or DELETE.
+Computer: U takes the camera out or puts it away, Y record, I view, J shape, [ zoom, ] my voice, \\ stream, ; quality.
+
+**Streaming:** touch STREAM to get a code. On a computer open https://apacker2010.github.io/lost-floors/watch.html and type it. Add that window to OBS to go live on Twitch, YouTube or TikTok. This needs the server in `server/` to be running (it only introduces the two; the video goes straight from the headset to the computer, so the two learn each other's internet address). Only give the code to people you trust. Other players' voice chat is not recorded or streamed.
+
 ## Sandbox
 Walk through the blue SANDBOX door in the lobby. Slap a button on the spawner wall to make crates, Backrooms walls, planks, barrels, balls, monsters or gopher dummies. Grip to grab, let go to throw, A/X while holding deletes. Turn FREEZE on to make things stay exactly where you let go, so you can build towers and bridges and climb them. Builds save automatically on this headset.
 Computer: 1-7 spawn, E grab/drop, T throw, R rotate, Q delete, G freeze, K save, L load, C clear.
