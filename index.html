@@ -14734,7 +14734,7 @@ function dmShowGun() {
 }
 function dmGive(id, ammo = GUNS[id].mag) {  // into a free pocket, or swapped with the one you hold (which drops)
   let s = dm.slots.findIndex(x => !x), old = null; if (s < 0) { s = dm.cur; old = dm.slots[s]; }
-  dm.slots[s] = { id, ammo }; if (!dm.slots[1 - s] || old) dm.cur = s; dm.reloadT = 0; dm.fireCd = 0.25; if (dm.me) dm.me.gun = dmHeld().id; dmShowGun(); play(rackBuf, 0.8, 1); return old;
+  dm.slots[s] = { id, ammo }; if (!dm.slots[1 - s] || old) { dm.cur = s; dm.hold = false; } dm.reloadT = 0; dm.fireCd = 0.25; if (dm.me) dm.me.gun = dmHeld().id; dmShowGun(); play(rackBuf, 0.8, 1); return old;
 }
 function dmTake(it) {
   if (!dm.items.has(it.id)) return;
@@ -14744,8 +14744,8 @@ function dmTake(it) {
   else { const G = GUNS[it.gun], old = dmGive(it.gun), [rn, rc] = DM_RARE[DM_GUNS[it.gun][1]]; showMessage(`${dmGunName(it.gun)}\n${rn} · ${G.pellets > 1 ? `${G.pellets} x ${DM_GUNS[it.gun][0]}` : dmDmg(it.gun)} damage`, 1.8, dmCss(rc)); if (old) { const id = 5e6 + (dm.dropN = (dm.dropN || 0) + 1) + (dmMyId() % 1000) * 1e4; dmPutItem(id, 'gun', old.id, it.x, it.y, it.z, null); if (dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'drop', l: [[id, 'gun', old.id, dmR2(it.x), dmR2(it.y), dmR2(it.z)]], rd: dm.round }); } }
   if (dmNetOn()) netSend({ t: 'ev', k: 'dm', a: 'take', id: it.id, rd: dm.round });
 }
-function dmSwap() { if (!dm.me?.veh && dm.slots[1 - dm.cur]) { dm.cur = 1 - dm.cur; dm.reloadT = 0; dm.fireCd = 0.2; dm.me.gun = dmHeld().id; dmShowGun(); play(clackBuf, 0.6, 1.1); } }
-function dmReload() { const h = dmHeld(); if (h && !dm.me?.veh && dm.reloadT <= 0 && h.ammo < GUNS[h.id].mag) dm.reloadT = GUNS[h.id].reload; }
+function dmSwap() { if (!dm.me?.veh && dm.slots[1 - dm.cur]) { dm.cur = 1 - dm.cur; dm.hold = false; dm.openK = dmHeld().out ? 1 : 0; dm.reloadT = 0; dm.fireCd = 0.2; dm.me.gun = dmHeld().id; dmShowGun(); play(clackBuf, 0.6, 1.1); } }
+function dmReload() { const h = dmHeld(); if (renderer.xr.isPresenting) { if (h && !h.out && !dm.me?.veh && dm.gun && h.ammo < GUNS[h.id].mag) dmOpenGun(h, dm.gun[0]); return; } if (h && !dm.me?.veh && dm.reloadT <= 0 && h.ammo < GUNS[h.id].mag) dm.reloadT = GUNS[h.id].reload; }
 const dmR2 = (v) => Math.round(v * 100) / 100;
 
 // ----- shooting -----
@@ -14761,7 +14761,7 @@ function dmRayHit(by, o, d, len) {         // first gopher on the line before le
 }
 function dmShoot() {
   const h = dmHeld(), me = dm.me; if (me?.veh) { dmTrigger(); return; } if (!h || !me || me.out || dm.phase !== 'fight' || dm.reloadT > 0 || dm.fireCd > 0) return;
-  const G = GUNS[h.id]; if (h.ammo <= 0) { play(clickBuf, 0.8, 1); dm.fireCd = 0.25; dmReload(); return; }
+  const G = GUNS[h.id]; if (h.ammo <= 0) { play(clickBuf, 0.8, 1); dm.fireCd = 0.25; dmHint(renderer.xr.isPresenting); return; }
   const inVR = renderer.xr.isPresenting, gm = dm.gun[inVR ? 0 : 1], mz = gm.userData.muzzle.getWorldPosition(new THREE.Vector3()), dir = new THREE.Vector3(), from = mz.clone();
   if (inVR) dir.set(0, 0, -1).applyQuaternion(gm.getWorldQuaternion(_q)); else { camera.getWorldDirection(dir); camera.getWorldPosition(from); }
   play(SHOT_BUF[h.id], 0.9, 0.96 + Math.random() * 0.08);
@@ -14779,7 +14779,7 @@ function dmShoot() {
   if (dmNetOn()) dm.shots.push([me.id, h.id, dmR2(mz.x), dmR2(mz.y), dmR2(mz.z), dmR2(end.x), dmR2(end.y), dmR2(end.z)]);
   h.ammo--; dm.fireCd = G.cd; gunFired(gm, true);
   if (!inVR) { pitch = Math.min(1.4, pitch + 0.005 + G.kick * 0.022); yaw += (Math.random() - 0.5) * 0.008 * G.kick; }
-  controllers.right?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.3 + G.kick * 0.6, 40 + G.kick * 60); if (h.ammo <= 0) dmReload();
+  controllers.right?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.3 + G.kick * 0.6, 40 + G.kick * 60); if (h.ammo <= 0 && !renderer.xr.isPresenting) { dm.hintT = 0; dmHint(false); }
 }
 function dmChip(at, n, size, loud) { if (at.distanceToSquared(headPos) > 2500) return; bulletHole(at, n, size); if (loud) { bleedSparks(at, n); puff(at.clone().addScaledVector(n, 0.03), n.clone().multiplyScalar(0.5).setY(0.25), 0xa09a90, 0.04, 0.3, 0.35, 0.8); if (at.distanceToSquared(headPos) < 200) playAt(hitBuf, at, 0.25, 2.2 + Math.random() * 0.6); } }
 // someone else's shot: a streak and a bang
@@ -14909,7 +14909,7 @@ function dmNewRound() {                    // host only
 }
 function dmFreeAll() { for (const v of dmV) v.f = v.want = null; for (const f of dm.f) dmFreeModel(f); dm.f = []; dm.me = null; }
 function dmStarted() {                     // everyone: a fresh field, and up into the sky
-  dm.fog = dmFogPlan(dm.seed); dm.F = dmFogNow(0); dm.opened.clear(); dmClearItems(); dmChests.forEach(c => { c.open = 0; c.claim = null; c.claimT = 0; }); dm.slots = [null, null]; dm.cur = 0; dm.reloadT = 0; dm.place = 0; dm.shots.length = 0; dmVehReset(); dmGushes.length = 0; for (const m of dmPool) m.visible = false; clearDrops(); clearBulletHoles(); dmShowGun();
+  dm.fog = dmFogPlan(dm.seed); dm.F = dmFogNow(0); dm.opened.clear(); dmClearItems(); dmChests.forEach(c => { c.open = 0; c.claim = null; c.claimT = 0; }); dm.slots = [null, null]; dm.cur = 0; dm.reloadT = 0; dm.hold = false; dm.openK = 0; for (const f of dmFallen) f.m.removeFromParent(); dmFallen.length = 0; dm.place = 0; dm.shots.length = 0; dmVehReset(); dmGushes.length = 0; for (const m of dmPool) m.visible = false; clearDrops(); clearBulletHoles(); dmShowGun();
   redVeil.material.opacity = 0; const me = dm.me; resetBody(); camera.getWorldPosition(headPos); const x = me ? me.pos.x : DMX + 8, z = me ? me.pos.z : DMZ + 8; rig.position.x += x - headPos.x; rig.position.z += z - headPos.z; rig.position.y = me ? me.pos.y : dmLand(x, z);
   if (renderer.xr.isPresenting) turnRigToward(new THREE.Vector3(DMX, 0, DMZ)); else { yaw = Math.atan2(x - DMX, z - DMZ); pitch = -0.45; } dm.lodAt.x = dm.sunAt.x = dm.grassAt.x = dm.boxAt.x = 1e9;
   if (!me) showMessage('A match is going.\nWalk around and watch, you join the next one!', 5, '#ffd040');
@@ -15058,9 +15058,9 @@ function dmDrawPanel() {
   g.fillStyle = 'rgba(10,10,14,0.95)'; g.fillRect(0, 384, 384, 128); const cnt = dmCount(), my = me?.team ?? 0, ve = me?.veh, hp = me && !me.out ? Math.ceil(me.hp) : 0, s = Math.ceil(F.left), h = dmHeld(); g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   g.fillStyle = '#3a1414'; g.fillRect(12, 394, 230, 26); g.fillStyle = hp > 25 ? '#3ad05a' : '#f04a3a'; g.fillRect(12, 394, 230 * hp / DM_HP, 26); g.fillStyle = '#fff'; g.font = 'bold 21px sans-serif'; g.fillText(me && !me.out ? `HP ${hp}` : 'OUT', 20, 414); g.textAlign = 'right'; g.fillStyle = '#ffd25a'; g.font = 'bold 26px sans-serif'; g.fillText(`${cnt[my]} v ${cnt[1 - my]}`, 374, 416); g.textAlign = 'left';
   if (ve) { g.fillStyle = '#ffd25a'; g.font = 'bold 24px sans-serif'; g.fillText(`${ve.K.name} ${Math.ceil(ve.hp / ve.K.hp * 100)}%`, 12, 450, 230); g.textAlign = 'right'; g.fillStyle = '#fff'; g.fillText(ve.kind === 'tank' ? (ve.cd > 0 ? 'LOADING' : 'READY') : ve.re > 0 ? `LOADING ${Math.ceil(ve.re)}` : `${ve.clip} missiles`, 374, 450); g.textAlign = 'left'; } else {
-  g.fillStyle = h ? dmCss(DM_RARE[DM_GUNS[h.id][1]][1]) : '#aaa'; g.font = 'bold 24px sans-serif'; g.fillText(h ? dmGunName(h.id) : 'NO GUN: open a chest', 12, 450, 250); if (h) { g.textAlign = 'right'; g.fillStyle = '#fff'; g.fillText(dm.reloadT > 0 ? 'RELOAD' : `${h.ammo}/${GUNS[h.id].mag}`, 374, 450); g.textAlign = 'left'; } }
+  g.fillStyle = h ? dmCss(DM_RARE[DM_GUNS[h.id][1]][1]) : '#aaa'; g.font = 'bold 24px sans-serif'; g.fillText(h ? dmGunName(h.id) : 'NO GUN: open a chest', 12, 450, 250); if (h) { g.textAlign = 'right'; g.fillStyle = '#fff'; g.fillText(dm.reloadT > 0 ? 'RELOAD' : h.ammo <= 0 ? 'EMPTY' : `${h.ammo}/${GUNS[h.id].mag}`, 374, 450); g.textAlign = 'left'; } }
   g.fillStyle = '#d8c890'; g.font = '21px sans-serif'; g.fillText(dm.phase === 'ready' ? `Starts in ${Math.ceil(-dm.clock)}` : dm.phase === 'won' ? 'Match over' : !F.left ? 'Fog everywhere' : F.moving ? `Fog moving ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `Fog moves in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 12, 480); g.textAlign = 'right'; g.fillStyle = '#ddd'; g.fillText(`kills ${me ? me.kills : 0}`, 374, 480); g.textAlign = 'left';
-  g.fillStyle = '#8a8a92'; g.font = '16px sans-serif'; g.fillText(renderer.xr.isPresenting ? (dm.leaveT > 0 ? 'leaving...' : ve ? 'A: get out · hold X: lobby' : 'hold X: lobby · A: other gun · B: reload') : ve ? 'E: get out · P: lobby' : 'P: lobby · Q: other gun · R: reload · E: open/take', 12, 503, 362); tex.needsUpdate = true;
+  g.fillStyle = '#8a8a92'; g.font = '16px sans-serif'; g.fillText(renderer.xr.isPresenting ? (dm.leaveT > 0 ? 'leaving...' : ve ? 'A: get out · hold X: lobby' : 'hold X: lobby · A: other gun · B: drop mag') : ve ? 'E: get out · P: lobby' : 'P: lobby · Q: other gun · R: reload · E: open/take', 12, 503, 362); tex.needsUpdate = true;
 }
 
 // ----- every frame -----
@@ -15118,7 +15118,7 @@ function updateDeathmatch(dt) {
   const me = dm.me, alive = me && !me.out && dm.phase === 'fight', R = controllers.right?.userData.source?.gamepad, L = controllers.left?.userData.source?.gamepad; dm.fireCd -= dt; dm.sndT -= dt; dm.fullT = (dm.fullT || 0) - dt;
   if (alive && !me.glide && !me.veh) {
     if (inVR) for (const sd of ['left', 'right']) { const p = paws[sd].position; if (!paws[sd].visible) continue; for (const c of dmChests) if (!c.open && Math.abs(p.x - c.x) < 0.55 && Math.abs(p.z - c.z) < 0.55 && p.y > c.y - 0.1 && p.y < c.y + 0.75) { dmTryOpen(c.i); controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.7, 80); }
-      const g = !!controllers[sd]?.userData.source?.gamepad?.buttons[1]?.pressed, just = g && !dm.grip[sd]; dm.grip[sd] = g; if (just) { let b = null, bd = 0.5; for (const it of dm.items.values()) { const d = Math.hypot(it.x - p.x, it.y - p.y, it.z - p.z); if (d < bd && it.t > 0.4) { bd = d; b = it; } } if (b) dmTake(b); else if (dm.nearV) dmGetIn(dm.nearV); } }
+      const g = !!controllers[sd]?.userData.source?.gamepad?.buttons[1]?.pressed, just = g && !dm.grip[sd]; dm.grip[sd] = g; if (sd === 'left' && dmHandGrab(just)) continue; if (just && !(sd === 'left' && dm.hold)) { let b = null, bd = 0.5; for (const it of dm.items.values()) { const d = Math.hypot(it.x - p.x, it.y - p.y, it.z - p.z); if (d < bd && it.t > 0.4) { bd = d; b = it; } } if (b) dmTake(b); else if (dm.nearV) dmGetIn(dm.nearV); } }
     const it = dm.near; if (it && it.t > 0.6 && Math.hypot(it.x - headPos.x, it.z - headPos.z) < 0.95 && (it.kind === 'med' ? me.hp < DM_HP : !dm.slots[0] || !dm.slots[1])) dmTake(it);
   }
   const h = dmHeld(); if (dm.reloadT > 0 && h) { const RT = GUNS[h.id].reload, f0 = 1 - dm.reloadT / RT; dm.reloadT -= dt; if (dm.gun) reloadSounds(dm.gun[inVR ? 0 : 1], f0, Math.min(1, 1 - dm.reloadT / RT)); if (dm.reloadT <= 0) h.ammo = GUNS[h.id].mag; }
@@ -15126,6 +15126,7 @@ function updateDeathmatch(dt) {
     if (L?.buttons[4]?.pressed) { dm.leaveT += dt; if (dm.leaveT > 1.5) { dm.leaveT = 0; play(chimeBuf, 0.8, 0.6); enterLobby('Back in the lobby'); return; } } else dm.leaveT = 0; }
   else if (alive && deskFireHeld && (me.veh || h && GUNS[h.id].auto)) dmShoot();
   if (dm.gun && h) { const [a, b] = dm.gun, rf = dm.reloadT > 0 ? 1 - dm.reloadT / GUNS[h.id].reload : -1; a.visible = inVR && !me?.veh; b.visible = !inVR && !me?.veh; updateGunParts(inVR ? a : b, dt, h.ammo, rf, true); }
+  dmAmmoTick(dt, inVR, alive);
   if (!inVR) { const z = deskZoom && me?.veh ? 32 : deskZoom && h ? GUNS[h.id].zoom || 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
   // effects
   fxFloor = dmGround(headPos.x, headPos.z, rig.position.y + 0.1); updateCasings(dt); updateGunSmoke(dt); dmUpdateGushes(dt); if (gunLightT > 0) { gunLightT -= dt; gunLight.intensity *= Math.max(0, 1 - dt * 30); if (gunLightT <= 0) gunLight.intensity = 0; }
@@ -15135,7 +15136,7 @@ function updateDeathmatch(dt) {
   dmCloud.position.set(F.x, 45, F.z); dmCloud.scale.set(Math.max(0.1, F.r), 110, Math.max(0.1, F.r)); dmCloud.visible = F.r < 180;
   dmDraw(dt, t); dmDrawLoot(dt, t);
   if (dmNetOn()) { dm.shotT -= dt; if (dm.shotT <= 0 && dm.shots.length) { dm.shotT = 0.1; netSend({ t: 'ev', k: 'dm', a: 'sh', s: dm.shots }); dm.shots = []; } } else dm.shots.length = 0;
-  wristHud.visible = false; if (dmPanel.mesh.parent !== paws.left) paws.left.add(dmPanel.mesh); dmPanel.mesh.visible = inVR; dmPanel.c.style.display = inVR ? 'none' : 'block'; dm.hudT -= dt; if (dm.hudT <= 0) { dm.hudT = 0.2; dmDrawPanel(); }
+  wristHud.visible = false; if (dmPanel.mesh.parent !== paws.left) paws.left.add(dmPanel.mesh); dmPanel.mesh.visible = inVR && !dm.hold; dmPanel.c.style.display = inVR ? 'none' : 'block'; dm.hudT -= dt; if (dm.hudT <= 0) { dm.hudT = 0.2; dmDrawPanel(); }
   desktopHud.textContent = me && !me.out && me.veh ? (me.veh.kind === 'tank' ? 'TANK: WASD drive · look to aim · click shoot · right-click zoom · E get out · P lobby' : 'HELICOPTER: WASD fly · Space up · Shift down · click missiles · E jump out · P lobby') : me && !me.out ? 'WASD move · Shift run · Space jump · click shoot · right-click zoom · E get in / open chest / take gun · Q other gun · R reload · P lobby' : 'You are out: walk around and watch · Enter = new match · P = lobby';
 }
 function dmAgain() { if (!dm.me?.out && dm.phase !== 'won') return; if (dmHost() && !dmOthers() && dm.phase !== 'ready') dmNewRound(); else if (dmOthers()) showMessage('Other players are still fighting.\nThe next match starts by itself', 2.5, '#ffd040'); }
@@ -15198,7 +15199,7 @@ function dmNet(m) {
   else if (m.a === 'drop' && Array.isArray(m.l)) for (const q of m.l.slice(0, 3)) { if (Array.isArray(q) && ok(q[0]) && (q[1] === 'med' || DM_GUNS[q[2]]) && q.slice(3, 6).every(ok) && dm.items.size < 400) dmPutItem(q[0], q[1] === 'med' ? 'med' : 'gun', q[2], q[3], q[4], q[5], null); }
   else if (m.a === 'hit' && dmHost() && by && DM_GUNS[m.g]) { const v = dm.f.find(f => f.id === m.v), n = Math.max(0, Math.min(GUNS[m.g].pellets, m.n | 0)), hd = Math.max(0, Math.min(n, m.hd | 0)); if (v && v.team !== by.team && !v.out && !v.veh && n) { if (!v.me) dmGush(v, new THREE.Vector3(v.pos.x, v.top - 0.35, v.pos.z), new THREE.Vector3(v.pos.x - by.pos.x, 0, v.pos.z - by.pos.z).normalize(), DM_GUNS[m.g][0] * (n + hd)); dmHurt(v, DM_GUNS[m.g][0] * (n + hd), by, hd > 0); } }
 }
-queueMicrotask(() => Object.assign(window.__game, { dm, dmMakeGun, dmBladeN: () => dmBlade.count, dmV, dmShots, dmSit, dmUnsit, dmGetIn, dmGetOut, dmTrigger, dmHurtVeh, dmBang, dmFire, dmCount, dmTankPath, startDeathmatch, dmNewRound, updateDeathmatch, dmChests, dmStairs, dmHouses, dmTrees, dmPlaces: DM_PLACES, dmLand, dmGround, dmRay, dmHit, dmPath, dmBoxesNear, dmNavOf: () => dmNav, dmOpen, dmGive, dmShoot, dmHurt, dmGush, dmGo, dmState, dmLeft, DM_GUNS, DMX, DMZ, dmRoot, setLook(y, p) { yaw = y; pitch = p; } }));   // deathmatch test hooks
+queueMicrotask(() => Object.assign(window.__game, { dm, dmSideP, dmFeedAt, dmAmmoOf, dmFallen, dmMakeGun, dmBladeN: () => dmBlade.count, dmV, dmShots, dmSit, dmUnsit, dmGetIn, dmGetOut, dmTrigger, dmHurtVeh, dmBang, dmFire, dmCount, dmTankPath, startDeathmatch, dmNewRound, updateDeathmatch, dmChests, dmStairs, dmHouses, dmTrees, dmPlaces: DM_PLACES, dmLand, dmGround, dmRay, dmHit, dmPath, dmBoxesNear, dmNavOf: () => dmNav, dmOpen, dmGive, dmShoot, dmHurt, dmGush, dmGo, dmState, dmLeft, DM_GUNS, DMX, DMZ, dmRoot, setLook(y, p) { yaw = y; pitch = p; } }));   // deathmatch test hooks
 
 
 // ----- fire ("make the fire more realistic"): each fire is a clump of flame tongues that lick, tear off and burn out at the tips, with embers flying
@@ -15328,6 +15329,69 @@ function dmGrassMove() {
     if (d2 < 118) for (let k = 0; k < 8 && a < 1700; k++) { if (h(i, j, k) > thick) continue; const x = i + h(i, j, k + 20), z = j + h(i, j, k + 40), s = 0.7 + h(i, j, k + 60) * 0.7; put(dmBlade, a++, x, z, h(i, j, k + 80) * 6.28, s, s * (0.5 + 0.7 * D)); }
     if (d2 > 12) for (let k = 0; k < 3 && b < 2600; k++) { if (h(i, j, k) > thick) continue; const x = i + h(i, j, k + 20), z = j + h(i, j, k + 40), s = 0.75 + h(i, j, k + 60) * 0.6; put(dmTuft, b++, x, z, h(i, j, k + 80) * 6.28, s, s * (0.5 + 0.6 * D)); } }
   dmBlade.count = a; dmTuft.count = b; dmBlade.instanceMatrix.needsUpdate = dmTuft.instanceMatrix.needsUpdate = true;
+}
+
+// ----- reloading by hand ("you run out of bullets and you reload with bullets or mags that appear on your side depending on what gun you have, and you
+// put it in and it shoots again") -----
+// In VR: the empty mag falls out by itself. A new one waits in a pouch on your left side: squeeze the grip to take it, hold it to the gun and it clicks in.
+// The shotgun takes 3 shells at a time, the double barrel 2, the revolvers a ring of 6. B throws a half full mag out. You never run out of spare ones.
+// On a computer: R, and a new mag comes up from your side by itself.
+const DM_SHELLS = { shotgun: 3, dbarrel: 2, revolver: 6, goldmag: 6 }, dmAmmoCache = {}, dmFallen = [];
+let dmPouch = null, dmSideYaw = null; const dmSideP = new THREE.Vector3(), dmSlot = new THREE.Vector3(), _aQ = new THREE.Quaternion(), _aQ2 = new THREE.Quaternion(), _aV = new THREE.Vector3();
+const dmFeed = (id) => id === 'shotgun' ? 'port' : id === 'dbarrel' ? 'break' : DM_SHELLS[id] ? 'cyl' : 'mag';
+function dmAmmoMake(id) {                  // what goes into this gun, with its middle at 0,0,0. c = where that middle sits in the gun's own mag
+  const g = new THREE.Group(), M = dmGunMats(), kind = dmFeed(id), P = dmGunOf(id)[0].userData.parts, box = new THREE.Box3(), c = new THREE.Vector3();
+  if (kind === 'mag') { P.mag.children.forEach(o => { if (!o.isMesh) return; const m = new THREE.Mesh(o.geometry, o.material); m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale); g.add(m); o.geometry.computeBoundingBox(); m.updateMatrix(); box.union(o.geometry.boundingBox.clone().applyMatrix4(m.matrix)); }); box.getCenter(c); for (const m of g.children) m.position.sub(c); }
+  else { const brass = [], hull = [], n = DM_SHELLS[id], put = (l, geo) => { const q = geo.toNonIndexed(); dmGunWearOf(q, new THREE.Vector3(9, 9, 9)); l.push(q); }, cy = (r0, r1, z0, z1, x, y, s = 14) => new THREE.CylinderGeometry(r0, r1, z1 - z0, s).rotateX(-Math.PI / 2).translate(x, y, (z0 + z1) / 2);       // the tip points forward (-z)
+    if (kind === 'cyl') { for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283 + 0.52, x = Math.cos(a) * 0.0115, y = Math.sin(a) * 0.0115; put(brass, cy(0.0048, 0.005, -0.012, 0.014, x, y, 10)); put(brass, cy(0.0015, 0.0046, -0.021, -0.012, x, y, 10)); } put(hull, cy(0.0195, 0.0195, 0.014, 0.022, 0, 0, 20)); put(hull, cy(0.009, 0.009, 0.022, 0.038, 0, 0, 12)); }
+    else for (let k = 0; k < n; k++) { const x = (k - (n - 1) / 2) * 0.0235, y = k % 2 ? 0.006 : 0; put(brass, cy(0.0106, 0.0114, 0.018, 0.034, x, y)); put(hull, cy(0.0102, 0.0104, -0.034, 0.018, x, y)); }
+    g.add(new THREE.Mesh(mergeGeometries(brass), M.get(gBrass)), new THREE.Mesh(mergeGeometries(hull), kind === 'cyl' ? M.get(gSteel) : (dmGunSee.hull ||= new THREE.MeshStandardMaterial({ color: 0x5c1812, roughness: 0.55 })))); }
+  g.visible = false; dmRoot.add(g); return { g, c, kind, big: kind === 'mag' && (id === 'lmg' || id === 'minigun' || id === 'autoshot') };
+}
+const dmAmmoOf = (id) => dmAmmoCache[id] ||= dmAmmoMake(id);
+function dmFeedAt(gm, A, out) {            // where on the gun it has to go
+  const P = gm.userData.parts; gm.updateWorldMatrix(true, true); if (A.kind === 'mag') { const r = P.mag.userData.rest; return P.mag.parent.localToWorld(out.copy(A.c).applyEuler(r.r).add(r.p)); } if (A.kind === 'cyl') return P.cyl.getWorldPosition(out); if (A.kind === 'break') return P.barrels.getWorldPosition(out); return gm.localToWorld(out.copy(gm.userData.eject.position).setX(0).setY(gm.userData.eject.position.y - 0.03));
+}
+function dmFall(id, gm) {                  // the old mag falls to the ground
+  const A = dmAmmoOf(id); if (A.kind !== 'mag') return; const m = A.g.clone(); m.visible = true; dmFeedAt(gm, A, m.position); gm.getWorldQuaternion(m.quaternion); dmRoot.add(m); dmFallen.push({ m, v: new THREE.Vector3(body.vel.x * 0.6, -0.6, body.vel.z * 0.6), w: (Math.random() - 0.5) * 7, t: 7 }); if (dmFallen.length > 6) dmFallen.shift().m.removeFromParent();
+}
+function dmOpenGun(h, gm) {                // old mag out, cylinder or barrels open
+  if (!h || h.out || dmFeed(h.id) === 'port') return; h.out = true; const k = dmFeed(h.id); if (k === 'mag') { dmFall(h.id, gm); play(RELOAD_BUF.magOut, 0.8, 0.95 + Math.random() * 0.1); } else { play(clackBuf, 0.7, 0.75); ejectCasing(gm, GUNS[h.id].mag); } h.ammo = 0;
+}
+function dmLetGo() { if (dm.hold) { dm.hold = false; play(clackBuf, 0.25, 1.5); } }
+function dmPutIn(h, gm) {
+  const k = dmFeed(h.id), max = GUNS[h.id].mag, was = h.ammo; dm.hold = false; h.out = false; h.ammo = k === 'port' ? Math.min(max, h.ammo + DM_SHELLS[h.id]) : max; dm.fireCd = 0.38; dm.sideT = 0.35; dmHintOff();
+  if (k === 'port') { for (let i = 0; i < h.ammo - was; i++) dm.clicks.push([i * 0.09, RELOAD_BUF.shellIn, 0.8]); if (!was) dm.clicks.push([0.3, pumpBuf, 0.7]); } else if (k === 'mag') dm.clicks.push([0, RELOAD_BUF.magIn, 0.95], [0.2, rackBuf, 0.8]); else dm.clicks.push([0, RELOAD_BUF.shellIn, 0.9], [0.05, RELOAD_BUF.shellIn, 0.8], [0.24, clackBuf, 0.9]);
+  for (const s of ['left', 'right']) controllers[s]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.9, 70); dm.told = Math.max(dm.told || 0, 1);
+}
+function dmHint(vr) {                      // "you're empty", with how to fix it
+  const h = dmHeld(); if (!h || (dm.hintT || 0) > performance.now()) return; dm.hintT = performance.now() + 3500; const w = { mag: 'a new mag', port: '3 shells', break: '2 shells', cyl: '6 bullets' }[dmFeed(h.id)];
+  showMessage(vr ? `OUT OF BULLETS!\nGrab ${w} from your left side\nand put ${dmFeed(h.id) === 'mag' ? 'it' : 'them'} in the gun` : 'OUT OF BULLETS!\nPress R to put in ' + w, 2.4, '#ffd040');
+}
+function dmHintOff() { if (/^OUT OF BULLETS/.test(document.getElementById('msg').textContent)) msgTimer = Math.min(msgTimer, 0.01); }
+function dmHandGrab(just) {                // left grip: true if it took ammo (then it does nothing else)
+  const h = dmHeld(); if (!just || !h || dm.hold || !dm.sideOn || paws.left.position.distanceTo(dmSideP) > 0.24) return false; dm.hold = true; dmHintOff(); if (dm.gun && dmFeed(h.id) !== 'port') dmOpenGun(h, dm.gun[0]); play(RELOAD_BUF.magOut, 0.45, 1.3); controllers.left?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 50); return true;
+}
+function dmAmmoTick(dt, inVR, alive) {
+  dm.clicks ||= []; for (let i = dm.clicks.length - 1; i >= 0; i--) { const c = dm.clicks[i]; if ((c[0] -= dt) <= 0) { play(c[1], c[2], 0.95 + Math.random() * 0.1); dm.clicks.splice(i, 1); } }
+  for (let i = dmFallen.length - 1; i >= 0; i--) { const f = dmFallen[i], p = f.m.position; f.t -= dt; if (f.t <= 0) { f.m.removeFromParent(); dmFallen.splice(i, 1); continue; } if (f.rest) continue; f.v.y -= 12 * dt; p.addScaledVector(f.v, dt); f.m.rotateX(f.w * dt); const g = dmGround(p.x, p.z, p.y + 0.3) + 0.015; if (p.y < g) { p.y = g; if (f.v.y < -1.2) { playAt(clackBuf, p.clone(), 0.5, 0.7); f.v.multiplyScalar(0.3); f.v.y = 0.9; } else { f.rest = true; f.m.rotation.set(0, f.m.rotation.y, Math.PI / 2); } } }
+  const h = dmHeld(), gm = dm.gun?.[inVR ? 0 : 1]; for (const [id, A] of Object.entries(dmAmmoCache)) if (!h || id !== h.id) A.g.visible = false;
+  dm.sideT = (dm.sideT || 0) - dt; const ok = alive && h && gm && !dm.me.veh; if (dmPouch) dmPouch.visible = false; if (!ok) { dm.hold = dm.sideOn = false; dm.openK = 0; if (h) dmAmmoOf(h.id).g.visible = false; return; }
+  const A = dmAmmoOf(h.id), P = gm.userData.parts, G = GUNS[h.id]; A.g.scale.setScalar(1);
+  if (!inVR) {                             // computer: it flies up from your side while the gun reloads
+    const f = dm.reloadT > 0 ? 1 - dm.reloadT / G.reload : -1; dm.hold = dm.sideOn = false; h.out = false; A.g.visible = f > 0.2 && f < 0.62; if (A.g.visible) { const k = ease((f - 0.2) / 0.42); dmFeedAt(gm, A, dmSlot); camera.localToWorld(A.g.position.set(-0.3, -0.42, -0.4)).lerp(dmSlot, k); gm.getWorldQuaternion(A.g.quaternion); if (P.mag) P.mag.visible = false; } return;
+  }
+  if (h.ammo <= 0 && !h.out && A.kind !== 'port') { dm.outT2 = (dm.outT2 || 0) + dt; if (dm.outT2 > 0.22) { dm.outT2 = 0; dmOpenGun(h, gm); dmHint(true); } } else dm.outT2 = 0; if (h.ammo <= 0 && A.kind === 'port' && !dm.hold && !h.said) { h.said = true; dmHint(true); } if (h.ammo > 0) h.said = false;
+  // your left side: it turns with your body, not with every look down at it
+  camera.getWorldDirection(_aV); const up = Math.abs(_aV.y) > 0.92, y = Math.atan2(_aV.x, _aV.z); if (dmSideYaw === null) dmSideYaw = y; if (!up) { const d = dmAng(y - dmSideYaw), m = 0.75; if (Math.abs(d) > m) dmSideYaw += d - Math.sign(d) * m; else dmSideYaw += d * Math.min(1, dt * 0.8); }
+  const s = Math.sin(dmSideYaw), c = Math.cos(dmSideYaw); dmSideP.set(headPos.x + c * 0.3 + s * 0.2, Math.max(headPos.y - 0.44, rig.position.y + 0.22), headPos.z - s * 0.3 + c * 0.2); dm.sideOn = h.ammo < G.mag && dm.sideT <= 0;
+  const L = controllers.left?.userData.source?.gamepad; if (dm.hold && !L?.buttons[1]?.pressed) dmLetGo(); A.g.visible = dm.sideOn;
+  if (dm.hold) { dmFeedAt(gm, A, dmSlot); const p = paws.left.position, d = p.distanceTo(dmSlot), k = Math.max(0, Math.min(1, (0.34 - d) / 0.2)); paws.left.getWorldQuaternion(_aQ); A.g.position.set(0.012, A.big ? 0.1 : A.kind === 'mag' ? 0.055 : 0.036, -0.05).applyQuaternion(_aQ).add(p).lerp(dmSlot, k * k * 0.75); gm.getWorldQuaternion(_aQ2); A.g.quaternion.copy(_aQ).slerp(_aQ2, k); if (Math.min(d, A.g.position.distanceTo(dmSlot) * 1.3) < (A.big ? 0.19 : 0.145)) { A.g.visible = false; dmPutIn(h, gm); } }
+  else if (dm.sideOn) { const bob = h.ammo <= 0 ? Math.sin(performance.now() * 0.006) * 0.012 : 0; A.g.position.copy(dmSideP).y += (A.big ? 0 : 0.035) + bob; A.g.quaternion.setFromAxisAngle(_pbUpV, dmSideYaw + Math.PI);
+    if (!A.big) { if (!dmPouch) { const M = dmGunMats(), q = [new THREE.BoxGeometry(0.085, 0.09, 0.004).translate(0, 0, 0.026), new THREE.BoxGeometry(0.085, 0.11, 0.004).translate(0, 0.01, -0.026), new THREE.BoxGeometry(0.004, 0.09, 0.052).translate(0.042, 0, 0), new THREE.BoxGeometry(0.004, 0.09, 0.052).translate(-0.042, 0, 0), new THREE.BoxGeometry(0.085, 0.004, 0.052).translate(0, -0.044, 0), new THREE.BoxGeometry(0.018, 0.1, 0.006).translate(0, 0.002, 0.029)]; const g = mergeGeometries(q); dmGunWearOf(g, _aV.set(9, 9, 9)); dmPouch = new THREE.Mesh(g, dmGunSee.sling); dmRoot.add(dmPouch); } dmPouch.visible = true; dmPouch.position.copy(dmSideP).y -= 0.045; dmPouch.quaternion.copy(A.g.quaternion); } }
+  if (dm.sideOn && !dm.hold) { const near = paws.left.position.distanceTo(dmSideP) < 0.24; A.g.scale.setScalar(near ? 1.18 : 1); if (near && !dm.sideNear) L?.hapticActuators?.[0]?.pulse?.(0.25, 25); dm.sideNear = near; }
+  // the gun itself: no mag in it, or its cylinder or barrels hang open
+  dm.openK = Math.max(0, Math.min(1, (dm.openK || 0) + (h.out ? 1 : -1) * dt * 7)); const o = ease(dm.openK); if (P.mag && h.out) P.mag.visible = false; if (P.cyl) { const r = P.cyl.userData.rest; P.cyl.position.x = r.p.x - o * 0.028; P.cyl.position.y = r.p.y - o * 0.01; } if (P.barrels) P.barrels.rotation.x = -0.62 * o;
 }
 
 // ----- tanks and helicopters (Andrew: "on each team add 2 working tanks and 1 working helicopter that shoots missiles") -----
