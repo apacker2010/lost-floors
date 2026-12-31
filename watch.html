@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lost Floors – camera stream</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  form { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #0c0b05; text-align: center; }
+  h1 { margin: 0; color: #e8d77a; letter-spacing: 4px; font-size: 34px; } p { margin: 0 20px; max-width: 520px; color: #cfc8a0; line-height: 1.5; }
+  input { width: 260px; padding: 12px; font: bold 34px ui-monospace, monospace; letter-spacing: 6px; text-align: center; text-transform: uppercase; color: #fff; background: #000; border: 2px solid #e8d77a; border-radius: 10px; }
+  button { padding: 14px 44px; font: bold 20px system-ui, sans-serif; color: #e8d77a; background: #2a2508; border: 2px solid #e8d77a; border-radius: 10px; cursor: pointer; }
+  #say { min-height: 1.5em; color: #ffd040; } .live form { display: none; } .live { cursor: none; }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline></video>
+<form id="f">
+  <h1>LOST FLOORS CAMERA</h1>
+  <p>In the game, take the camera and touch STREAM, then COMPUTER. Type the code it shows here.</p>
+  <input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Stream code" autofocus>
+  <button>WATCH</button>
+  <p id="say" role="status"></p>
+  <p>To go live: add this window to OBS (Window Capture) and stream from OBS to Twitch, YouTube or TikTok. Press F11 for full screen.</p>
+</form>
+<script type="module">
+const q = new URLSearchParams(location.search), NET_URL = q.get('server') || 'wss://lost-floors-server.onrender.com';
+const $ = (id) => document.getElementById(id), say = (t) => { $('say').textContent = t; };
+let ws = null, pc = null, live = false;
+function stop(text) { live = false; document.body.classList.remove('live'); pc?.close(); pc = null; const w = ws; ws = null; w?.close(); $('v').srcObject = null; say(text); }
+$('f').addEventListener('submit', (e) => {
+  e.preventDefault(); const code = $('code').value.trim().toUpperCase(); if (code.length !== 6) { say('The code has 6 letters and numbers.'); return; }
+  stop('Connecting... (the server can take a minute to wake up)');
+  const s = ws = new WebSocket(NET_URL); let opened = false, early = [];
+  const send = (o) => { if (s.readyState === 1) s.send(JSON.stringify(o)); };
+  s.onopen = () => { opened = true; send({ t: 'cam-watch', code }); say('Looking for your camera...'); };
+  s.onclose = () => { if (ws === s && !live) stop(opened ? 'Lost the connection. Try again.' : 'The stream server is not running.'); };
+  s.onmessage = async (ev) => {
+    if (ws !== s) return; const m = JSON.parse(ev.data);
+    if (m.t === 'cam-none') return stop(m.full ? 'Too many people are watching that camera.' : 'No camera has that code. Check it and try again.');
+    if (m.t === 'cam-end') return stop('The stream has ended.');
+    if (m.t !== 'cam-sig') return;
+    if (m.sdp) {
+      pc?.close(); const p = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      p.onicecandidate = (c) => { if (c.candidate) send({ t: 'cam-sig', ice: c.candidate }); };
+      p.ontrack = (t) => { if ($('v').srcObject !== t.streams[0]) $('v').srcObject = t.streams[0]; $('v').play().catch(() => {}); };
+      p.onconnectionstatechange = () => { if (pc !== p) return; if (p.connectionState === 'connected') { live = true; document.body.classList.add('live'); } if (p.connectionState === 'failed') stop('Could not reach the headset. Put both on the same Wi-Fi and try again.'); };
+      await p.setRemoteDescription(m.sdp); await p.setLocalDescription(await p.createAnswer()); send({ t: 'cam-sig', sdp: p.localDescription });
+      for (const i of early) await p.addIceCandidate(i).catch(() => {}); early = [];
+    }
+    if (m.ice) { if (pc?.remoteDescription) await pc.addIceCandidate(m.ice).catch(() => {}); else early.push(m.ice); }
+  };
+});
+if (q.get('code')) { $('code').value = q.get('code'); }
+</script>
+</body>
+</html>

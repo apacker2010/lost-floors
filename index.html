@@ -21,13 +21,24 @@
   #fade { position: fixed; inset: 0; background: #600; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .3s; }
   #vrbtn { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 10; padding: 18px 44px; font-size: 22px;
     font-weight: bold; border: 2px solid #e8d77a; border-radius: 12px; background: #2a2508; color: #e8d77a; cursor: pointer; }
+  #camside { position: fixed; left: 12px; top: 12px; z-index: 11; width: min(400px, calc(100vw - 180px)); max-height: 70vh; overflow: auto; font-size: 14px; }
+  #camside.away { display: none; }
+  #clips, #livebox { margin-bottom: 8px; padding: 12px 14px; border: 1px solid #5a5230; border-radius: 12px; background: #14120aee; }
+  #clips { display: none; }
+  #clips b, #livebox summary { color: #e8d77a; font-weight: bold; } #livebox summary { cursor: pointer; }
+  #camside p { margin: 6px 0; color: #a59e7c; font-size: 12px; line-height: 1.4; } #livebox label { display: block; margin-top: 10px; }
+  #livebox input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; font-size: 15px; color: #fff; background: #000; border: 1px solid #e8d77a; border-radius: 7px; }
+  #clips .clip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } #clips .clip span { flex: 1 1 130px; }
+  #camside button { padding: 8px 10px; font-weight: bold; color: #e8d77a; background: #2a2508; border: 1px solid #e8d77a; border-radius: 7px; cursor: pointer; }
+  #clips video { width: 100%; border-radius: 8px; }
   #xrinfo { position: fixed; left: 0; right: 0; bottom: 4px; z-index: 10; text-align: center; font-size: 12px; color: #8f896a; pointer-events: none; }
 </style>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
-  "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+  "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js",
+  "mp4-muxer": "https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs"
 } }
 </script>
 </head>
@@ -2978,8 +2989,8 @@ for (let i = 0; i < 2; i++) {
     for (const h of ['left', 'right']) if (controllers[h] === grip) controllers[h] = null;
   });
   const side = () => grip.userData.source?.handedness === 'left' ? 'left' : 'right';
-  grip.addEventListener('squeezestart', () => { if (state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); if (state === 'chess') chGrab(side(), false); });
-  grip.addEventListener('squeezeend', () => { if (state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); if (state === 'chess') chRelease(side()); });
+  grip.addEventListener('squeezestart', () => { if (camGrip(side())) return; if (state === 'huntover') huntRip(side()); if (state === 'gym') gymGrab(side()); if (state === 'sandbox') sbGrab(side()); if (state === 'mine') mineGrab(side()); if (state === 'chess') chGrab(side(), false); });
+  grip.addEventListener('squeezeend', () => { camGripEnd(side()); if (state === 'huntover') huntRipRelease(side()); if (state === 'gym') gymRelease(side()); if (state === 'sandbox') sbRelease(side()); if (state === 'mine') mineRelease(side()); if (state === 'chess') chRelease(side()); });
   grip.addEventListener('selectend', () => { if (state === 'hunt') huntTriggerUp(side()); if (state === 'gym') gymRelease(side()); if (state === 'chess') chRelease(side()); });
   grip.addEventListener('selectstart', () => {
     if (state === 'gym') gymGrab(side());
@@ -8085,6 +8096,18 @@ function pawTouching(mesh, w, h, sd) {
   _csp.copy(paws[sd].position); mesh.worldToLocal(_csp);
   return Math.abs(_csp.z) < 0.05 && Math.abs(_csp.x) < w / 2 && Math.abs(_csp.y) < h / 2 ? _csp : null;
 }
+// put your own gopher where you are (for the mirrors and the recording camera)
+function poseSelfAv() {
+  const av = cshop.selfAv; camera.getWorldPosition(headPos);
+  if (cshop.avFur !== profile.fur) { refur(av.group, profile.fur); cshop.avFur = profile.fur; }
+  camera.getWorldDirection(tmpV); const yw = Math.atan2(tmpV.x, tmpV.z), pt = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
+  av.group.position.set(headPos.x - Math.sin(yw) * 0.06, rig.position.y, headPos.z - Math.cos(yw) * 0.06); av.group.rotation.y = yw;
+  av.head.rotation.x = -pt * 0.6;
+  for (const [sd, arm] of [['left', av.armR], ['right', av.armL]]) {
+    if (paws[sd].visible) reachArm(av.group, arm, paws[sd]);
+    else if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); }
+  }
+}
 function updateShop(dt, t) {
   if (!cshop.built) return;
   const inLobby = state === 'lobby';
@@ -8101,16 +8124,7 @@ function updateShop(dt, t) {
   for (const m of cshop.mirrors) if (m.refl) { m.refl.visible = m === best; m.back.visible = m !== best; }
   // your gopher for the mirrors: stands where you are, turns and looks where you look, arms reach your paws
   const av = cshop.selfAv; av.group.visible = !!best;
-  if (cshop.avFur !== profile.fur) { refur(av.group, profile.fur); cshop.avFur = profile.fur; }
-  if (best) {
-    camera.getWorldDirection(tmpV); const yw = Math.atan2(tmpV.x, tmpV.z), pt = Math.asin(Math.max(-1, Math.min(1, tmpV.y)));
-    av.group.position.set(headPos.x - Math.sin(yw) * 0.06, rig.position.y, headPos.z - Math.cos(yw) * 0.06); av.group.rotation.y = yw;
-    av.head.rotation.x = -pt * 0.6;
-    for (const [sd, arm] of [['left', av.armR], ['right', av.armL]]) {
-      if (paws[sd].visible) reachArm(av.group, arm, paws[sd]);
-      else if (arm.userData.reached) { arm.userData.reached = false; arm.scale.set(1, 1, 1); arm.rotation.set(0, 0, arm.position.x < 0 ? -0.88 : 0.88); }
-    }
-  }
+  if (best) poseSelfAv();
   // VR: touch tags and the dressing table with a paw
   cshop.cd -= dt;
   if (!near) return;
@@ -14140,6 +14154,532 @@ function drawGolfWrist(who, dist) {
 
 queueMicrotask(() => Object.assign(window.__game, { gf, startGolf, GF_HOLES, gfLie, gfStep, gfLaunchVel, gfMyShot, gfNewGame, gfPad, gfBotPlan, gfSpeedFor, gfHazards, gfTrees }));   // golf test hooks
 
+// ---------- The recording camera (Andrew, 2026-12-31) ----------
+// A camera on a stand in the lobby, like the ones in other VR games. Grab it with grip and take it into any mode.
+// Let go of it anywhere and it floats there and keeps filming; let go of it near your chest and it hangs there.
+// It records a video with sound that is kept on this device (the YOUR VIDEOS list on the page saves it as a file),
+// and STREAM shows the picture on a computer that opens watch.html and types the code.
+// How it works: a third picture of the scene is drawn 30 times a second (not every frame, to spare the headset), changed to
+// video colours (I420) on the graphics chip, copied back without waiting for it, and packed into an .mp4 by the browser's own encoder.
+const CAM_FPS = 30, CAM_MAX_SECONDS = 600, CAM_STAND = new THREE.Vector3(-20.9, 0, 2.3), CAM_LAYER_SELF = 5, CAM_LAYER_FP = 6;
+const CAM_VIEWS = [['cam', 'CAMERA'], ['selfie', 'SELFIE'], ['eyes', 'MY EYES'], ['follow', 'FOLLOW ME']];
+const CAM_ZOOMS = [['1x', 60], ['WIDE', 90], ['2x', 32]];
+const recCam = {
+  where: 'stand', view: 0, zoom: 0, tall: false, hd: false, mic: false, side: null, pose: null, poseInit: false,     // where: stand | hand | world | chest | desk
+  group: null, body: null, screen: null, strip: null, tally: [], rt: null, packRT: null, pbos: [], due: 0, drawKey: '', wasTouching: { left: false, right: false }, cd: 0, lastState: '',
+  rec: null, busy: false, stream: null, live: null, menu: false, pip: null, monster: null, monsterId: -1, standPos: new THREE.Vector3(),
+};
+const camSize = () => { const a = recCam.hd ? 1920 : 1280, b = recCam.hd ? 1080 : 720; return recCam.tall ? [b, a] : [a, b]; };
+const camOut = () => recCam.where !== 'stand';
+const camLive = () => !!recCam.rec || !!recCam.live?.enc || !!recCam.stream?.peers.size;
+// on your chest the lens would only see your hands, so it films through your eyes there
+const camView = () => { const v = CAM_VIEWS[recCam.view][0]; return recCam.where === 'chest' && (v === 'cam' || v === 'selfie') ? 'eyes' : v; };
+const vcam = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 80); scene.add(vcam);
+
+const CAM_BTNS = [['rec'], ['view'], ['zoom'], ['shape'], ['mic'], ['stream'], ['hd'], ['away']];
+const CAM_SW = 0.32, CAM_SH = 0.18, CAM_PW = 0.32, CAM_PH = 0.14;    // screen and button panel, in metres
+const camScreenMat = new THREE.ShaderMaterial({   // the picture is already in screen colours, so show it as it is, with black bars when it's tall
+  uniforms: { map: { value: null }, on: { value: 0 }, aspect: { value: 16 / 9 }, flip: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D map; uniform float on, aspect, flip;
+    void main(){ vec2 p = vUv - 0.5; if (flip > 0.5) p.x = -p.x; float k = aspect / ${(CAM_SW / CAM_SH).toFixed(5)};
+      if (k < 1.0) p.x /= k; else p.y *= k; p += 0.5;
+      bool inside = p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0;
+      gl_FragColor = vec4(inside && on > 0.5 ? texture2D(map, p).rgb : vec3(0.015), 1.0); }`,
+});
+function buildRecCam() {
+  const std = (color, rough, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const shell = std(0x23262b, 0.55, 0.2), rubber = std(0x0d0e10, 0.85), gold = std(0xc9983a, 0.35, 0.85), glass = new THREE.MeshPhysicalMaterial({ color: 0x0a1020, roughness: 0.05, clearcoat: 1 });
+  const g = recCam.group = new THREE.Group(), b = recCam.body = new THREE.Group(); g.add(b); scene.add(g); g.userData.creature = true;
+  const cyl = (r, h, mat, x, y, z, r2 = r) => { const m = part(new THREE.CylinderGeometry(r, r2, h, 28), mat, x, y, z); m.rotation.x = Math.PI / 2; b.add(m); return m; };
+  b.add(part(new RoundedBoxGeometry(0.36, 0.36, 0.036, 4, 0.016), shell, 0, 0, 0));
+  for (const s of [-1, 1]) {
+    b.add(part(new RoundedBoxGeometry(0.03, 0.26, 0.05, 3, 0.012), rubber, s * 0.186, -0.01, 0));        // side grips
+    b.add(part(new THREE.SphereGeometry(0.03, 16, 10), shell, s * 0.12, 0.19, 0, 1, 1, 0.45), part(new THREE.SphereGeometry(0.018, 14, 8), std(0xd58f86, 0.7), s * 0.12, 0.192, 0.007, 1, 1, 0.5));   // little gopher ears
+  }
+  // the lens, on the far side from the screen
+  cyl(0.074, 0.05, shell, 0, 0.05, -0.04); cyl(0.066, 0.04, rubber, 0, 0.05, -0.075); cyl(0.069, 0.008, gold, 0, 0.05, -0.092);
+  const lens = part(new THREE.SphereGeometry(0.05, 24, 12), glass, 0, 0.05, -0.084, 1, 1, 0.35); b.add(lens);
+  cyl(0.011, 0.012, glass, 0, 0.169, 0.016); cyl(0.014, 0.008, gold, 0, 0.169, 0.014);                      // the little selfie lens above the screen
+  for (const z of [-0.022, 0.02]) { const t = part(new THREE.SphereGeometry(0.009, 12, 8), new THREE.MeshBasicMaterial({ color: 0x300505 }), 0.15, 0.166, z); b.add(t); recCam.tally.push(t); }
+  recCam.screen = new THREE.Mesh(new THREE.PlaneGeometry(CAM_SW, CAM_SH), camScreenMat); recCam.screen.position.set(0, 0.064, 0.0195); b.add(recCam.screen);
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 448; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  recCam.strip = new THREE.Mesh(new THREE.PlaneGeometry(CAM_PW, CAM_PH), new THREE.MeshBasicMaterial({ map: t, fog: false, toneMapped: false })); recCam.strip.userData.canvas = c; recCam.strip.position.set(0, -0.099, 0.0195); b.add(recCam.strip);
+  // its stand in the lobby
+  const s = new THREE.Group(); s.position.copy(CAM_STAND); s.rotation.y = 0.45; lobby.add(s);
+  for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.5, leg = part(new THREE.CylinderGeometry(0.013, 0.017, 0.58, 10), rubber, Math.sin(a) * 0.1, 0.27, Math.cos(a) * 0.1); leg.rotation.set(-Math.cos(a) * 0.34, 0, Math.sin(a) * 0.34); s.add(leg); }
+  s.add(part(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 12), gold, 0, 0.57, 0), part(new THREE.CylinderGeometry(0.07, 0.05, 0.03, 20), rubber, 0, 0.64, 0));
+  const sign = textPlane('RECORDING CAMERA\nGrab it with GRIP. It\'s in every mode too\n(computer: press U)', 1.15, 0.36, '#ffd25a', 'rgba(12,14,18,0.94)', 58); sign.position.set(0, 1.36, -0.05); s.add(sign);
+  const signBack = new THREE.Mesh(sign.geometry, std(0x14161a, 0.8)); signBack.position.set(0, 1.36, -0.054); signBack.rotation.y = Math.PI; s.add(signBack);
+  s.add(part(new THREE.CylinderGeometry(0.008, 0.008, 0.56, 8), rubber, 0, 0.92, -0.06));
+  lobbyBoxes.push([CAM_STAND.x - 0.17, CAM_STAND.x + 0.17, CAM_STAND.z - 0.17, CAM_STAND.z + 0.17, 0.64]);
+  s.updateMatrixWorld(true); recCam.standPos.set(0, 0.84, 0.01).applyMatrix4(s.matrixWorld); recCam.standQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0.45, 0, 'YXZ'));
+  // computer: a small picture of what it films, in the corner of the screen
+  recCam.pip = new THREE.Mesh(new THREE.PlaneGeometry(CAM_SW, CAM_SH), camScreenMat.clone()); recCam.pip.material.depthTest = false; recCam.pip.renderOrder = 998; recCam.pip.visible = false; camera.add(recCam.pip);
+  g.traverse(o => { if (o.isMesh && o !== recCam.screen && o !== recCam.strip) o.castShadow = false; });
+  camToStand();
+}
+function camToStand() { recCam.menu = false; recCam.where = 'stand'; recCam.auto = false; recCam.side = null; recCam.group.position.copy(recCam.standPos); recCam.group.quaternion.copy(recCam.standQ); recCam.body.scale.setScalar(1); }
+const camClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function drawCamStrip() {
+  const r = recCam.rec, st = recCam.stream, L = recCam.live, secs = r ? Math.floor((performance.now() - r.t0) / 1000) : 0;
+  const status = recCam.busy ? 'SAVING...' : recCam.menu ? 'STREAM TO WHERE?' : L ? (L.on ? `● ${L.name} ${camClock((performance.now() - L.t0) / 1000)}${r ? '  ● REC' : ''}` : `${L.name}: STARTING...`) : r ? `● REC ${camClock(secs)}` : st ? (st.code ? `CODE ${st.code}${st.peers.size ? '  ● LIVE' : ''}` : 'CONNECTING...') : recCam.where === 'stand' ? 'GRAB ME WITH GRIP' : 'READY';
+  const key = [status, st?.code, st?.peers.size, recCam.view, recCam.zoom, recCam.tall, recCam.hd, recCam.mic, recCam.where, recCam.menu].join('|'); if (key === recCam.drawKey) return; recCam.drawKey = key;
+  const c = recCam.strip.userData.canvas, g = c.getContext('2d'); g.fillStyle = '#0b0c0f'; g.fillRect(0, 0, 1024, 448);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 66px sans-serif'; g.fillStyle = r || L?.on ? '#ff4a4a' : st?.code ? '#7aff9a' : '#e8d77a';
+  g.fillText(r && st?.code ? `${status}   ${st.code}` : status, 512, 58, 1000);
+  const label = { rec: r ? ['STOP', 'saves it'] : ['RECORD', ''], view: ['VIEW', CAM_VIEWS[recCam.view][1]], zoom: ['ZOOM', CAM_ZOOMS[recCam.zoom][0]], shape: ['SHAPE', recCam.tall ? 'TALL' : 'WIDE'], mic: ['MY VOICE', recCam.mic ? 'ON' : 'OFF'], stream: ['STREAM', st || L ? 'STOP' : 'GO LIVE'], hd: ['QUALITY', recCam.hd ? '1080' : '720'], away: ['PUT', 'AWAY'] };
+  const col = { rec: r ? '#e02828' : '#8c1a1a', mic: recCam.mic ? '#1f6a35' : '#2b2f37', stream: st || L ? '#e02828' : '#2b2f37', away: '#4a3a16' };
+  if (recCam.menu) Object.assign(label, { rec: ['YOUTUBE', ''], view: ['TWITCH', ''], zoom: ['COMPUTER', 'with OBS'], shape: ['BACK', ''] }) && Object.assign(col, { rec: '#c4141c', view: '#7a3fe0', zoom: '#2b2f37', shape: '#4a3a16' });
+  CAM_BTNS.forEach(([id], i) => {
+    if (recCam.menu && i > 3) return;
+    const x = (i % 4) * 256, y = 112 + Math.floor(i / 4) * 168;
+    g.fillStyle = col[id] || '#2b2f37'; g.beginPath(); g.roundRect(x + 8, y + 7, 240, 154, 22); g.fill();
+    const [a, b] = label[id]; g.fillStyle = '#fff'; g.font = `bold ${b ? 44 : 52}px sans-serif`; g.fillText(a, x + 128, y + (b ? 56 : 84), 224);
+    if (b) { g.fillStyle = id === 'away' ? '#fff' : '#ffd25a'; g.font = `bold ${id === 'away' ? 44 : 40}px sans-serif`; g.fillText(b, x + 128, y + 110, 224); }
+  });
+  recCam.strip.material.map.needsUpdate = true;
+}
+function camPress(id) {
+  if (recCam.busy) return;
+  play(clickBuf, 0.9, 1.1);
+  if (recCam.menu) {     // STREAM was pressed: the top row picks where to
+    const pick = { rec: 'youtube', view: 'twitch', zoom: 'computer', shape: 'back' }[id]; if (!pick) return; recCam.menu = false;
+    if (LIVE_SITES[pick]) camLiveStart(pick); else if (pick === 'computer') camStreamStart(); return;
+  }
+  const locked = () => { if (!camLive() && !recCam.live) return false; showMessage(recCam.rec ? 'Stop recording first' : 'Stop streaming first', 1.8, '#ffd040'); return true; };
+  if (id === 'rec') { if (recCam.rec) camStop(); else camStart(); }
+  if (id === 'view') { recCam.view = (recCam.view + 1) % CAM_VIEWS.length; recCam.poseInit = false; }
+  if (id === 'zoom') recCam.zoom = (recCam.zoom + 1) % CAM_ZOOMS.length;
+  if (id === 'shape' && !locked()) recCam.tall = !recCam.tall;
+  if (id === 'hd' && !locked()) recCam.hd = !recCam.hd;
+  if (id === 'mic') camMic(!recCam.mic);
+  if (id === 'stream') { if (recCam.live) camLiveStop(); else if (recCam.stream) camStreamStop(); else recCam.menu = true; }
+  if (id === 'away') { if (recCam.rec) camStop(); if (recCam.live) camLiveStop(); if (recCam.stream) camStreamStop(); camToStand(); showMessage('Camera put away.\nIt\'s in the lobby and in every mode', 2.5, '#e8d77a'); }
+}
+// grip near the camera takes it; the mode you're in only gets the grip when this says no
+const _cmA = new THREE.Vector3(), _cmB = new THREE.Vector3(), _cmQ = new THREE.Quaternion(), _cmQ2 = new THREE.Quaternion(), _cmE = new THREE.Euler();
+function camGrip(sd) {
+  if (!recCam.group || state === 'menu' || !paws[sd].visible || (sd === 'right' && ['gun', 'golf', 'mine', 'dm'].includes(state))) return false;   // that hand is holding a gun, a club or a pickaxe
+  if (recCam.where === 'stand' && state !== 'lobby') return false;
+  const small = recCam.where === 'chest', d = paws[sd].position.distanceTo(recCam.group.position);
+  if (state === 'dm' && typeof dm !== 'undefined' && (dm.hold || (dm.sideOn && typeof dmSideP !== 'undefined' && sd === 'left' && paws.left.position.distanceTo(dmSideP) < d))) return false;   // Deathmatch: grabbing ammo from your side comes first
+  if (d > (small ? 0.15 : 0.3)) return false;
+  if (recCam.where === 'hand' && recCam.side === sd) return true;
+  recCam.auto = false; const fresh = recCam.where === 'stand' || small; recCam.where = 'hand'; recCam.side = sd; recCam.poseInit = false; recCam.body.scale.setScalar(1);
+  if (fresh) { recCam.holdP = new THREE.Vector3(sd === 'left' ? 0.2 : -0.2, 0.05, -0.04); recCam.holdQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0, 0)); }   // held by its side, screen facing you
+  else { _cmQ.copy(paws[sd].quaternion).invert(); recCam.holdQ = _cmQ.clone().multiply(recCam.group.quaternion); recCam.holdP = recCam.group.position.clone().sub(paws[sd].position).applyQuaternion(_cmQ); }   // exactly where you took it
+  play(clickBuf, 0.7, 0.8); controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.4, 40);
+  if (!recCam.told) { recCam.told = true; showMessage('Touch the buttons with your other hand.\nLet go: it floats there.\nLet go at your chest: it hangs on you.', 5, '#e8d77a'); }
+  return true;
+}
+function camGripEnd(sd) {
+  if (recCam.where !== 'hand' || recCam.side !== sd) return;
+  recCam.side = null; camChestPos(_cmA);
+  if (recCam.group.position.distanceTo(_cmA) < 0.3) { recCam.where = 'chest'; recCam.poseInit = false; play(clickBuf, 0.8, 0.6); showMessage('Camera on your chest.\nIt films through your eyes.', 2, '#e8d77a'); }
+  else recCam.where = 'world';
+}
+function camChestPos(out) {
+  camera.getWorldPosition(out); camera.getWorldDirection(_cmB); _cmB.y = 0; if (_cmB.lengthSq() < 1e-4) _cmB.set(0, 0, -1); _cmB.normalize();
+  const yw = fpYaw !== undefined && renderer.xr.isPresenting ? fpYaw : Math.atan2(_cmB.x, _cmB.z);
+  out.x += Math.sin(yw) * 0.17; out.z += Math.cos(yw) * 0.17; out.y -= 0.36; return yw;
+}
+function camDeskToggle() {   // computer: put it down where you stand, looking where you look; again puts it away
+  if (camOut()) { camPress('away'); return; }
+  recCam.where = 'world'; camera.getWorldPosition(recCam.group.position); camera.getWorldDirection(_cmA); recCam.group.position.addScaledVector(_cmA, 1.2); camera.getWorldQuaternion(recCam.group.quaternion); recCam.poseInit = false;
+  play(clickBuf, 0.8, 1); showMessage('CAMERA OUT\nY record · I view · J shape · [ zoom\n] my voice · \\ stream · U put away', 5, '#e8d77a');
+}
+const CAM_KEYS = { KeyY: 'rec', KeyI: 'view', KeyJ: 'shape', BracketLeft: 'zoom', BracketRight: 'mic', Backslash: 'stream', Semicolon: 'hd' };
+addEventListener('keydown', (e) => {
+  if (e.repeat || state === 'menu' || e.target?.tagName === 'INPUT') return;
+  if (e.code === 'KeyU') camDeskToggle(); else if (CAM_KEYS[e.code] && camOut()) { const menu = recCam.menu; camPress(CAM_KEYS[e.code]); if (recCam.menu && !menu) showMessage('GO LIVE\nY YouTube · I Twitch · [ computer · J back', 5, '#e8d77a'); }
+});
+
+// where the filming happens from: cam position + turn, smoothed so the video doesn't shake
+function camPose(dt) {
+  const v = camView(), g = recCam.group, p = _cmA, q = _cmQ; let kp = 14, kq = 10;
+  if (v === 'cam') { g.getWorldQuaternion(q); p.set(0, 0.05, -0.1).applyQuaternion(q).add(g.position); }
+  else if (v === 'selfie') { g.getWorldQuaternion(q); p.set(0, 0.17, 0.03).applyQuaternion(q).add(g.position); _cmE.set(0, Math.PI, 0); q.multiply(_cmQ2.setFromEuler(_cmE));
+    camera.getWorldPosition(_cmB); _cmB.y -= 0.16 * (!renderer.xr.isPresenting || state === 'golf' ? 1.9 : 1); if (_cmB.distanceToSquared(p) > 0.02) q.setFromRotationMatrix(new THREE.Matrix4().lookAt(p, _cmB, THREE.Object3D.DEFAULT_UP)); }   // always finds your face, however you hold it
+  else if (v === 'eyes') { camera.getWorldPosition(p); camera.getWorldQuaternion(q); _cmE.setFromQuaternion(q, 'YXZ'); _cmE.z *= 0.25; q.setFromEuler(_cmE); kp = 40; kq = 12; }   // your view, but calmer and less tilted
+  else {   // behind and above you; walls push it closer
+    camera.getWorldPosition(_cmB); camera.getWorldDirection(tmpV); tmpV.y = 0; if (tmpV.lengthSq() < 1e-4) tmpV.set(0, 0, -1); tmpV.normalize();
+    const head = _cmB.clone(), dir = tmpV.clone().multiplyScalar(-1).setY(0.32).normalize(); let d = 0.35;
+    for (; d < 2.3; d += 0.15) { p.copy(head).addScaledVector(dir, d + 0.15); if (state === 'golf' ? p.y < groundAt(p.x, p.z, p.y) + 0.15 : handSurface(p)) break; }
+    p.copy(head).addScaledVector(dir, d); head.addScaledVector(tmpV, 1.2); const m = new THREE.Matrix4().lookAt(p, head, THREE.Object3D.DEFAULT_UP); q.setFromRotationMatrix(m); kp = 7; kq = 6;
+  }
+  const far = !recCam.poseInit || vcam.position.distanceToSquared(p) > 36;        // jumped to another place: no gliding through walls
+  vcam.position.lerp(p, far ? 1 : 1 - Math.exp(-kp * dt)); vcam.quaternion.slerp(q, far ? 1 : 1 - Math.exp(-kq * dt)); recCam.poseInit = true;
+  const [w, h] = camSize(), fov = CAM_ZOOMS[recCam.zoom][1] * (recCam.zoom === 0 && (v === 'eyes' || (v === 'selfie' && recCam.where === 'hand')) ? 1.3 : 1);
+  // fov is measured on the picture's short side, so tall and wide videos are zoomed the same
+  vcam.fov = h > w ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.min(1.35, h / w))) : fov;
+  vcam.aspect = w / h; vcam.near = 0.05; vcam.far = camera.far; vcam.updateProjectionMatrix();
+}
+function camUpdate(dt) {
+  const C = recCam; if (!C.group || state === 'menu') return;
+  const inVR = renderer.xr.isPresenting;
+  const place = { dying: 'play', caught: 'play', escaped: 'play', huntover: 'hunt' }[state] || state;
+  if (C.lastState !== place) {   // a new place: the camera comes along on your chest instead of being left behind
+    if (C.lastState && C.where === 'world') { if (inVR) C.where = 'chest'; else C.follow = true; }
+    // every mode has the camera (Andrew): if you left it on its stand, a small one hangs on your chest there
+    if (inVR && C.where === 'stand' && state !== 'lobby') { C.where = 'chest'; C.auto = true; }
+    else if (state === 'lobby' && C.auto && C.where === 'chest' && !camLive()) camToStand();
+    C.lastState = place; C.poseInit = false;
+  }
+  C.group.visible = C.where === 'stand' ? state === 'lobby' : inVR || C.where !== 'chest';
+  if (C.where === 'hand') {
+    const pw = paws[C.side];
+    if (!pw.visible) C.where = 'world';
+    else { C.group.quaternion.copy(pw.quaternion).multiply(C.holdQ); C.group.position.copy(C.holdP).applyQuaternion(pw.quaternion).add(pw.position); }
+  } else if (C.where === 'chest') {
+    const yw = camChestPos(C.group.position); C.group.rotation.set(0.25, yw + Math.PI, 0, 'YXZ'); C.body.scale.setScalar(0.42);
+  } else if (C.where === 'world') {
+    camera.getWorldPosition(_cmB);
+    if (C.follow || C.group.position.distanceTo(_cmB) > 40) {
+      if (inVR) C.where = 'chest'; else { C.group.position.copy(_cmB); camera.getWorldDirection(_cmA); C.group.position.addScaledVector(_cmA, 1.2); camera.getWorldQuaternion(C.group.quaternion); } C.follow = false; C.poseInit = false;
+    }
+    if (C.where === 'world' && CAM_VIEWS[C.view][0] === 'selfie') {   // left standing in selfie view, it keeps turning to look at you
+      _cmQ2.setFromRotationMatrix(new THREE.Matrix4().lookAt(_cmB, C.group.position, THREE.Object3D.DEFAULT_UP)); C.group.quaternion.slerp(_cmQ2, 1 - Math.exp(-5 * dt));
+    }
+  }
+  if (C.where !== 'chest') C.body.scale.setScalar(1);
+  C.group.updateMatrixWorld(true);
+  // touch a button with a fingertip of the other hand
+  C.cd -= dt;
+  for (const sd of ['left', 'right']) {
+    let on = false;
+    if (inVR && C.where !== 'chest' && C.where !== 'stand' && C.side !== sd && paws[sd].visible) {
+      _cmA.set(0, 0, -0.08).applyQuaternion(paws[sd].quaternion).add(paws[sd].position); C.strip.worldToLocal(_cmA);
+      const bx = Math.floor((_cmA.x / CAM_PW + 0.5) * 4), by = Math.floor(((0.5 - _cmA.y / CAM_PH) * 448 - 112) / 168);
+      on = Math.abs(_cmA.z) < 0.035 && bx >= 0 && bx < 4 && by >= 0 && by < 2;
+      if (on && !C.wasTouching[sd] && C.cd <= 0) { C.cd = 0.45; controllers[sd]?.userData.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40); camPress(CAM_BTNS[by * 4 + bx][0]); }
+    }
+    C.wasTouching[sd] = on;
+  }
+  const lit = camLive() && (performance.now() % 1000 < 650); for (const t of C.tally) t.material.color.set(lit ? 0xff1a1a : 0x300505);
+  if (C.rec && performance.now() - C.rec.t0 > CAM_MAX_SECONDS * 1000) { showMessage('10 minutes: saving this video.\nPress RECORD to start another one', 4, '#ffd040'); camStop(); }
+  drawCamStrip(); camPoll();
+  C.due -= dt;
+}
+// draw what the camera sees. Runs right after the normal picture, so mirrors keep the picture they made for you.
+function camRender(dt) {
+  const C = recCam; if (!C.group || !camOut() || C.busy || state === 'menu') { if (C.pip) C.pip.visible = false; return; }
+  const live = camLive(), inVR = renderer.xr.isPresenting;
+  C.pip.visible = !inVR;
+  if (!live && inVR && (C.where === 'chest' || C.group.position.distanceTo(headPos) > 4)) return;   // nobody is looking at its screen: don't draw it
+  if (C.due > 0) return;
+  C.step = live ? 1 / CAM_FPS : 1 / 15; C.due = Math.max(C.due + C.step, 0);
+  const [w, h] = camSize();
+  if (!C.rt || C.rt.width !== w || C.rt.height !== h) {
+    C.rt?.dispose(); C.packRT?.dispose(); camDropPbos();
+    // isXRRenderTarget makes three.js finish the colours here just like on screen (tone mapping + sRGB), so no extra pass is needed
+    C.rt = new THREE.WebGLRenderTarget(w, h, { samples: 4, colorSpace: THREE.SRGBColorSpace, internalFormat: 'RGBA8', generateMipmaps: false }); C.rt.isXRRenderTarget = true;
+    C.packRT = new THREE.WebGLRenderTarget(w / 4, h * 1.5, { depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  }
+  camPose(C.lastDraw ? Math.min(0.2, (performance.now() - C.lastDraw) / 1000) : 1); C.lastDraw = performance.now();
+  const v = camView(), hide = [C.pip, C.screen, center.mesh], shown = [];   // (its own screen can't be in the picture that is being drawn onto it)
+  if (v !== 'eyes') hide.push(redVeil, blackVeil, deskClaw); if (v === 'cam' || v === 'selfie' || C.where !== 'world') hide.push(C.group);
+  const hunting = state === 'hunt' || state === 'huntover', av = cshop.selfAv?.group;
+  if (v === 'eyes') { vcam.layers.set(0); vcam.layers.enable(CAM_LAYER_FP); }
+  else {
+    vcam.layers.set(0); vcam.layers.enable(CAM_LAYER_SELF);
+    if (hunting) { camMonster(); shown.push(C.monster); hide.push(huntClaws.left, huntClaws.right); }
+    else if (av) {
+      const tall = !inVR || state === 'golf' ? Math.max(1, (camera.getWorldPosition(_cmB).y - rig.position.y) / 0.85) : 1;     // on a computer and in golf you stand tall: a taller gopher for the video
+      av.scale.setScalar(GOPHER_SCALE * tall); poseSelfAv(); if (tall !== 1) for (const a of [cshop.selfAv.armL, cshop.selfAv.armR]) if (a.userData.reached) a.scale.y /= tall;
+      shown.push(av); if (paws.left.children[0]) hide.push(paws.left.children[0]); hide.push(flashPaw);   /* it has its own hands: hide yours, or there would be three */ if (cshop.selfTag) hide.push(cshop.selfTag); }     // your own name is written backwards for the mirrors
+  }
+  const wasHidden = hide.map(o => o.visible), wasShown = shown.map(o => o.visible); hide.forEach(o => { o.visible = false; }); shown.forEach(o => { o.visible = true; });
+  const old = renderer.getRenderTarget(), xr = renderer.xr.enabled, sh = renderer.shadowMap.autoUpdate;
+  renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false;
+  try {
+    renderer.setRenderTarget(C.rt); renderer.render(scene, vcam);
+    if (live) camGrabFrame(w, h);
+  } finally {
+    renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = sh; renderer.setRenderTarget(old);
+    av?.scale.setScalar(GOPHER_SCALE); hide.forEach((o, i) => { o.visible = wasHidden[i]; }); shown.forEach((o, i) => { o.visible = wasShown[i]; });
+  }
+  for (const m of [camScreenMat, C.pip.material]) { m.uniforms.map.value = C.rt.texture; m.uniforms.on.value = 1; m.uniforms.aspect.value = w / h; m.uniforms.flip.value = v === 'selfie' ? 1 : 0; }   // in selfie view the little screen works like a mirror (the video doesn't)
+  const ph = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.5; C.pip.scale.setScalar(ph * 0.55 / CAM_SH); C.pip.position.set(ph * camera.aspect - ph * 0.55 * 16 / 18 - ph * 0.05, ph * 0.42, -0.5);
+}
+function camMonster() {   // as the monster, the camera sees the monster you picked
+  const M = curMonster(), i = MONSTERS.indexOf(M);
+  if (recCam.monsterId !== i) { if (recCam.monster) scene.remove(recCam.monster); recCam.monster = makeMonsterStatue(i); recCam.monsterId = i; recCam.monster.traverse(o => { o.layers.set(CAM_LAYER_SELF); if (o.isMesh) o.castShadow = false; }); recCam.monster.visible = false; scene.add(recCam.monster); }
+  camera.getWorldPosition(_cmB); camera.getWorldDirection(tmpV); recCam.monster.position.set(_cmB.x, rig.position.y, _cmB.z); recCam.monster.rotation.y = Math.atan2(tmpV.x, tmpV.z);
+}
+
+// --- frames: picture -> video colours -> main memory, without stopping the game to wait ---
+const camPackMat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: null }, size: { value: new THREE.Vector2() } }, depthTest: false, depthWrite: false, glslVersion: THREE.GLSL3,
+  vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  // 4 bytes per dot: first all the brightness rows, then the two colour planes at half size (BT.709, video range). The first row is the top of the picture.
+  fragmentShader: `precision highp float; uniform sampler2D map; uniform vec2 size; out vec4 o;
+    vec3 px(float x, float y){ return texelFetch(map, ivec2(int(x), int(size.y - 1.0 - y)), 0).rgb; }
+    float Y(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)) * 219.0 / 255.0 + 16.0 / 255.0; }
+    float C(float x, float y, bool v){ vec3 c = (px(x, y) + px(x + 1.0, y) + px(x, y + 1.0) + px(x + 1.0, y + 1.0)) * 0.25;
+      return dot(c, v ? vec3(0.5, -0.4542, -0.0458) : vec3(-0.1146, -0.3854, 0.5)) * 224.0 / 255.0 + 128.0 / 255.0; }
+    void main(){ float X = floor(gl_FragCoord.x), R = floor(gl_FragCoord.y);
+      if (R < size.y) { float x = X * 4.0; o = vec4(Y(px(x, R)), Y(px(x + 1.0, R)), Y(px(x + 2.0, R)), Y(px(x + 3.0, R))); return; }
+      float at = (R - size.y) * size.x + X * 4.0, plane = size.x * size.y * 0.25; bool v = at >= plane; if (v) at -= plane;
+      float hw = size.x * 0.5, cy = floor(at / hw), cx = at - cy * hw;
+      o = vec4(C(cx * 2.0, cy * 2.0, v), C(cx * 2.0 + 2.0, cy * 2.0, v), C(cx * 2.0 + 4.0, cy * 2.0, v), C(cx * 2.0 + 6.0, cy * 2.0, v)); }`,
+});
+const camPackScene = new THREE.Scene(), camPackCam = new THREE.Camera(); { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), camPackMat); m.frustumCulled = false; camPackScene.add(m); }
+function camDropPbos() { const gl = renderer.getContext(); for (const s of recCam.pbos) { gl.deleteBuffer(s.buf); if (s.sync) gl.deleteSync(s.sync); } recCam.pbos = []; }
+function camGrabFrame(w, h) {
+  const C = recCam, gl = renderer.getContext(), bytes = w * h * 1.5;
+  let s = C.pbos.find(p => !p.sync);
+  if (!s) { if (C.pbos.length >= 4) { C.dropped = (C.dropped || 0) + 1; return; } s = { buf: gl.createBuffer(), sync: null }; C.pbos.push(s); }
+  camPackMat.uniforms.map.value = C.rt.texture; camPackMat.uniforms.size.value.set(w, h);
+  renderer.setRenderTarget(C.packRT); renderer.render(camPackScene, camPackCam);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.buf); gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ); gl.readPixels(0, 0, w / 4, h * 1.5, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  s.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); s.at = performance.now(); s.w = w; s.h = h; gl.flush();
+}
+function camPoll() {
+  const C = recCam; if (!C.pbos.length) return; const gl = renderer.getContext();
+  for (const s of C.pbos.filter(p => p.sync).sort((a, b) => a.at - b.at)) {
+    const r = gl.clientWaitSync(s.sync, 0, 0); if (r === gl.TIMEOUT_EXPIRED) break;
+    gl.deleteSync(s.sync); s.sync = null; if (r === gl.WAIT_FAILED || !camLive()) continue;
+    const n = s.w * s.h * 1.5; if (C.buf?.length !== n) C.buf = new Uint8Array(n);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.buf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, C.buf); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    camFrame(new VideoFrame(C.buf, { format: 'I420', codedWidth: s.w, codedHeight: s.h, timestamp: Math.round(s.at * 1000), duration: Math.round(1e6 / CAM_FPS), colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } }), s.at);
+  }
+}
+function camFrame(f, at) {
+  const r = recCam.rec, st = recCam.stream;
+  if (st?.peers.size && st.writer && st.writer.desiredSize > 0) st.writer.write(f.clone()).catch(() => {});
+  camFeed(r, f, at); camFeed(recCam.live?.enc, f, at);
+  f.close();
+}
+
+// --- sound: everything the game plays, plus your own voice if you turn it on ---
+let camAudio = null;
+function camAudioDest() { if (!camAudio) { camAudio = actx.createMediaStreamDestination(); listener.gain.connect(camAudio); } return camAudio; }
+async function camMic(on) {
+  const C = recCam;
+  if (!on) { C.mic = false; C.micSrc?.disconnect(); C.micStream?.getTracks().forEach(t => t.stop()); C.micSrc = C.micStream = null; return; }
+  if (C.micWait) return; C.micWait = true;
+  try {
+    C.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    C.micSrc = actx.createMediaStreamSource(C.micStream); C.micSrc.connect(camAudioDest()); C.mic = true;     // goes into the video only: you don't hear yourself
+    showMessage('Your voice will be in the video', 2, '#9cf');
+  } catch { showMessage('No microphone.\nAllow it for this page first', 3, '#f99'); }
+  C.micWait = false;
+}
+
+// --- recording into an .mp4 ---
+const camClipDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('clips', { create: true });
+async function camCodec(w, h, bitrate, h264Only) {
+  const hd = Math.min(w, h) > 720;
+  for (const [codec, mux] of [[hd ? 'avc1.640028' : 'avc1.64001f', 'avc'], [hd ? 'avc1.4d0028' : 'avc1.4d001f', 'avc'], [hd ? 'avc1.42e028' : 'avc1.42e01f', 'avc'], [hd ? 'vp09.00.40.08' : 'vp09.00.31.08', 'vp9']]) {
+    if (h264Only && mux !== 'avc') continue;
+    const cfg = { codec, width: w, height: h, bitrate, framerate: CAM_FPS, latencyMode: 'realtime' };
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return [cfg, mux]; } catch {}
+  }
+  return null;
+}
+const camSoundSrc = `
+let enc, reader, out = [], first = null, at, last = 0;
+const send = (more) => { const m = { out, first, ...more }; if (at !== undefined) { m.at = at; at = undefined; } postMessage(m, out.map(c => c.data.buffer)); out = []; last = performance.now(); };
+onmessage = async ({ data: m }) => {
+  if (m.stop) { try { await reader.cancel(); await enc.flush(); } catch {} send({ done: true }); return; }
+  enc = new AudioEncoder({ error: (e) => send({ error: e.message }), output: (c, meta) => {
+    const data = new Uint8Array(c.byteLength); c.copyTo(data); out.push({ data, type: c.type, ts: c.timestamp, dur: c.duration || 0, meta }); if (performance.now() - last > 200) send(); } });
+  enc.configure(m.cfg); reader = m.stream.getReader();
+  for (;;) { const { value: a, done } = await reader.read(); if (done) break;
+    if (first === null) { first = a.timestamp; at = performance.timeOrigin + performance.now() - a.duration / 1000; }
+    if (enc.state === 'configured' && a.numberOfChannels === m.cfg.numberOfChannels) enc.encode(a); a.close(); }
+};`;
+// turns the camera's frames and the game's sound into an mp4 that comes out piece by piece (a file, or a live stream)
+async function camEncoder({ bitrate, live, onData, fail }) {
+  const no = live ? 'This browser can\'t go live' : 'This browser can\'t record';
+  if (typeof VideoEncoder === 'undefined') throw new Error(no);
+  const [w, h] = camSize(), found = await camCodec(w, h, bitrate, live); if (!found) throw new Error(no);
+  const { Muxer, StreamTarget } = await import('mp4-muxer');
+  let ac = null, amux = null; const track = camAudioDest().stream.getAudioTracks()[0], rate = actx.sampleRate;
+  if (typeof MediaStreamTrackProcessor !== 'undefined' && typeof AudioEncoder !== 'undefined') for (const [codec, m] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
+    const cfg = { codec, sampleRate: rate, numberOfChannels: 2, bitrate: 160000 }; try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) { ac = cfg; amux = m; break; } } catch {}
+  }
+  if (live && !ac) throw new Error(no);                    // YouTube and Twitch want sound
+  const r = { t0: 0, frames: 0, skipped: 0, lastKey: -1e9 };
+  r.mux = new Muxer({
+    target: new StreamTarget({ onData: (data, position) => onData(data.slice(), position), ...(live ? {} : { chunked: true, chunkSize: 2 ** 21 }) }),
+    video: { codec: found[1], width: w, height: h, frameRate: CAM_FPS }, ...(ac ? { audio: { codec: amux, numberOfChannels: 2, sampleRate: rate } } : {}), fastStart: live ? 'fragmented' : false, firstTimestampBehavior: 'cross-track-offset',
+  });
+  r.video = new VideoEncoder({ output: (c, m) => { if (!r.closed) r.mux.addVideoChunk(c, m, Math.max(0, c.timestamp - r.t0 * 1000)); }, error: fail }); r.video.configure(found[0]);
+  r.t0 = performance.now();
+  if (ac) {     // sound is packed on its own thread, so a busy game never makes it fall behind
+    r.track = track.clone(); const stream = new MediaStreamTrackProcessor({ track: r.track, maxBufferSize: 600 }).readable;
+    const url = URL.createObjectURL(new Blob([camSoundSrc], { type: 'application/javascript' })); r.sound = new Worker(url); URL.revokeObjectURL(url);
+    let off = 0; r.soundDone = new Promise((ok) => {
+      r.sound.onmessage = ({ data: m }) => {
+        if (m.at !== undefined) off = Math.max(0, (m.at - performance.timeOrigin - r.t0) * 1000);
+        if (!r.closed) try { for (const c of m.out || []) r.mux.addAudioChunkRaw(c.data, c.type, Math.max(0, c.ts - m.first + off), c.dur, c.meta); } catch (e) { fail(e); }
+        if (m.error && live) fail(new Error(m.error)); if (m.done) ok();
+      };
+      r.sound.onerror = (e) => { if (live) fail(new Error(e.message)); ok(); };
+    });
+    r.sound.postMessage({ stream, cfg: ac }, [stream]);
+  }
+  r.close = async (flush) => {
+    if (r.sound) { if (flush) { r.sound.postMessage({ stop: true }); await Promise.race([r.soundDone, new Promise(ok => setTimeout(ok, 3000))]); } r.closed = true; r.sound.terminate(); r.track.stop(); }
+    if (flush && r.video.state === 'configured') await r.video.flush().catch(() => {}); r.closed = true; if (r.video.state !== 'closed') r.video.close();
+  };
+  return r;
+}
+function camFeed(r, f, at) {
+  if (!r || r.video.state !== 'configured' || at < r.t0) return;
+  if (r.video.encodeQueueSize > 6 || r.slow?.()) { r.skipped++; return; }          // the encoder or the internet is behind: skip this one instead of filling up memory
+  const key = at - r.lastKey > 1950; r.video.encode(f, { keyFrame: key }); if (key) r.lastKey = at; r.frames++;
+}
+async function camStart() {
+  const C = recCam; if (C.rec || C.busy) return; C.busy = true;
+  let out = null, r = null;
+  try {
+    const est = await navigator.storage?.estimate?.().catch(() => null); if (est?.quota && est.quota - est.usage < 200e6) throw new Error('Storage is full.\nDelete old videos first');
+    navigator.storage?.persist?.().catch(() => {});
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0'), name = `lost-floors-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.mp4`;
+    const file = await (await camClipDir()).getFileHandle(name, { create: true }), disk = await file.createWritable();
+    out = { name, disk }; const w = { chain: Promise.resolve(), err: null };
+    const fail = (e) => { if (!w.err) { w.err = e; if (r && C.rec === r) { showMessage('Recording stopped:\n' + (e.name === 'QuotaExceededError' ? 'storage is full' : 'the video encoder failed'), 4, '#f99'); camStop(); } } };
+    r = await camEncoder({ bitrate: C.hd ? 14e6 : 8e6, onData: (data, position) => { w.chain = w.chain.then(() => disk.write({ type: 'write', position, data })).catch(fail); }, fail });
+    C.rec = Object.assign(r, { name, disk, w }); play(chimeBuf, 0.5, 1.4); showMessage('● RECORDING', 1.2, '#ff5050');
+  } catch (e) {
+    if (out) { await out.disk.abort().catch(() => {}); await (await camClipDir()).removeEntry(out.name).catch(() => {}); }
+    showMessage('Can\'t record:\n' + (e.message || e.name), 4, '#f99'); console.warn('camera', e);
+  }
+  C.busy = false;
+}
+async function camStop() {
+  const C = recCam, r = C.rec; if (!r) return; C.rec = null; C.busy = true; const secs = (performance.now() - r.t0) / 1000;
+  try {
+    await r.close(true);
+    if (!r.frames) throw new Error('nothing was filmed');
+    r.mux.finalize(); await r.w.chain; if (r.w.err?.name === 'QuotaExceededError') throw r.w.err; await r.disk.close();
+    const meta = camMeta(); meta[r.name] = Math.round(secs); try { localStorage.setItem('lostfloors.clips', JSON.stringify(meta)); } catch {}
+    play(chimeBuf, 0.5, 0.9); showMessage(`Video saved (${camClock(secs)})\n${renderer.xr.isPresenting ? 'Leave VR to find it under YOUR VIDEOS' : 'Press Esc: it\'s under YOUR VIDEOS'}`, 4, '#7aff9a');
+  } catch (e) { await r.disk.abort().catch(() => {}); await (await camClipDir()).removeEntry(r.name).catch(() => {}); showMessage('That video could not be saved:\n' + (e.message || e.name), 4, '#f99'); console.warn('camera', e); }
+  C.last = { frames: r.frames, skipped: r.skipped, secs }; C.busy = false; camClips();
+}
+
+// --- live on YouTube or Twitch, straight from the headset: the video goes to the game server, which passes it on ---
+const LIVE_SITES = { youtube: 'YOUTUBE', twitch: 'TWITCH' };
+const liveCfg = (() => { try { return JSON.parse(localStorage.getItem('lostfloors.live')) || {}; } catch { return {}; } })();
+const LIVE_WHY = { off: 'Going live isn\'t set up\non the game server yet', pass: 'The server password is wrong.\nCheck LIVE STREAM SETUP', key: 'That stream key looks wrong.\nCheck LIVE STREAM SETUP', full: 'Someone else is live already.\nTry again later', refused: 'didn\'t accept the stream.\nCheck your stream key', stopped: 'ended the stream' };
+function camLiveStart(site) {
+  const C = recCam; if (C.live || C.busy) return; const name = LIVE_SITES[site];
+  if (!liveCfg[site]) { showMessage(`Add your ${name} stream key first.\nLeave VR: LIVE STREAM SETUP\nis on the game page`, 5, '#ffd040'); return; }
+  const L = C.live = { site, name, ws: null, ready: false, on: false, enc: null, t0: 0 }; showMessage(`Going live on ${name}...`, 3, '#ffd040');
+  camSocket(L, () => C.live === L, { t: 'live-start', site, key: liveCfg[site], pass: liveCfg.pass || '' }, async (m) => {
+    if (m.t === 'live-ready') {
+      L.ready = true; const bad = () => { if (C.live === L) camLiveStop('The video encoder failed'); };
+      try {
+        const enc = await camEncoder({ bitrate: C.hd ? 4.5e6 : 3e6, live: true, fail: bad, onData: (data) => { for (let i = 0; i < data.length && L.ws?.readyState === 1; i += 32768) L.ws.send(data.subarray(i, i + 32768)); } });
+        if (C.live !== L) { enc.close(); return; } enc.slow = () => L.ws.bufferedAmount > 2e6; L.enc = enc;
+      } catch (e) { camLiveStop(e.message || e.name); }
+    }
+    if (m.t === 'live-on' && !L.on) { L.on = true; L.t0 = performance.now(); play(chimeBuf, 0.5, 1.4); showMessage(`● YOU ARE LIVE ON ${name}`, 4, '#ff5050'); }
+    if (m.t === 'live-end') camLiveStop((['refused', 'stopped'].includes(m.why) ? `${name} ` : '') + (LIVE_WHY[m.why] || 'The stream ended'));
+  }, (why) => camLiveStop(why === 'server' ? 'The stream server isn\'t running.\nYou can still RECORD' : 'The stream lost its connection'));
+}
+function camLiveStop(why) {
+  const L = recCam.live; if (!L) return; recCam.live = null; L.enc?.close(); L.ws?.close(); play(chimeBuf, 0.4, 0.8);
+  showMessage(why || `Your ${L.name} stream has ended`, 5, why ? '#f99' : '#e8d77a');
+}
+// connect to the game server; the free one naps when nobody uses it, so keep trying for a minute
+function camSocket(st, alive, hello, onMessage, onLost) {
+  let tries = 0; const began = performance.now();
+  const gone = () => {
+    if (!alive()) return; if (st.ready) { onLost('lost'); return; }
+    if (performance.now() - began > 60000) { onLost('server'); return; }
+    if (tries === 1) showMessage('Waking up the stream server.\nThis can take a minute', 4, '#ffd040'); setTimeout(connect, 5000);
+  };
+  const connect = () => {
+    if (!alive()) return; tries++; let ws; try { ws = new WebSocket(NET_URL); } catch { return gone(); } st.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify(hello));
+    ws.onmessage = (e) => { if (typeof e.data !== 'string' || !alive()) return; let m; try { m = JSON.parse(e.data); } catch { return; } Promise.resolve(onMessage(m)).catch(err => console.warn('stream', err)); };
+    ws.onclose = gone; ws.onerror = () => {};
+  };
+  connect();
+}
+const camMeta = () => { try { return JSON.parse(localStorage.getItem('lostfloors.clips')) || {}; } catch { return {}; } };
+// the list of your videos on the page (outside VR): watch, save as a file, delete
+const camSide = document.createElement('div'); camSide.id = 'camside';
+const clipBox = document.createElement('div'); clipBox.id = 'clips';
+const liveBox = document.createElement('details'); liveBox.id = 'livebox';
+liveBox.innerHTML = `<summary>LIVE STREAM SETUP</summary>
+  <p>Paste your stream key once. Then the camera's STREAM button can put you live. A stream key is like a password: never show it to anyone.</p>
+  <label>YouTube stream key <input type="password" name="youtube" autocomplete="off" spellcheck="false"></label><p>In YouTube Studio: Create, then Go live, then Stream. YouTube's rule: you must be 16 or older.</p>
+  <label>Twitch stream key <input type="password" name="twitch" autocomplete="off" spellcheck="false"></label><p>On Twitch: Creator Dashboard, then Settings, then Stream.</p>
+  <label>Game server password <input type="password" name="pass" autocomplete="off" spellcheck="false"></label><p>The LIVE_PASSWORD you picked on Render.</p>
+  <button type="button">SAVE</button> <span role="status"></span>`;
+for (const i of liveBox.querySelectorAll('input')) i.value = liveCfg[i.name] || '';
+liveBox.querySelector('button').addEventListener('click', () => {
+  for (const i of liveBox.querySelectorAll('input')) liveCfg[i.name] = i.name === 'pass' ? i.value.trim() : i.value.replace(/\s/g, '');
+  let ok = true; try { localStorage.setItem('lostfloors.live', JSON.stringify(liveCfg)); } catch { ok = false; } liveBox.querySelector('span').textContent = ok ? 'Saved on this device' : 'Could not save';
+});
+camSide.append(liveBox, clipBox); document.body.append(camSide); camSide.addEventListener('keydown', (e) => e.stopPropagation());
+async function camClips() {
+  if (!navigator.storage?.getDirectory) return; const list = [], meta = camMeta();
+  try { for await (const [name, h] of (await camClipDir()).entries()) if (name.endsWith('.mp4') && name !== recCam.rec?.name) { const f = await h.getFile(); if (f.size) list.push({ name, f }); } } catch { return; }
+  list.sort((a, b) => b.name.localeCompare(a.name)); clipBox.replaceChildren(); clipBox.style.display = list.length ? 'block' : 'none'; if (!list.length) return;
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+  clipBox.append(el('b', `YOUR VIDEOS (${list.length})`));
+  for (const { name, f } of list) {
+    const m = name.match(/(\d+)-(\d+)-(\d+)-(\d\d)(\d\d)/), row = el('div', '', 'clip'), btn = (t, fn) => { const b = el('button', t); b.addEventListener('click', () => fn(b)); return b; };
+    row.append(el('span', `${m ? `${+m[2]}/${+m[3]} ${m[4]}:${m[5]}` : name}  ·  ${meta[name] ? camClock(meta[name]) + '  ·  ' : ''}${(f.size / 1e6).toFixed(1)} MB`),
+      btn('WATCH', () => { const v = row.querySelector('video'); if (v) { URL.revokeObjectURL(v.src); v.remove(); return; } const n = el('video'); n.controls = true; n.autoplay = true; n.playsInline = true; n.src = URL.createObjectURL(f); row.append(n); }),
+      btn('SAVE', () => { const a = el('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }),
+      btn('DELETE', async (b) => { if (b.textContent === 'DELETE') { b.textContent = 'SURE?'; setTimeout(() => { b.textContent = 'DELETE'; }, 3000); return; } await (await camClipDir()).removeEntry(name).catch(() => {}); const mm = camMeta(); delete mm[name]; localStorage.setItem('lostfloors.clips', JSON.stringify(mm)); camClips(); }));
+    clipBox.append(row);
+  }
+  clipBox.append(el('p', 'SAVE puts the video in your Downloads. On Quest: Files app, then Downloads.'));
+}
+renderer.xr.addEventListener('sessionstart', () => { camSide.classList.add('away'); recCam.lastState = ''; });
+renderer.xr.addEventListener('sessionend', () => { camSide.classList.remove('away'); if (recCam.where === 'hand' || recCam.where === 'chest') recCam.where = 'world'; if (recCam.rec) camStop(); if (recCam.live) camLiveStop(); });
+document.addEventListener('pointerlockchange', () => camSide.classList.toggle('away', !!document.pointerLockElement));
+camSide.addEventListener('mousedown', (e) => e.stopPropagation());
+camClips();
+
+// --- streaming: the picture goes straight to a computer that typed the code (watch.html), and OBS there sends it to Twitch, YouTube or TikTok ---
+// The game server only introduces the two; the video itself doesn't go through it.
+const CAM_ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+function camStreamStart() {
+  const C = recCam;
+  if (typeof RTCPeerConnection === 'undefined' || typeof MediaStreamTrackGenerator === 'undefined') { showMessage('This browser can\'t stream', 3, '#f99'); return; }
+  const st = C.stream = { ws: null, code: '', peers: new Map(), track: new MediaStreamTrackGenerator({ kind: 'video' }), writer: null }; st.writer = st.track.writable.getWriter(); st.track.contentHint = 'motion';
+  camSocket(st, () => C.stream === st, { t: 'cam-host' }, (m) => { if (m.t === 'cam-code') st.ready = true; return camSignal(st, m); }, (why) => {
+    if (why === 'server') { showMessage('The stream server isn\'t running.\nYou can still RECORD', 4, '#f99'); camStreamStop(); }
+    else if (!st.peers.size) { showMessage('Stream connection lost', 3, '#f99'); camStreamStop(); }        // someone already watching keeps watching without the server
+  });
+}
+function camStreamStop() {
+  const st = recCam.stream; if (!st) return; recCam.stream = null;
+  for (const pc of st.peers.values()) pc.close(); st.peers.clear(); st.ws?.close(); st.writer?.abort().catch(() => {}); st.track.stop();
+}
+async function camSignal(st, m) {
+  const say = (o) => { if (st.ws?.readyState === 1) st.ws.send(JSON.stringify(o)); };
+  if (m.t === 'cam-code') { st.code = m.code; showMessage(`STREAM CODE  ${m.code}\nOn your computer open the game link\nwith watch.html at the end, type the code`, 8, '#7aff9a'); return; }
+  if (m.t === 'cam-join') {
+    const pc = new RTCPeerConnection(CAM_ICE), ms = new MediaStream([st.track, camAudioDest().stream.getAudioTracks()[0]]);
+    const drop = () => { if (st.peers.get(m.id) === pc) st.peers.delete(m.id); pc.close(); };
+    st.peers.get(m.id)?.close(); st.peers.set(m.id, pc);
+    pc.onicecandidate = (e) => { if (e.candidate) say({ t: 'cam-sig', to: m.id, ice: e.candidate }); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(); if (pc.connectionState === 'connected') showMessage('● Your computer is watching', 2, '#7aff9a'); };
+    for (const t of ms.getTracks()) pc.addTrack(t, ms);
+    const vt = pc.getTransceivers().find(t => t.sender.track === st.track), caps = RTCRtpSender.getCapabilities?.('video')?.codecs;
+    if (caps) try { vt.setCodecPreferences([...caps.filter(c => /h264/i.test(c.mimeType)), ...caps.filter(c => !/h264/i.test(c.mimeType))]); } catch {}   // H.264 has its own chip in the headset
+    await pc.setLocalDescription(await pc.createOffer()); say({ t: 'cam-sig', to: m.id, sdp: pc.localDescription });
+    const par = vt.sender.getParameters(); if (par.encodings?.length) { par.encodings[0].maxBitrate = recCam.hd ? 12e6 : 7e6; par.degradationPreference = 'maintain-resolution'; await vt.sender.setParameters(par).catch(() => {}); }
+    return;
+  }
+  const pc = st.peers.get(m.from);
+  if (m.t === 'cam-sig' && pc) { if (m.sdp) await pc.setRemoteDescription(m.sdp); if (m.ice) await pc.addIceCandidate(m.ice).catch(() => {}); }
+  if (m.t === 'cam-gone') { st.peers.get(m.from)?.close(); st.peers.delete(m.from); }
+}
+buildRecCam();
+Object.defineProperty(recCam, 'api', { value: { camPress, camGrip, camGripEnd, camUpdate, camRender, camStart, camStop, camStreamStart, camStreamStop, camLiveStart, camLiveStop, camClips, camClipDir, camView, vcam } });   // for tests
+
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let heartTimer = 0;
@@ -14286,7 +14826,9 @@ function tick() {
   else if (restartTimer === 0) doRestart();
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) { center.mesh.visible = false; document.getElementById('msg').textContent = ''; } }
 
+  camUpdate(dt);
   renderer.render(scene, camera);
+  camRender();
 }
 renderer.setAnimationLoop(tick);
 
@@ -14297,7 +14839,7 @@ addEventListener('resize', () => {
 // Build a level, then show the lobby behind the title screen
 buildLevel();
 enterLobby(); state = 'menu';
-window.__game = { setMyName, get myName() { return myName; }, rooms, enterPickRoom, startGunServer, gunServers, pressShopTag, clickGunPad, touchGunPads, nextShopGun, pbSetMarker, PB_MARKERS, SHOP_GUNS, PB_SHOP, get pbM() { return pbM; }, get pbGuns() { return [pbGunVR, pbGunDesk]; }, gunShop, get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
+window.__game = { recCam, setMyName, get myName() { return myName; }, rooms, enterPickRoom, startGunServer, gunServers, pressShopTag, clickGunPad, touchGunPads, nextShopGun, pbSetMarker, PB_MARKERS, SHOP_GUNS, PB_SHOP, get pbM() { return pbM; }, get pbGuns() { return [pbGunVR, pbGunDesk]; }, gunShop, get aud() { return aud; }, audWorld, audFloor, levelBoxes, gunTowers, makeGun, gunFired, get gunMeshes() { return [playerGunMesh, deskGunMesh]; }, get gunFx() { return { casingSets, holePool, smokePool, gunLight }; }, get ch() { return ch; }, chTables, chUse, CHESS, startChess, chPad, chTry, chessClick, chSquareClick, chessNet, chGrab, chRelease, sky, cshop, pressTag, panelPress, shopClick, renderer, scene, real, lobby, pc, pcPress, get PCX() { return PCX; }, get state() { return state; }, monster, animateMonster, spider, get wh() { return wh; }, get grid() { return grid; }, updateSpider, spiderCaught, makeMonsterStatue, makeClaw, rig, get keys() { return keys; }, begin, buildLevel, startNormal, startBasketball, startSandbox, startMine, startGunGame, startTag, huntVoteStart, startHunt, huntKill, castVote, huntHowl, huntGrab, huntPull, huntTrigger, huntTriggerUp, updateMonsterSwing, monSwing, makeStump, caught, get death() { return death; }, huntRip, huntRipRelease, ripLive, liveParts, deskRip, makeGopher, refur, hunt, MAPS, tg, gg, net, get netActive() { return netActive(); }, stepGym(sec) { for (let i = 0; i < sec * 20 && state === 'gym'; i++) updateGym(0.05); }, stepTag(sec) { for (let i = 0; i < sec * 20 && state === 'tag'; i++) updateTag(0.05); }, GUNS, pb, pbOldSplats, pbBalls, pbShoot, pbKey, pbTryPop, pbBalloonAt, updatePaintball, lookNow() { sky.m.position.copy(headPos); sky.update(0.05); roomLook.update(0.05); roomLook.update(6); roomLook.update(6); }, pressGunPad, updateGunGame, playerShoot, fireAt(o, d, gun) { fire('player', o, d, gun); }, profile, addXP, buyXP, lb, lbPressAt, qb, questsToday, questProgress, get questState() { return questState; }, get mine() { return { oreNodes, mineInv, loot, backpack, bagState, mineGrab, mineRelease, shop, shopPress, bagCount, bagValue, deskScoop, mineHome, hitOre, caveD, digAt, swingAt, chunkMeshes, mineLift, mineSpawn, deskSwing, mineDressInfo, mineCaverns, mineTunnels, caveGround, ORE_SIZES }; }, props, spawnProp, PROP_TYPES, triggerTraps, get sbDead() { return sbDead; }, camera, V3: THREE.Vector3, sbGrab, sbRelease, pressPad, sbKey, world, ball, hoops, gymGrab, gymRelease, stadium, arenaCheer, bb, bbShoot, bbGiveBall, bbAssist, crowdU, standY, bowlD, handSurface, controllers, paws, handState, body, updateArmMovement, setYaw(y, p) { yaw = y; pitch = p; }, skipGrace() { roundTime = GRACE_SECONDS + 1; } };
 </script>
 </body>
 </html>
