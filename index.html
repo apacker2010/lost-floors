@@ -9357,13 +9357,11 @@ function buildArena() {
   panel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.gun.add(panel);        // stands just in front of the wall's pillars, so they don't cover the buttons
   const title = textPlane('GUN GAME · first team to 5 kills', 6, 0.4, '#ffd040', 'rgba(0,0,0,0)', 64); title.position.set(AX0 + 0.42, 2.45, AMZ); title.rotation.y = Math.PI / 2; wallSets.gun.add(title);
   GUN_IDS.forEach((id, i) => addGunPad({ id, kind: 'gun' }, AMZ - (i - 3) * 1.6, 1.75, GUNS[id].name, '#2a3a4a'));
-  addGunPad({ id: 'start', kind: 'start' }, AMZ, 0.95, 'START', '#1a6a2a');       // the team size comes from the gateway you walked through
   // the paintball servers have their own wall in the same place (you picked the mode in the mode room)
   const ppanel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 8.4), panel.material); ppanel.position.set(AX0 + 0.36, 1.5, AMZ); wallSets.paint.add(ppanel);
   const ptitle = textPlane('PAINTBALL · pop both balloons, last one left wins', 7, 0.4, '#7affd0', 'rgba(0,0,0,0)', 64); ptitle.position.set(AX0 + 0.42, 2.45, AMZ); ptitle.rotation.y = Math.PI / 2; wallSets.paint.add(ptitle);
   PB_SIZES.forEach((n, i) => addGunPad({ id: n, kind: 'pbsize' }, AMZ + (2 - i) * 1.6, 1.75, `${n} PLAYERS`, '#2a4a4a', 'paint'));
-  addGunPad({ id: 'pbstart', kind: 'pbstart' }, AMZ, 0.95, 'START', '#1a6a2a', 'paint');
-  arena.add(wallSets.gun, wallSets.paint); showWallSet();
+  arena.add(wallSets.gun, wallSets.paint); showWallSet(); buildReadySigns();
   buildGunShops();
   // door back to the mode room, in the blue spawn's corner
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 1.4), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); door.position.set(AX0 + 0.05, 1.2, AZ1 - 1); arena.add(door);
@@ -9386,13 +9384,32 @@ function addGunPad(data, z, y, label, bg, set = 'gun') {
 function refreshPads() {
   for (const p of gunPads) {
     if (p.kind === 'shop') { drawShopTag(p); continue; }
-    const on = (!pb.on && p.kind === 'gun' && p.id === gg.playerGun) || (p.kind === 'start' && gg.phase !== 'setup')
+    const on = (!pb.on && p.kind === 'gun' && p.id === gg.playerGun)
       || (pb.on && p.kind === 'pbsize' && p.id === pb.size);
-    if (p.kind === 'pbstart') { const go = pb.on && pb.phase !== 'setup', key = go ? 1 : 0; if (p.shown === key) continue; p.shown = key; const m = textPlane(go ? 'QUIT ROUND' : 'START', 1.4, 0.6, '#fff', go ? '#7a1a1a' : p.bg, 60); p.mesh.material.map.dispose(); p.mesh.material.map = m.material.map; p.mesh.material.needsUpdate = true; continue; }
-    const label = p.kind === 'start' ? (gg.phase === 'setup' ? 'START' : 'QUIT MATCH') : p.label;
-    const fresh = textPlane(label, 1.4, 0.6, on && p.kind !== 'start' ? '#111' : '#fff', on && p.kind !== 'start' ? '#ffd040' : (p.kind === 'start' && gg.phase !== 'setup' ? '#7a1a1a' : p.bg), 60);
+    const fresh = textPlane(p.label, 1.4, 0.6, on ? '#111' : '#fff', on ? '#ffd040' : p.bg, 60);
     p.mesh.material.map.dispose(); p.mesh.material.map = fresh.material.map; p.mesh.material.needsUpdate = true;
   }
+}
+
+// ----- get-ready countdown (Andrew 2026-12-30: no start button) -----
+// Matches start by themselves. The seconds left are on the spawn wall (where START used to be) and big in front of you.
+const GG_FIRST = 15, GG_READY = 10, PB_WAIT = 15;      // first round of a match (time to look at the guns), the rounds after it, paintball's wait at the wall
+const readySign = { meshes: [], panel: null, shown: -1 };
+function buildReadySigns() {
+  const P = readySign.panel = makePanel(512, 220, 1.4); P.mesh.material.depthTest = true; P.mesh.renderOrder = 0;
+  P.mesh.position.set(AX0 + 0.43, 0.95, AMZ); P.mesh.rotation.y = Math.PI / 2;
+  const big = P.mesh.clone(); big.scale.setScalar(2.4); big.position.set(BARRIER_BLUE[0] - 0.1, 2.7, spawnPoint('blue', 0).z); big.rotation.y = -Math.PI / 2;       // straight ahead of where you arrive
+  readySign.meshes.push(P.mesh, big); arena.add(P.mesh, big);
+}
+const readyLeft = () => Math.max(0, Math.ceil(pb.on ? (pb.phase === 'setup' ? pb.timer : 0) : gg.phase === 'countdown' ? gg.timer : 0));
+function updateReadySigns() {
+  const n = readyLeft(); if (n === readySign.shown) return; readySign.shown = n;
+  for (const m of readySign.meshes) m.visible = n > 0;
+  if (!n) return;
+  const { g, c, tex } = readySign.panel;
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = n <= 5 ? 'rgba(110,24,16,0.92)' : 'rgba(16,60,28,0.92)'; g.fillRect(0, 0, c.width, c.height);
+  g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = 'bold 50px sans-serif'; g.fillText('GET READY', 256, 58);
+  g.fillStyle = '#ffd040'; g.font = 'bold 150px sans-serif'; g.fillText(String(n), 256, 194); g.textAlign = 'left'; tex.needsUpdate = true;
 }
 
 // ----- gun shops (Andrew 2026-12-24): buy guns with golf balls, or with coins from the mines (cur: 'coins') -----
@@ -9877,7 +9894,7 @@ function startMatch() {
   newRound();
 }
 function newRound() {
-  gg.round++; gg.phase = 'countdown'; gg.timer = 10; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
+  gg.round++; gg.phase = 'countdown'; gg.timer = gg.round === 1 ? GG_FIRST : GG_READY; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   gg.dead = false; gg.hp = 100; gg.ammo = GUNS[gg.playerGun].mag; gg.reloadT = 0; redVeil.material.opacity = 0;
   let bi = 1, ri = 0;
   for (const b of gg.bots) {
@@ -9894,7 +9911,8 @@ function newRound() {
     if (pick) pick.tw = { t: T, stage: 0 };
   }
   placePlayerAtSpawn();
-  showMessage(`Round ${gg.round}\nGet ready - pick your gun`, 3, '#ffd040');
+  if (gg.round === 1) showMessage(renderer.xr.isPresenting ? `${gg.size}v${gg.size} · GET READY\nTouch a gun on the wall behind you.\nTrigger shoots, B/Y reloads.` : `${gg.size}v${gg.size} · GET READY\n1-7 pick gun · 8 guns you bought · GUN SHOP on the right wall\nclick shoots · right-click zoom · R reload · P pick another mode`, 6, '#ffd040');
+  else showMessage(`Round ${gg.round}\nGet ready - pick your gun`, 3, '#ffd040');
   drawScore(); refreshPads();
 }
 function placePlayerAtSpawn() {
@@ -9911,7 +9929,6 @@ function pressGunPad(p) {
   if (p.kind === 'shop') { pressShopTag(p); return; }
   if (pbPad(p)) return;
   if (p.kind === 'gun') { givePlayerGun(p.id); return; }
-  if (p.kind === 'start') { if (gg.phase === 'setup') startMatch(); else { endMatch(); showMessage('Match ended', 2, '#ffd040'); } }
 }
 
 // ----- bots -----
@@ -10051,9 +10068,8 @@ addEventListener('contextmenu', (e) => { if (state === 'gun') e.preventDefault()
 function gunKey(code) {
   if (pb.on) { pbKey(code); return; }
   if (code === 'Digit8') { nextShopGun('gun'); return; }
-  if (code === 'KeyP') { if (gg.phase !== 'setup') showMessage('Press Enter to quit the match first', 2, '#ffd040'); else enterPickRoom(); return; }
+  if (code === 'KeyP') { enterPickRoom(); return; }
   const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(code); if (i >= 0) { givePlayerGun(GUN_IDS[i]); return; }
-  if (code === 'Enter') pressGunPad({ kind: 'start' });
   if (code === 'KeyR') startReload();
 }
 
@@ -10071,7 +10087,6 @@ function startGunGame() {
   gunNightLight();
   gg.phase = 'setup'; gg.barriers = true; barrierMeshes.forEach(m => m.visible = true);
   givePlayerGun(gg.playerGun); placePlayerAtSpawn(); drawScore(); refreshPads();
-  showMessage(renderer.xr.isPresenting ? `${gg.size}v${gg.size}\nTouch a gun on the wall, then touch START.\nTrigger shoots, B/Y reloads.\nThe GUN SHOP is on the right.` : '1-7 pick gun · 8 guns you bought · GUN SHOP on the right wall · Enter start\nclick shoots · right-click zoom · R reload · P pick another mode', 7, '#ffd040');
 }
 function leaveGunGame() {
   pbExit(); endMatch(); arena.visible = false; flashBody.visible = true;
@@ -10095,7 +10110,7 @@ function gunWalk(dt, inVR) {
 function touchGunPads(dt) {
   // the loadout wall: touch with a paw (VR) — always reachable from your spawn
   padCd -= dt;
-  updateGunShops(dt);
+  updateGunShops(dt); updateReadySigns();
   for (const sd of ['left', 'right']) {
     const p = paws[sd].position, pad = paws[sd].visible && p.x - AX0 < 0.59 ? padAt(p.y, p.z) : null;
     if (!pad) { padHeld[sd] = null; continue; }
@@ -10121,7 +10136,7 @@ function updateGunGame(dt) {
     if (gg.timer <= 0) { gg.phase = 'fight'; gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); play(alarmBuf, 1, 1.2); showMessage('FIGHT!', 1.2, '#ff6040'); }
     drawScore();
   } else if (gg.phase === 'roundover' && gg.timer <= 0) newRound();
-  else if (gg.phase === 'won' && gg.timer <= 0) endMatch();
+  else if (gg.phase === 'won' && gg.timer <= 0) startMatch();        // straight on to the next match
   rooms.gun.boxes = solidBoxes();
   touchGunPads(dt);
   // shooting
@@ -10148,10 +10163,10 @@ function updateGunGame(dt) {
   for (const b of gg.bots) updateBot(b, dt, t);
   for (const tr of tracerPool) if (tr.t > 0) { tr.t -= dt; if (tr.t <= 0) tr.l.visible = false; }
   for (const s of sparkPool) if (s.t > 0) { s.t -= dt; s.v.y -= 9.8 * dt; s.m.position.addScaledVector(s.v, dt); if (s.t <= 0) s.m.visible = false; }
-  // leave through the lobby door (only between matches)
-  if (gg.phase === 'setup' && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
+  // the PICK A MODE door in your spawn's corner is always open
+  if (headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
   const G = GUNS[gg.playerGun];
-  desktopHud.textContent = `Gun Game · ${gg.phase === 'setup' ? 'pick a gun, then START' : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · 8 bought guns · Enter start/quit · R reload · P pick another mode`;
+  desktopHud.textContent = `Gun Game · ${gg.phase === 'countdown' ? `GET READY ${readyLeft()} · pick a gun` : `HP ${Math.max(0, Math.ceil(gg.hp))}`} · ${G.name} ${gg.reloadT > 0 ? 'reloading...' : `${gg.ammo}/${G.mag}`} · BLUE ${gg.score.blue} - ${gg.score.red} RED · 1-7 guns · 8 bought guns · R reload · P pick another mode`;
   drawGunWrist();
 }
 function drawGunWrist() {
@@ -10192,7 +10207,7 @@ if (!PB_SHOP.includes(profile.marker) || !profile.guns.includes(profile.marker))
 let pbM = PB_MARKERS[profile.marker];
 const PB_TOP = 0.8, PB_UP = 0.36, PB_SIDE = 0.17, PB_R = 0.15;            // gopher height, balloon height above the head, half the gap between the two, balloon radius
 const PB_NEAR = 4, PB_NEAR_D = 14;                                       // only the closest bots get the full gopher model, the rest are one cheap batch
-const pb = { on: false, kind: 'ffa', size: 12, phase: 'setup', timer: 0, round: 0, f: [], me: null, ammo: pbM.mag, reloadT: 0, fireCd: 0, wins: 0, ready: true, autoT: 0, sendT: 0, shots: [], shotT: 0, lodT: 0, sndT: 0, recoil: 0 };
+const pb = { on: false, kind: 'ffa', size: 12, phase: 'setup', timer: 0, round: 0, f: [], me: null, ammo: pbM.mag, reloadT: 0, fireCd: 0, wins: 0, ready: true, sendT: 0, shots: [], shotT: 0, lodT: 0, sndT: 0, recoil: 0 };
 const pbNetOn = () => netActive() && pb.ready;
 const pbHost = () => !netActive() || (pb.ready && net.host === net.id);
 const pbMyId = () => netActive() ? net.id : 0;
@@ -10595,13 +10610,13 @@ function pbRoundStarted() {                 // everyone: clean paint, go to your
   play(rackBuf, 0.7, 1); refreshPads(); pbDrawBoard();
 }
 function pbClearFighters() { for (const f of pb.f) pbFreeModel(f); pb.f = []; pb.me = null; }
-function pbStop() { pbClearFighters(); pb.phase = 'setup'; pb.timer = 0; pb.autoT = 0; for (const b of pbBalls) b.on = false; pbMate.visible = false; refreshPads(); pbDrawBoard(); }
+function pbStop() { pbClearFighters(); pb.phase = 'setup'; pb.timer = PB_WAIT; for (const b of pbBalls) b.on = false; pbMate.visible = false; refreshPads(); pbDrawBoard(); }
 function pbDayLight() {                     // paintball is played on a sunny day
   poolLights.forEach(l => { l.intensity = 0; }); gunNight.forEach(o => o.visible = false); ambient.intensity = 1.5; sky.set('day', ACX, AMZ, true, arena, 44); sky.sun.intensity = 4; scene.fog.density = 0.004;
 }
-const pbHelp = () => showMessage(renderer.xr.isPresenting ? `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nPick how many players on the wall,\nthen touch START.\nThe PAINT GUN SHOP is on the left` : `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nZ/X/C/V/B players · Enter start\n3 paint guns you bought · P pick another mode`, 6, '#ffd040');
+const pbHelp = () => showMessage(renderer.xr.isPresenting ? `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nGet ready! Pick how many\nplayers on the wall.\nThe PAINT GUN SHOP is on the left` : `PAINTBALL · ${pb.kind === 'duo' ? 'TEAMS OF 2' : 'FREE FOR ALL'}\nGet ready! · Z/X/C/V/B players\n3 paint guns you bought · P pick another mode`, 6, '#ffd040');
 function pbEnter(kind) {                    // the arena becomes a paintball server ('ffa' or 'duo')
-  endMatch(); pb.wins = 0; pb.round = 0;
+  endMatch(); pb.wins = 0; pb.round = 0; pb.phase = 'setup'; pb.timer = PB_WAIT;
   pb.on = true; pb.kind = kind; pb.ready = !ONLINE || !net.connected; showWallSet();
   gg.barriers = false; barrierMeshes.forEach(m => m.visible = false); rooms.gun.boxes = arenaCover; pbGroup.visible = true; pbDayLight(); pbUseField();
   if (!pbGunVR) pbHoldMarker();
@@ -10620,22 +10635,16 @@ function pbPad(p) {                         // returns true when paintball handl
   if (!pb.on) return false;
   if (p.kind === 'pbsize') {
     if (!pbOnlyHost()) return true;
-    if (pb.phase !== 'setup') { showMessage('Quit the round to change players', 2, '#ffd040'); return true; }
+    if (pb.phase !== 'setup') showMessage(`Next round: ${p.id} players`, 2, '#ffd040');
     pb.size = p.id; play(chimeBuf, 0.5, 1.5); refreshPads(); pbDrawBoard(); return true;
-  }
-  if (p.kind === 'pbstart') {
-    if (!pb.ready) { showMessage('Joining a room...', 1.5, '#9cf'); return true; }
-    if (!pbOnlyHost()) return true;
-    if (pb.phase === 'setup') pbNewRound(); else { pbStop(); if (pbNetOn()) netSend(pbState()); placePlayerAtSpawn(); showMessage('Paintball stopped', 2, '#ffd040'); }
-    return true;
   }
   return false;
 }
 function pbKey(code) {
   const s = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB'].indexOf(code);
   if (code === 'Digit3') nextShopGun('paint');
-  else if (s >= 0) pbPad({ kind: 'pbsize', id: PB_SIZES[s] }); else if (code === 'Enter') pbPad({ kind: 'pbstart' });
-  else if (code === 'KeyR') pbReload(); else if (code === 'KeyP') { if (pb.phase !== 'setup') showMessage('Press Enter to quit the round first', 2, '#ffd040'); else enterPickRoom(); }
+  else if (s >= 0) pbPad({ kind: 'pbsize', id: PB_SIZES[s] });
+  else if (code === 'KeyR') pbReload(); else if (code === 'KeyP') enterPickRoom();
 }
 
 // ----- your marker -----
@@ -10773,7 +10782,7 @@ function pbDrawWrist() {
   g.clearRect(0, 0, c.width, c.height); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(0, 0, c.width, c.height);
   for (let b = 0; b < 2; b++) { g.beginPath(); g.ellipse(26 + b * 40, 26, 14, 17, 0, 0, 7); g.lineWidth = 2; g.strokeStyle = '#888'; g.stroke(); if (me && me.up[b]) { g.fillStyle = '#' + _pbC.set(pbCol(me)).getHexString(); g.fill(); } }
   g.font = 'bold 26px sans-serif'; g.fillStyle = '#ffd25a'; g.fillText(pb.reloadT > 0 ? 'RELOAD' : `${pb.ammo}/${pbM.mag}`, 128, 34);
-  g.font = 'bold 22px sans-serif'; g.fillStyle = '#ddd'; g.fillText(pb.phase === 'setup' ? 'touch START' : me?.out ? "YOU'RE OUT" : pb.kind === 'duo' ? `${pbTeamsLeft().size} teams left` : `${pb.f.filter(f => !f.out).length} left`, 10, 74);
+  g.font = 'bold 22px sans-serif'; g.fillStyle = '#ddd'; g.fillText(pb.phase === 'setup' ? `ready ${readyLeft()}` : me?.out ? "YOU'RE OUT" : pb.kind === 'duo' ? `${pbTeamsLeft().size} teams left` : `${pb.f.filter(f => !f.out).length} left`, 10, 74);
   g.fillStyle = '#8aff9a'; g.fillText(`pops ${me ? me.pops : 0}`, 10, 108); g.fillStyle = '#9cf'; g.fillText(`wins ${pb.wins}`, 140, 108); tex.needsUpdate = true;
 }
 
@@ -10795,13 +10804,13 @@ function updatePaintball(dt) {
     const k = Math.min(1, dt * 5), c = (v) => Math.max(-0.16, Math.min(0.16, -v / Math.max(dt, 1e-3) * 0.045)); f.lagX += (c(f.pos.x - f.px) - f.lagX) * k; f.lagZ += (c(f.pos.z - f.pz) - f.lagZ) * k; f.px = f.pos.x; f.pz = f.pos.z;
   }
   // the round
-  const before = Math.ceil(pb.timer); if (pb.phase !== 'setup') pb.timer -= dt; const now = Math.ceil(pb.timer);
-  if (now !== before && pb.phase !== 'setup') { pbDrawBoard(); if (pb.phase === 'countdown' && now <= 3 && now > 0) { play(clickBuf, 1, 0.6); showMessage(String(now), 0.9, '#ffd040'); } if (pb.phase === 'fight' && now === 30) showMessage('30 seconds left!', 1.5, '#ffd040'); }
+  const before = Math.ceil(pb.timer); if (pb.phase !== 'setup' || pb.ready || !net.connected) pb.timer -= dt; const now = Math.ceil(pb.timer);
+  if (now !== before) { pbDrawBoard(); if ((pb.phase === 'countdown' || pb.phase === 'setup') && now <= 3 && now > 0) { play(clickBuf, 1, 0.6); showMessage(String(now), 0.9, '#ffd040'); } if (pb.phase === 'fight' && now === 30) showMessage('30 seconds left!', 1.5, '#ffd040'); }
   if (pbHost()) {
     if (pb.phase === 'countdown' && pb.timer <= 0) pbFight();
     else if (pb.phase === 'fight') { for (const f of pb.f) if (!f.bot && !f.me && !f.out && !net.peers.has(f.id)) { f.up = [0, 0]; f.out = true; } pbCheckEnd(); if (pb.phase === 'fight' && pb.timer <= 0) pbTimeUp(); }   // someone left the game
     else if (pb.phase === 'won' && pb.timer <= 0) pbNewRound();
-    else if (pb.phase === 'setup' && pbNetOn() && net.peers.size) { const b4 = pb.autoT; pb.autoT += dt; if (b4 === 0) showMessage('Another player is here!\nStarting in 15 seconds', 3, '#9cf'); if (pb.autoT > 15) pbNewRound(); }
+    else if (pb.phase === 'setup' && pb.timer <= 0) pbNewRound();        // no start button: the wait at the wall is over
     pbPathBudget = 1; const k = pb.round % 2; if (k) for (const f of pb.f) { if (f.bot) pbBot(f, dt); } else for (let i = pb.f.length - 1; i >= 0; i--) if (pb.f[i].bot) pbBot(pb.f[i], dt);
     if (pbNetOn()) { pb.sendT -= dt; if (pb.sendT <= 0) { pb.sendT = 0.1; netSend(pbState()); } }
   } else for (const f of pb.f) if (f.bot && f.net) {        // follow the host's bots smoothly
@@ -10817,9 +10826,9 @@ function updatePaintball(dt) {
   if (!inVR) { const z = deskZoom ? pbM.zoom || 45 : 70; if (camera.fov !== z) { camera.fov += (z - camera.fov) * Math.min(1, dt * 14); if (Math.abs(camera.fov - z) < 0.3) camera.fov = z; camera.updateProjectionMatrix(); } }
   pbUpdateBalls(dt); updateGunSmoke(dt); updateCasings(dt); pbDraw(dt, t);
   if (pbNetOn()) { pb.shotT -= dt; if (pb.shotT <= 0 && pb.shots.length) { pb.shotT = 0.08; netSend({ t: 'ev', k: 'pb', a: 'sh', s: pb.shots }); pb.shots = []; } }
-  if ((pb.phase === 'setup' || !pb.me || pb.me.out) && headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
+  if (headPos.x < AX0 + 2.5 && headPos.z > AZ1 - 1.6) { play(chimeBuf, 0.8, 0.6); enterPickRoom(); return; }
   const left = pb.f.filter(f => !f.out).length;
-  desktopHud.textContent = `Paintball · ${pb.kind === 'duo' ? 'teams of 2' : 'free for all'} · ${pb.phase === 'setup' ? `${pb.size} players` : `${left}/${pb.f.length} left · your balloons: ${pb.me && !pb.me.out ? pbUp(pb.me) : 'OUT'} · pops ${pb.me ? pb.me.pops : 0}`} · ${pb.reloadT > 0 ? 'reloading...' : `${pb.ammo}/${pbM.mag}`} · 3 paint gun · Z/X/C/V/B 4-20 players · Enter start/quit · R reload · P pick another mode`;
+  desktopHud.textContent = `Paintball · ${pb.kind === 'duo' ? 'teams of 2' : 'free for all'} · ${pb.phase === 'setup' ? `GET READY ${readyLeft()} · ${pb.size} players` : `${left}/${pb.f.length} left · your balloons: ${pb.me && !pb.me.out ? pbUp(pb.me) : 'OUT'} · pops ${pb.me ? pb.me.pops : 0}`} · ${pb.reloadT > 0 ? 'reloading...' : `${pb.ammo}/${pbM.mag}`} · 3 paint gun · Z/X/C/V/B 4-20 players · R reload · P pick another mode`;
   pbDrawWrist();
 }
 function pbFight() { pb.phase = 'fight'; pb.timer = PB_LIMIT; play(alarmBuf, 1, 1.2); showMessage('GO!', 1.2, '#8aff9a'); pbDrawBoard(); }
@@ -10833,7 +10842,7 @@ function pbApply(m) {
   if (pbHost() || !Array.isArray(m.f) || m.kd !== pb.kind) return;
   const num = (v) => Number.isFinite(+v) ? +v : 0, rows = m.f.slice(0, PB_MAX).filter(Array.isArray), was = pb.phase, ph = ['setup', 'countdown', 'fight', 'won'].includes(m.ph) ? m.ph : 'setup';
   if (PB_SIZES.includes(m.sz) && m.sz !== pb.size) { pb.size = m.sz; refreshPads(); pbDrawBoard(); }
-  if (ph === 'setup') { if (was !== 'setup') { pbStop(); placePlayerAtSpawn(); } return; }
+  if (ph === 'setup') { if (was !== 'setup') { pbStop(); placePlayerAtSpawn(); } pb.timer = num(m.tm); return; }
   const fresh = num(m.rd) !== pb.round || was === 'setup' || pb.f.length !== rows.length;
   if (fresh) {
     pbClearFighters(); pb.round = num(m.rd);
@@ -10981,7 +10990,7 @@ function enterPickRoom() {
 }
 function startGunServer(id) {               // '1v1' to '4v4', 'ffa' or 'duo': teleport to that mode's own server
   const S = gunServers.find(S => S.id === id); if (S.size) gg.size = S.size;
-  pickRoom.visible = false; startGunGame(); if (!S.size) pbEnter(id);
+  pickRoom.visible = false; startGunGame(); if (S.size) startMatch(); else pbEnter(id);
   tpVeil.material.color.set(S.color).lerp(new THREE.Color(0xffffff), 0.6); tpT = TP_TIME; play(chimeBuf, 0.9, 0.5);
 }
 function pickKey(code) { const S = gunServers[['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(code)]; if (S) startGunServer(S.id); }
