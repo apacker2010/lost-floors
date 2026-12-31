@@ -1,6 +1,6 @@
 // Lost Floors online server.
 // Players connect with a WebSocket, say which mode they're in, and get put in a room for that mode
-// (20 people per room, 2 to 8 in Gun Game). The server relays everyone's movement and game events to the rest of
+// (20 people per room, 2 to 8 in Gun Game, 50 in Deathmatch). The server relays everyone's movement and game events to the rest of
 // their room. The first person in a room is its "host": their game runs the bots and the rounds.
 // Voice: players send short chunks of their voice (only while talking). The server passes each chunk to
 // players in the same room standing within VOICE_RANGE metres, so nobody's internet address is shared.
@@ -9,9 +9,10 @@ import { WebSocketServer } from 'ws';
 import http from 'node:http';
 
 const PORT = process.env.PORT || 8080;
-const ROOM_SIZE = { gun1v1: 2, gun2v2: 4, gun3v3: 6, gun4v4: 8, chess: 2, golf: 4, solo: 1 }, DEFAULT_ROOM = 20;      // each Gun Game team size is its own server, a chess table seats 2, a golf group is 4, 'solo' is a game against bots; everything else holds 20 (paintball too)
+const ROOM_SIZE = { gun1v1: 2, gun2v2: 4, gun3v3: 6, gun4v4: 8, chess: 2, golf: 4, deathmatch: 50, solo: 1 }, DEFAULT_ROOM = 20;      // each Gun Game team size is its own server, a chess table seats 2, a golf group is 4, 'solo' is a game against bots; everything else holds 20 (paintball too)
 const VOICE_RANGE = 22;
-const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gunpick', 'gun1v1', 'gun2v2', 'gun3v3', 'gun4v4', 'paintffa', 'paintduo', 'tag', 'chess', 'golf', 'solo']);
+const MODES = new Set(['lobby', 'normal', 'gym', 'sandbox', 'mine', 'gunpick', 'gun1v1', 'gun2v2', 'gun3v3', 'gun4v4', 'paintffa', 'paintduo', 'tag', 'chess', 'golf', 'deathmatch', 'solo']);
+const BATCHED = new Set(['deathmatch']), BATCH_MS = 125, NEAR = 80;      // rooms too big to pass every movement on one by one: everyone gets one bundle instead
 const rooms = new Map();          // roomId -> { id, mode, players: Map(id -> client), host }
 let nextId = 1, nextRoom = 1;
 
@@ -35,9 +36,9 @@ function leaveRoom(c) {
   if (r.host === c.id) { r.host = r.players.keys().next().value; for (const p of r.players.values()) send(p.ws, { t: 'host', id: r.host }); }
 }
 function joinMode(c, mode, code = '') {
-  leaveRoom(c);
+  leaveRoom(c); c.pose = c.pos = null;
   // public players only meet public rooms; a private code only meets the same code
-  let r = [...rooms.values()].find(r => r.mode === mode && r.code === code && r.players.size < (ROOM_SIZE[mode] || DEFAULT_ROOM));
+  let r = [...rooms.values()].find(r => r.mode === mode && r.code === code && !(r.locked && !code) && r.players.size < (ROOM_SIZE[mode] || DEFAULT_ROOM));
   if (!r) { r = { id: 'r' + nextRoom++, mode, code, players: new Map(), host: c.id }; rooms.set(r.id, r); }
   r.players.set(c.id, c); c.room = r; c.mode = mode; c.code = code;
   send(c.ws, { t: 'welcome', id: c.id, room: r.id, mode, code, host: r.host, peers: [...r.players.values()].filter(p => p !== c).map(p => ({ id: p.id, name: p.name, look: p.look })) });
@@ -63,10 +64,12 @@ wss.on('connection', (ws) => {
     if (m.t === 'hello') { c.name = cleanName(m.name); c.look = Number(m.look) | 0; if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
     if (m.t === 'mode') { if (MODES.has(m.mode)) joinMode(c, m.mode, cleanCode(m.code)); return; }
     if (!c.room) return;
+    if (m.t === 'lock') { if (c.room.host === c.id && c.mode === 'deathmatch') c.room.locked = !!m.on; return; }     // a match has started: new public players get another room
     // movement, game events and host state are passed on to everyone else in the room
     if (m.t === 'pose' && Array.isArray(m.h)) c.pos = [Number(m.h[0]) || 0, Number(m.h[1]) || 0, Number(m.h[2]) || 0];
     if (m.t === 'pose' || m.t === 'ev' || (m.t === 'state' && c.room.host === c.id)) {
-      m.from = c.id; const s = JSON.stringify(m);
+      m.from = c.id; if (m.t === 'pose' && BATCHED.has(c.mode)) { c.pose = m; return; }
+      const s = JSON.stringify(m);
       for (const p of c.room.players.values()) if (p !== c) send(p.ws, s);
     }
   });
@@ -74,6 +77,12 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
   ws.client = c;
 });
+let batchN = 0;
+setInterval(() => {                                    // players close by every time, far ones every 4th time
+  batchN++; for (const r of rooms.values()) { if (!BATCHED.has(r.mode)) continue; const moved = [...r.players.values()].filter(c => c.pose);
+    for (const p of r.players.values()) { const list = moved.filter(c => c !== p && ((batchN + c.id) % 4 === 0 || !p.pos || !c.pos || (c.pos[0] - p.pos[0]) ** 2 + (c.pos[2] - p.pos[2]) ** 2 < NEAR * NEAR)).map(c => c.pose); if (list.length) send(p.ws, { t: 'poses', p: list }); }
+    if (batchN % 4 === 3) for (const c of moved) if (c.poseN === c.pose) c.pose = null; else c.poseN = c.pose; }
+}, BATCH_MS);
 setInterval(() => { for (const ws of wss.clients) ws.client.msgs = 0; }, 1000);
 setInterval(() => {                                    // drop connections that stopped answering
   for (const ws of wss.clients) { if (!ws.client.alive) { ws.terminate(); continue; } ws.client.alive = false; ws.ping(); }

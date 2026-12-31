@@ -35,8 +35,13 @@ Computer: P goes back to the mode room, Z/X/C/V/B player count, Enter start/quit
 Walk through the light green TAG door. One random player starts as the tagger. Anyone who gets tagged turns green and can tag others too. When everyone is green (or after 2:30) a new round starts with a new random tagger. Climb the tower and platforms with your arms to escape. Touch the board on the fence to pick 4, 6, 8 or 10 players. For now the other players are bots.
 Computer: WASD + Shift run, Space jump, walk into someone to tag them, Z/X/C/V player count, Enter new round.
 
+## Deathmatch
+Walk through the purple DEATHMATCH door. 50 gophers in 25 teams of 2 float down onto a big island on balloons with empty paws. Open glowing chests in the houses, shops, barns and factories to get guns and med kits (gold chests have better guns). Everyone has 50 health, one life, and every gun does its own damage (`DM_GUNS`). THE FOG closes in, and the last team alive wins (20 coins). Matches start by themselves and bots fill the empty places.
+Quest: left stick steers and walks, touch a chest to open it, walk up to a gun to take it (grip next to one to swap), right trigger shoots, B reloads, A changes gun, hold X for the lobby. The map, health and ammo are on your left wrist.
+Computer: WASD, Space jumps, click shoots, right-click zooms, E opens/takes, Q changes gun, R reloads, Enter starts a new match when you're out, P lobby. Test link: `?look=deathmatch`.
+
 ## Online play (not released yet)
-Online is switched off. For testing only, add `?online=1` to the link. Rooms hold 20 players (2 to 8 in Gun Game, 20 in paintball). You see other players as gophers; in Tag the first player in a room runs the round and bots fill the empty spots.
+Online is switched off. For testing only, add `?online=1` to the link. Rooms hold 20 players (2 to 8 in Gun Game, 20 in paintball, 50 in Deathmatch). You see other players as gophers; in Tag the first player in a room runs the round and bots fill the empty spots.
 Voice chat: you hear players standing near you (within about 22 m), from the direction they're standing. Voice goes through the server, so nobody's internet address is shared. Touch a player's name tag to mute them; the lobby's back wall has a VOICE CHAT on/off switch (M on a computer).
 The server is in `server/` (Node + WebSocket). `render.yaml` sets it up on Render's free plan. To release online play for everyone, set `RELEASED = true` in index.html.
 
